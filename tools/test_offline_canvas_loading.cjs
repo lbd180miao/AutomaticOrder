@@ -17,11 +17,12 @@ class Element {
   getBoundingClientRect() { return {width: 20, height: 10}; }
   getContext() { return new Proxy({}, {get: () => () => {}}); }
 }
-function setup({previewComplete = false, fail = false, decodeFail = false} = {}) {
+function setup({previewComplete = false, fail = false, decodeFail = false, rivetEvaluation = false} = {}) {
   const nodes = {}, get = id => nodes[id] ||= new Element();
   get('dp-rack-layers').value = '3'; get('recipe-select').value = '7';
   get('rack-workbench').dataset.mode = 'dual';
   get('dp-panel').dataset.prepareUrl = '/prepare';
+  get('dp-panel').dataset.cloudMatchUrl = '/evaluate';
   get('rl-depth-image').complete = previewComplete;
   get('rl-depth-image').naturalWidth = previewComplete ? 20 : 0;
   let frame = {}, calls = 0;
@@ -43,10 +44,21 @@ function setup({previewComplete = false, fail = false, decodeFail = false} = {})
       assert.ok(body.pointcloud_token);
       assert.equal(body.roi_config, undefined);
       assert.equal(body.result, undefined);
+      if (rivetEvaluation && url === '/evaluate') {
+        assert.notEqual(body.action, 'preview_rivet', 'saved template calculation must not scan a preliminary preview');
+        const points = [1, 2, 3].map(i => ({name: `P${i}`, pixel: [i, 2], xyz: [i, 2, 1000], success: true}));
+        const result = {success: true, points, pixels: points.map(p => p.pixel), registration: {quality_passed: true},
+          detections: points.map(p => ({name: p.name, candidates: [{u: p.pixel[0], v: p.pixel[1], score: 90, radius_px: 8}],
+            measurement: {xyz_mm: p.xyz, status: 'OK_ESTIMATE', valid_count: 20, sample_count: 25}}))};
+        return {ok: true, json: async () => ({success: true, result, reference: {measurement: result},
+          result_id: 1, plc_publish_allowed: true, is_success: true})};
+      }
       return {ok: !fail, json: async () => fail ? {success: false, errorMessage: '缺少原图'} : {
         success: true, image_url: '/original', depth_preview_url: '/depth', width: 20, height: 10,
+        reference: rivetEvaluation ? {measurement: {points: []}} : null,
         config: {imageSize: [20, 10], rack_layers: 3,
-          rois: [{target: 'P1_cross', x: 1, y: 1, width: 5, height: 5}]},
+          rois: rivetEvaluation ? [1, 2, 3].map(i => ({target: `P${i}_rivet`, x: i, y: 1, width: 5, height: 5}))
+            : [{target: 'P1_cross', x: 1, y: 1, width: 5, height: 5}]},
         image_token: 'image', cloud_token: 'cloud', three_d_status: '就绪'
       }};
     },
@@ -60,6 +72,18 @@ function selectRecipe(app, id) {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
+  {
+    const app = setup({rivetEvaluation: true});
+    await app.bridge.load({pointcloud_token: 'three-rivet-frame'});
+    const before = app.calls();
+    await app.get('dp-evaluate').handlers.click[0]();
+    assert.equal(app.calls() - before, 1, 'one calculation request for all three rivets');
+    const rows = app.get('dp-single-rows').children;
+    assert.equal(rows.length, 3, 'centers must display directly from evaluation');
+    assert.deepEqual(rows.map(row => row.children[0].textContent), ['P1', 'P2', 'P3']);
+    assert.equal(rows[0].children[8].textContent, '1000.000');
+    assert.equal(app.get('dp-write-plc').disabled, false);
+  }
   for (const packageFirst of [true, false]) {
     const app = setup();
     app.get('recipe-select').value = '';
@@ -70,14 +94,14 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(app.bridge.snapshot().pointcloud_token, 'retained');
     assert.equal(app.get('dp-canvas').hidden, false);
     assert.equal(app.requests.at(-1).recipe_id, '12');
-    assert.equal(app.bridge.snapshot().roi_config.cloud_center_config.rois.length, 1);
+    assert.equal(app.bridge.snapshot().roi_config.rivet_config.rois.length, 1);
     selectRecipe(app, '13');
     selectRecipe(app, '14');
     await settle();
     assert.equal(app.requests.at(-1).recipe_id, '14');
     assert.equal(app.requests.at(-1).pointcloud_token, 'retained');
     assert.equal(app.get('dp-canvas').hidden, false);
-    assert.equal(app.bridge.snapshot().roi_config.cloud_center_config.rois.length, 1);
+    assert.equal(app.bridge.snapshot().roi_config.rivet_config.rois.length, 1);
   }
   for (const previewComplete of [false, true]) {
     const app = setup({previewComplete});
@@ -87,7 +111,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(app.calls(), 1, 'prepare must run even if hidden preview never loads');
     assert.equal(app.get('dp-canvas').hidden, false);
     assert.match(app.get('dp-frame-status').textContent, /已载入画布/);
-    assert.equal(app.bridge.snapshot().roi_config.cloud_center_config.rois.length, 1);
+    assert.equal(app.bridge.snapshot().roi_config.rivet_config.rois.length, 1);
     await app.bridge.load({pointcloud_token: 'frame2'});
     assert.equal(app.calls(), 2);
     assert.equal(app.bridge.snapshot().pointcloud_token, 'frame2');
@@ -103,5 +127,5 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   await assert.rejects(app.bridge.load({pointcloud_token: 'second'}), /当前操作尚未完成/);
   await first;
   assert.equal(app.bridge.snapshot().pointcloud_token, 'first');
-  console.log('PASS: both recipe/package orders, rapid recipe changes, missing/cached previews, ROI restoration, repeated loads, errors and concurrent load guard');
+  console.log('PASS: single-request three-rivet calculation and center display; recipe/package orders, rapid recipe changes, previews, ROI restoration, repeated loads, errors and concurrent load guard');
 })().catch(error => { console.error(error); process.exitCode = 1; });

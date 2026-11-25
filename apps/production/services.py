@@ -172,10 +172,18 @@ class ProductionService:
         from apps.core.constants import WorkflowState
         from django.utils import timezone
 
-        if isinstance(product_id_or_code, int) or str(product_id_or_code).isdigit():
-            product = Product.objects.get(pk=int(product_id_or_code))
-        else:
-            product = Product.objects.get(product_code=str(product_id_or_code).strip())
+        # Integers identify primary keys; strings always identify barcodes,
+        # including numeric barcodes and their significant leading zeroes.
+        try:
+            if type(product_id_or_code) is int:
+                product = Product.objects.get(pk=product_id_or_code)
+            else:
+                product = Product.objects.get(product_code=str(product_id_or_code).strip())
+        except Product.DoesNotExist:
+            raise ValueError('指定的产品不存在') from None
+
+        if replacement_code and str(replacement_code).strip() == product.product_code:
+            raise ValueError('替换条码不能与原产品条码相同')
 
         orig_rack = product.rack
         target_rack_code = rack_code or (orig_rack.rack_code if orig_rack else None)
@@ -198,7 +206,6 @@ class ProductionService:
             val_res = validate_product_barcode(
                 rep_code_clean,
                 rack_code=target_rack_code,
-                current_product_id=product.pk,
                 check_db_duplicate=True,
             )
             val_res.raise_if_invalid()

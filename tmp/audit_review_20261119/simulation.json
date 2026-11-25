@@ -1,0 +1,43 @@
+{
+  "soap_timeout": {
+    "configured_seconds": 0.05,
+    "elapsed_seconds": 0.2,
+    "http_timeout": null
+  },
+  "position_queue": {
+    "jobs": 20,
+    "trigger_interval_s": 0.02,
+    "injected_calculation_s": 0.15,
+    "pending_after_submission": 18,
+    "final_latency_s": 2.649,
+    "total_seconds": 3.053
+  },
+  "ng_disk_failure": {
+    "duration_seconds": 2.3,
+    "captured_frames": 218,
+    "inferred_frames": 1,
+    "save_attempts": 3,
+    "running": true,
+    "stale": true,
+    "error": "NG 日志保存失败，正在重试：audit disk full"
+  },
+  "foam_algorithm": {
+    "frames": 100,
+    "opencv_threads": 2,
+    "initialization_ms": 866.65,
+    "mean_ms": 35.5,
+    "p95_ms": 38.22,
+    "max_ms": 43.72,
+    "preview_mean_ms": 1.95,
+    "states": {
+      "UNKNOWN": 3,
+      "NORMAL": 97
+    }
+  },
+  "ng_storage": {
+    "records": 100,
+    "mean_ms": 9.2,
+    "p95_ms": 10.05,
+    "database_bytes": 151552
+  }
+}

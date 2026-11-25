@@ -12,6 +12,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from .models import PLCListenerLog
+from .operator_logs import local_message, communication_message, ng_message
 
 _lock = threading.Lock()
 _remote = []
@@ -24,13 +25,15 @@ def _refresh_remote():
     global _remote, _refreshing, _checked, _remote_error
     from apps.mes.communication_views import gateway_call
     try:
-        events = gateway_call('/api/communication').get('events', [])
+        from apps.mes.remote_client import config
+        from .remote_log_archive import sync
+        events, more = sync(gateway_call, config()['gateway_url'].rstrip('/'))
         with _lock:
-            _remote = events
-            _remote_error = ''
+            _remote = []  # Persisted events are read from the archive, including after restart.
+            _remote_error = '正在按顺序补拉外部电脑历史日志，下一轮继续。' if more else ''
     except Exception as exc:
         with _lock:
-            _remote_error = '外部电脑事件同步失败，保留上次日志并自动重试：' + str(exc)
+            _remote_error = '外部电脑事件同步失败，本机已存日志保留，恢复后按游标补拉；若返回 404，请更新外部电脑程序：' + str(exc)
     finally:
         with _lock:
             _checked = time.monotonic()
@@ -54,6 +57,8 @@ EVENT_LABELS = {
     'http_return': '因请求状态已更新，外部电脑向 AGV 返回状态和结果',
     'gateway_response': 'AGV 收到外部电脑返回的状态和结果',
     'transport_error': '因双机通信失败，请求保留并等待重试',
+    'manual_reply': '因人工核对请求，外部电脑保存人工处理结果，等待 AGV 接收',
+    'mode_changed': '因人工切换处理方式，后续新请求使用新模式',
 }
 
 
@@ -64,54 +69,143 @@ def communication_entries(events):
             data = event.get('data') or {}
             if isinstance(data, str):
                 data = json.loads(data)
+            if not isinstance(data, dict):
+                raise ValueError('通信事件内容不是对象')
+            outcome = data.get('result') if isinstance(data.get('result'), dict) else {}
             timestamp = datetime.fromtimestamp(float(event['created']), utc.utc)
-            message = (EVENT_LABELS.get(event['kind'], event['kind']) +
-                       ' · 请求 ' + str(event.get('task_id', '')) + ' · ' +
-                       json.dumps(data, ensure_ascii=False, default=str))
-            level = 'ERROR' if event['kind'] == 'transport_error' or data.get('state') in ('failed', 'unknown') else 'INFO'
-            entries.append((timestamp, level, event.get('direction', '双机通信'), message))
+            message = communication_message(event['kind'], data)
+            level = data.get('level')
+            if level not in ('INFO', 'WARN', 'ERROR'):
+                level = ('WARN' if data.get('state') in ('unknown', 'waiting_manual') else 'ERROR'
+                         if event['kind'] == 'transport_error' or data.get('state') == 'failed' or data.get('success') is False or outcome.get('success') is False else 'INFO')
+            entries.append((timestamp, level, event.get('direction', '双机通信'), message,
+                            str(data.get('trace_id') or event.get('task_id') or ''),
+                            str(data.get('event_code') or 'mes.' + event['kind'])))
         except (ValueError, TypeError, KeyError):
             logging.getLogger(__name__).warning('跳过格式无效的通信事件')
     return entries
 
 
 def log_response(request):
-    entries = []
-    from apps.vision.foam_ng_log import recent
+    from datetime import timedelta
+    from urllib.parse import urlencode
+    from django.http import HttpResponseBadRequest
+    from django.utils.dateparse import parse_date
+    from pathlib import Path
+    from apps.mes.models import MesRecord
+
     try:
-        for created, raw in recent():
-            result = json.loads(raw)
-            sides = ', '.join(name for name, value in result.get('sides', {}).items() if value.get('state') == 'FALLEN')
-            entries.append((datetime.fromisoformat(created), 'ERROR', '2D 泡棉检测',
-                            f'NG 倒伏 · 帧 {result.get("frame_id")} · {sides}'))
-    except (sqlite3.Error, ValueError):
-        logging.getLogger(__name__).exception('读取泡棉 NG 日志失败')
+        raw_day = request.GET.get('log_date', '')
+        day = parse_date(raw_day) if raw_day else timezone.localdate()
+        if day is None:
+            raise ValueError('日期无效')
+        page = int(request.GET.get('log_page', '1'))
+        if not 1 <= page <= 10000:
+            raise ValueError('页码超出范围')
+    except (ValueError, TypeError):
+        return HttpResponseBadRequest('日志日期或页码无效')
+    start = timezone.make_aware(datetime.combine(day, datetime.min.time()))
+    end = start + timedelta(days=1)
+    query = request.GET.get('log_q', '').strip()[:200]
+    category = request.GET.get('log_category', '')
+    trace = request.GET.get('log_trace', '').strip()
+    if trace and (len(trace) > 64 or not all(c.isalnum() or c in '-_' for c in trace)):
+        return HttpResponseBadRequest('任务编号无效')
+    if trace:
+        category, query = '', ''  # A full process crosses dates and subsystem boundaries.
+    order = '' if trace else '-'
+    level_filter = request.GET.get('log_level', '')
+    if level_filter not in ('', 'INFO', 'WARN', 'ERROR'):
+        return HttpResponseBadRequest('级别无效')
+    if trace:
+        level_filter = ''
     names = {'2d': '2D 泡棉检测', '3d': '3D 料框定位', 'rack': 'AGV 料框码',
-             'mes': 'MES 通信', 'connection': '设备连接'}
-    for row in PLCListenerLog.objects.order_by('-created_at', '-pk')[:300]:
-        level = 'ERROR' if '[报警]' in row.message or '断线' in row.message else 'INFO'
-        entries.append((row.created_at, level, names.get(row.category, row.category), row.message))
-    events, warning = remote_events()
-    # The AGV outbox and the external gateway each retain their own event times.
-    # Read only: displaying the page never submits a MES request.
-    for filename in ('mes_outbox.sqlite3', 'gateway.sqlite3'):
-        path = settings.DATA_DIR / filename
-        if not path.is_file():
-            continue
-        try:
-            with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.1)) as db:
-                db.row_factory = sqlite3.Row
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='communication_events'").fetchone():
-                    events.extend(dict(row) for row in db.execute(
-                        'SELECT task_id,direction,kind,data,created FROM communication_events ORDER BY id DESC LIMIT 300'))
-        except sqlite3.Error:
-            warning = '本机通信日志暂时忙，下一次刷新自动重试。' + warning
-    entries.extend(communication_entries(events))
-    today = timezone.localdate()
-    entries = list(dict.fromkeys(entry for entry in entries if timezone.localdate(entry[0]) == today))
+             'mes': 'MES 通信', 'connection': '设备连接', 'plc': 'PLC 读写'}
+    limit = page * 100 + 1
+    entries = []
+    _, warning = remote_events()
+    display_messages = {}
+    rows = PLCListenerLog.objects.filter(trace_id=trace) if trace else PLCListenerLog.objects.filter(created_at__gte=start, created_at__lt=end)
+    if level_filter:
+        rows = rows.filter(level=level_filter)
+    if category:
+        rows = rows.filter(category=category)
+    if query:
+        rows = rows.filter(message__icontains=query)
+    for row in rows.order_by(order + 'created_at', order + 'pk')[:limit]:
+        entry = (row.created_at, row.level, names.get(row.category, row.category), row.message, row.trace_id, row.event_code)
+        entries.append(entry)
+        display_messages[entry] = local_message(row)
+
+    # Filter in each source before applying limits; historical dates are not
+    # hidden by a newer day's messages. Full per-frame NG data is opt-in.
+    pattern = '%' + query.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+    if category == '2d-ng' and level_filter in ('', 'ERROR'):
+        path = Path(settings.DATA_DIR) / 'foam_ng.sqlite3'
+        if path.is_file():
+            try:
+                with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
+                    for created, raw in db.execute(
+                        "SELECT created,result FROM ng_results WHERE julianday(created)>=julianday(?) AND julianday(created)<julianday(?) AND result LIKE ? ESCAPE '!' ORDER BY created DESC LIMIT ?",
+                        (start.isoformat(), end.isoformat(), pattern, limit)):
+                        result = json.loads(raw)
+                        entry = (datetime.fromisoformat(created), 'ERROR', '2D 不合格记录', raw, '', 'foam.ng_frame')
+                        entries.append(entry)
+                        display_messages[entry] = ng_message(result)
+            except (sqlite3.Error, ValueError) as exc:
+                warning += ' NG 历史暂时无法读取：' + str(exc)
+
+    if category in ('', 'mes'):
+        records = MesRecord.objects.filter(response_payload__trace_id=trace) if trace else MesRecord.objects.filter(created_at__gte=start, created_at__lt=end)
+        from django.db.models import Q
+        pending_states = ('pending', 'accepted', 'running', 'waiting_manual', 'unknown')
+        uncertain = Q(response_payload__gateway_state__in=pending_states)
+        if level_filter in ('INFO', 'ERROR'):
+            records = records.filter(success=level_filter == 'INFO').exclude(uncertain)
+        elif level_filter == 'WARN':
+            records = records.filter(uncertain)
+        if query:
+            from django.db.models import Q
+            records = records.filter(Q(request_payload__icontains=query) | Q(response_payload__icontains=query) | Q(error_message__icontains=query))
+        for row in records.order_by(order + 'created_at', order + 'pk')[:limit]:
+            level = 'WARN' if (row.response_payload or {}).get('gateway_state') in pending_states else 'INFO' if row.success else 'ERROR'
+            entry = (row.created_at, level, 'MES 业务结果', str(row.pk),
+                str((row.response_payload or {}).get('trace_id', '')), 'mes.business_result')
+            entries.append(entry)
+            display_messages[entry] = communication_message('business_result', {'action': row.action, 'payload': row.request_payload, 'result': row.response_payload})
+
+    if category in ('', 'mes', 'communication'):
+        events = []
+        for filename in ('mes_outbox.sqlite3', 'gateway.sqlite3', 'remote_inspection_logs.sqlite3'):
+            path = Path(settings.DATA_DIR) / filename
+            if not path.is_file():
+                continue
+            try:
+                with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
+                    db.row_factory = sqlite3.Row
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='communication_events'").fetchone():
+                        if trace:
+                            where, args = "(CASE WHEN json_valid(data) THEN json_extract(data,'$.trace_id') END = ? OR task_id=?)", [trace, trace]
+                        else:
+                            where, args = "created>=? AND created<? AND (data LIKE ? ESCAPE '!' OR task_id LIKE ? ESCAPE '!')", [start.timestamp(), end.timestamp(), pattern, pattern]
+                        # Filter derived communication levels before limiting/paging.
+                        if level_filter:
+                            where += " AND (CASE WHEN json_valid(data) THEN COALESCE(json_extract(data,'$.level'), CASE WHEN json_extract(data,'$.state') IN ('unknown','waiting_manual') THEN 'WARN' WHEN kind='transport_error' OR json_extract(data,'$.state')='failed' OR json_extract(data,'$.success')=0 OR json_extract(data,'$.result.success')=0 THEN 'ERROR' ELSE 'INFO' END) ELSE 'INFO' END)=?"
+                            args.append(level_filter)
+                        direction = 'ASC' if trace else 'DESC'
+                        events.extend(dict(row) for row in db.execute(
+                            f'SELECT task_id,direction,kind,data,created FROM communication_events WHERE {where} ORDER BY created {direction},id {direction} LIMIT ?', args + [limit]))
+            except sqlite3.Error:
+                warning += ' 本机通信日志暂时忙，下一次刷新自动重试。'
+        entries.extend(communication_entries(events))
+    entries = sorted(set(entries), key=lambda entry: (entry[0], entry[2], entry[3]), reverse=not bool(trace))
+    def link(number):
+        return '?' + urlencode(dict(log_date=day.isoformat(), log_q=query, log_category=category, log_page=number, log_trace=trace, log_level=level_filter))
     response = render(request, 'devices/inspection_live_log.html', {
-        'entries': sorted(entries, key=lambda entry: entry[0], reverse=True)[:300],
-        'log_warning': warning,
+        'entries': [(*entry[:3], display_messages.get(entry, entry[3]), *entry[4:]) for entry in entries[(page-1)*100:page*100]], 'log_warning': warning,
+        'log_trace': trace, 'log_level': level_filter, 'log_date': day.isoformat(), 'log_q': query, 'log_category': category, 'log_page': page,
+        'log_previous': link(page-1) if page > 1 else '',
+        'log_next': link(page+1) if len(entries) > page*100 else '',
     })
     response['Cache-Control'] = 'no-store'
     return response

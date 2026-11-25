@@ -77,7 +77,7 @@
     pause();clearTimeout(liveTimer);generation++;mode=next;
     for(const name of ['video','live']){$(`${name}-tab`).classList.toggle('active',name===next);$(`${name}-tab`).setAttribute('aria-selected',String(name===next));$(`${name}-controls`).hidden=name!==next;}
     $('mode-label').textContent=next==='video'?'调试模式 · 不回写 PLC':'海康相机 · 服务器连续检测';
-    $('plc').textContent='仅检测，不回写 PLC';
+    $('plc').textContent=next==='video'?'视频调试，不回写 PLC':'自动检测写 DB2.DBX96.1';
     $('empty-title').textContent=next==='live'?'等待相机实时画面':'导入视频，边播放边检测';
     $('empty-help').textContent=next==='live'?'连接相机后持续采集和检测，无需导入视频':'支持 AVI、MP4、MOV、MKV · 最大 256 MB';
     resetDisplay();$('image').hidden=true;$('empty').hidden=false;$('overlay').hidden=true;
@@ -92,6 +92,7 @@
     $('source').textContent='海康 2D 相机';
     $('connection').textContent=data.error?'相机异常 / 正在重连':data.running?'持续采集中':'等待相机启动';
     $('mode-label').textContent=data.manual?'手动连续调试 · 自动工序已暂停':'自动监控 · 持续采集与检测';
+    $('plc').textContent=data.manual?'手动调试，不自动回写 PLC':'DB2.DBX96.1 · 合格=1，其余=0';
     $('start-live').disabled=liveBusy||data.manual;
     $('stop-live').disabled=liveBusy||!data.manual;
     if(data.generation!==config.liveGeneration){resetDisplay();config.liveGeneration=data.generation;}
@@ -101,7 +102,7 @@
     if(data.preview_stale||($('annotated').checked&&data.stale)) {
       $('image').hidden=true;$('empty').hidden=false;
     }
-    error(data.error||data.processing_error||'');
+    error(data.error||data.processing_error||data.plc_error||'');
   }
   async function pollLive(){
     if(mode!=='live')return;
@@ -129,6 +130,5 @@
   window.addEventListener('pagehide',()=>{pause();if(token){const body=new FormData();body.append('csrfmiddlewaretoken',csrf);navigator.sendBeacon(api+`video/${token}/close/`,body);}});
   request('config/',null,'GET').then(data=>{config=data;$('profile-name').textContent=data.profile_name||'未配置标准模板';$('profile-scope').textContent=data.scope;
     if(!data.ready)error('请先配置正常泡棉模板，再开始连续检测。');
-    for(const name of data.samples){const button=document.createElement('button');button.textContent=name;button.onclick=()=>openVideo({sample:name});$('samples').append(button);}
   }).catch(e=>error(e.message));
 })();

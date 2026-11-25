@@ -117,6 +117,7 @@ htmlcov/
 !apps/vision/algorithms/rivet_vendor/rivet_test.py
 !apps/vision/tests_foam_stream.py
 !apps/vision/tests_audit_regressions.py
+!apps/production/tests_audit_fixes.py
 /foam_ng.sqlite3*
 !build-distributed.ps1
 !MyApp.spec

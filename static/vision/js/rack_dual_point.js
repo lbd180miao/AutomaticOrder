@@ -364,17 +364,19 @@
   }));
   $('dp-evaluate').addEventListener('click', () => action(async () => {
     if (!state.prepared || state.prepared.recipe_id !== recipeId() || state.prepared.frame !== currentFrame()?.pointcloud_token) await loadFrame();
-    checkFrame(); state.result = null; state.evaluation = null; state.teachToken = null;
+    checkFrame(); state.result = null; state.centerPreview = null; state.evaluation = null; state.teachToken = null;
     if (single()) {
       if (roi()) await calculateRivet();
       else status('请直接在原图框选一个铆钉。');
       return;
     }
-    await calculateRivet();
     if (!state.reference) {
+      await calculateRivet();
       status((state.result.rivets.length ? '铆钉中心识别完成，详情见上方表格。' : '未识别到铆钉中心。') + (state.result.errorMessage || '') + '需要计算相对偏差时，请先保存铆钉标准模板。');
       return;
     }
+    // The evaluation returns the same single-rivet detector's centers and XYZ
+    // together with compensation. Do not scan each ROI again for a preview.
     draw(); renderResults();
     status('正在识别所选铆钉并计算相对偏差…');
     const revision = state.revision;

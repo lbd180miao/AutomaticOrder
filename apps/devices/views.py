@@ -12,6 +12,7 @@ from django.views.decorators.http import require_POST, require_http_methods
 
 from .models import Device, DeviceSignalRecord
 from apps.core.constants import DeviceType, DeviceStatus
+from .log_context import traced
 from .plc_db100 import DB100_POINTS, DB_NUMBER, ACTIVE_OUTPUT_NAMES
 
 
@@ -104,8 +105,8 @@ PLC_SCENES = (
         'points': (
             ('料框码 1', 'rack_barcode', 'DBB24', 'IN', 'text'),
             ('料框码 2', 'rack_barcode_2', 'DBB46', 'IN', 'text'),
-            ('料架种类 1', 'rack_type_code', 'DBW100', 'OUT', 'text'),
-            ('料架种类 2', 'rack_type_code_2', 'DBW102', 'OUT', 'text'),
+            ('料架种类 1', 'rack_type_code', 'DBW98', 'OUT', 'text'),
+            ('料架种类 2', 'rack_type_code_2', 'DBW100', 'OUT', 'text'),
         ),
     },
     {
@@ -114,19 +115,19 @@ PLC_SCENES = (
         'phases': ('WAIT_POSITION', 'WAIT_POSITION_RESET'),
         'points': (
             ('3D 定位触发', 'position_trigger', 'DBX68.3', 'IN', 'trigger'),
-            ('当前层补偿 ΔX', 'layer_delta_x', 'DBD76', 'OUT', 'real'),
-            ('当前层补偿 ΔY', 'layer_delta_y', 'DBD80', 'OUT', 'real'),
-            ('当前层补偿 ΔZ', 'layer_delta_z', 'DBD84', 'OUT', 'real'),
-            ('当前层补偿 ΔX2', 'layer_delta_x2', 'DBD88', 'OUT', 'real'),
-            ('当前层补偿 ΔY2', 'layer_delta_y2', 'DBD92', 'OUT', 'real'),
-            ('当前层补偿 ΔZ2', 'layer_delta_z2', 'DBD96', 'OUT', 'real'),
+            ('当前层补偿 ΔX', 'layer_delta_x', 'DBD72', 'OUT', 'real'),
+            ('当前层补偿 ΔY', 'layer_delta_y', 'DBD76', 'OUT', 'real'),
+            ('当前层补偿 ΔZ', 'layer_delta_z', 'DBD80', 'OUT', 'real'),
+            ('当前层补偿 ΔX2', 'layer_delta_x2', 'DBD84', 'OUT', 'real'),
+            ('当前层补偿 ΔY2', 'layer_delta_y2', 'DBD88', 'OUT', 'real'),
+            ('当前层补偿 ΔZ2', 'layer_delta_z2', 'DBD92', 'OUT', 'real'),
         ),
     },
     {
         'key': 'product', 'number': 4, 'name': '泡棉视觉检测',
-        'subtitle': '2D 相机连续检测；DB2.DBX68.4 已停用，不回写 PLC',
+        'subtitle': '2D 相机连续检测；DB2.DBX68.4 已停用，结果写 DBX96.1',
         'phases': ('WAIT_PRODUCT', 'WAIT_MARK_RESET', 'WAIT_FOAM', 'WAIT_FOAM_RESET'),
-        'points': (),
+        'points': (('泡棉检测结果', 'foam_ok', 'DBX96.1', 'OUT', 'result'),),
     },
     {
         'key': 'upload', 'number': 5, 'name': '装箱完成与 MES 上传',
@@ -592,11 +593,15 @@ def _api_plc_write(request):
                     return JsonResponse({'success': False, 'error': f'字符串长度超过 {max_len}'})
 
             # 写入点位
+            from .listener_logs import event
+            event('plc', '人工调试请求', f'写入 {point_name}', '开始写入及回读', value=value, db=DB_NUMBER, offset=point.offset, bit=point.bit)
             adapter.write_point(point_name, value)
 
             # 回读验证
             read_back = adapter.read_point(point_name)
             verified = read_back == value
+            event('plc', '人工写入已发送', f'回读 {point_name}', '回读一致' if verified else '回读不一致，未确认成功',
+                  level='INFO' if verified else 'ERROR', expected=value, actual=read_back, db=DB_NUMBER, offset=point.offset)
 
             return JsonResponse({
                 'success': verified,
@@ -614,11 +619,15 @@ def _api_plc_write(request):
                 'timestamp': timezone.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3],
             })
         except ValueError as e:
+            from .listener_logs import event
+            event('plc', str(e), '处理人工写入请求', '校验或执行失败，未确认成功', level='ERROR', point=point_name)
             return JsonResponse({
                 'success': False,
                 'error': f'值类型转换失败: {str(e)}'
             })
         except Exception as e:
+            from .listener_logs import event
+            event('plc', str(e), '处理人工写入请求', '写入或回读失败，未确认成功', level='ERROR', point=point_name)
             return JsonResponse({
                 'success': False,
                 'error': f'写入失败: {str(e)}'
@@ -632,6 +641,7 @@ def _api_plc_write(request):
         return JsonResponse({'success': False, 'error': f'服务器错误: {str(e)}'})
 
 
+@traced
 def api_plc_write(request):
     from .plc_position_debug import ownership, active, DebugBusy
     try:
@@ -735,9 +745,9 @@ def api_plc_logs(request):
     cleanup()
     category = request.GET.get('category', '')
     rows = PLCListenerLog.objects.all()
-    if category in ('2d', '3d', 'mes', 'rack', 'connection'):
+    if category in ('2d', '3d', 'mes', 'rack', 'connection', 'plc'):
         rows = rows.filter(category=category)
-    alarms = PLCListenerLog.objects.filter(message__startswith='[报警]')
+    alarms = PLCListenerLog.objects.filter(level='ERROR')
     from django.utils.dateparse import parse_date
     from django.utils import timezone
     from datetime import datetime, time, timedelta
@@ -755,11 +765,11 @@ def api_plc_logs(request):
     window = PLCLogWindow.objects.get(pk=1)
     from datetime import timedelta
     response = JsonResponse({'records': list(rows.order_by('-pk').values(
-        'id', 'created_at', 'category', 'message')[:200]),
+        'id', 'created_at', 'category', 'message', 'level', 'event_code', 'trace_id', 'cause', 'action', 'outcome', 'context')[:200]),
         'alarms': list(alarms.order_by('-pk').values(
-            'id', 'created_at', 'category', 'message')[:50]),
+            'id', 'created_at', 'category', 'message', 'level', 'event_code', 'trace_id')[:50]),
         'debug': debug_status(),
-        'inputs': input_status(), 'auto_start': settings.PLC_LISTENER_AUTO_START, 'running': listener_running(), 'next_clear_at': window.started_at + timedelta(days=2)})
+        'inputs': input_status(), 'auto_start': settings.PLC_LISTENER_AUTO_START, 'running': listener_running(), 'next_clear_at': None})
     response['Cache-Control'] = 'no-store'
     return response
 

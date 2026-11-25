@@ -215,6 +215,26 @@ class PlcVisionResultWriter:
         return ''
 
     def write(self, result: RackLocationResult) -> dict:
+        from apps.devices.log_context import trace_scope
+        with trace_scope((result.result_data or {}).get('trace_id')):
+            return self._write_with_trace(result)
+
+    def _write_with_trace(self, result):
+        from apps.devices.listener_logs import event
+        context = dict(result_id=result.pk, task_id=result.vision_task_id, recipe_id=result.recipe_id)
+        event('plc', '收到定位结果回写请求', '校验两组补偿并准备写 PLC', '开始校验', **context)
+        try:
+            response = self._write_audited_result(result)
+        except Exception as exc:
+            event('plc', str(exc), '回写定位结果', '回写未确认完成，禁止当作成功；请核对现场状态', level='ERROR', **context)
+            raise
+        event('plc', '回写请求处理结束', '记录 PLC 写入结果',
+              '两组 XYZ 写入成功且回读一致' if response.get('success') else
+              '回写未成功：' + str(response.get('error', '未知原因')),
+              level='INFO' if response.get('success') else 'ERROR', response=response, **context)
+        return response
+
+    def _write_audited_result(self, result: RackLocationResult) -> dict:
         payload = result.result_data.get('plc_payload') or {}
         if not result.is_success:
             result.plc_write_status = 'SKIPPED'

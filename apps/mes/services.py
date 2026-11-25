@@ -1,13 +1,15 @@
 """MES 服务层：封装 MES 调用，记录每次请求/响应，支持失败重传。"""
+from apps.devices.log_context import traced
 import json
 import logging
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.core.constants import MesAction
-from .client import HttpMesClient, SimulatedMesClient
+from .client import HttpMesClient, SimulatedMesClient, UnconfiguredMesClient
 from .models import MesRecord, PkgTypeMapping
 
 logger = logging.getLogger(__name__)
@@ -48,21 +50,34 @@ def resolve_plc_rack_type(response):
     return mapping.plc_value
 
 
+def valid_mes_url(value):
+    if not isinstance(value, str) or any(c.isspace() for c in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        return parsed.scheme in {'http', 'https'} and bool(parsed.hostname) and (
+            parsed.port is None or 1 <= parsed.port <= 65535)
+    except ValueError:
+        return False
+
+
 def get_mes_client():
     """按配置返回 MES 客户端实例。
 
     MES_PROTOCOL:
       - 'rest'（默认）：内部 REST 风格 HttpMesClient；
       - 'soap'：延锋 YFPO WCF(SOAP) 客户端（20260801 校验 / 20260802 绑定 / 20260803 封箱）。
-    模拟设备开关优先；未配置合法 MES_BASE_URL 时回退模拟客户端。
+    仅显式模拟开关允许模拟成功；真实模式地址无效时返回配置失败。
     """
     if getattr(settings, 'MES_GATEWAY_ENABLED', False):
         from .remote_client import RemoteMesClient
         return RemoteMesClient()
     conf = getattr(settings, 'AUTOMATIC_ORDER', {})
     base_url = conf.get('MES_BASE_URL') or ''
-    if conf.get('USE_SIMULATED_DEVICES', False) or not base_url.strip() or not base_url.startswith(('http://', 'https://')):
+    if conf.get('USE_SIMULATED_DEVICES', False):
         return SimulatedMesClient()
+    if not valid_mes_url(base_url):
+        return UnconfiguredMesClient()
     timeout = conf.get('MES_TIMEOUT', conf.get('DEVICE_TIMEOUT_SECONDS', 8))
     protocol = (conf.get('MES_PROTOCOL') or 'rest').strip().lower()
     if protocol == 'soap':
@@ -104,8 +119,8 @@ def describe_mes_runtime():
     protocol = (conf.get('MES_PROTOCOL') or 'rest').strip().lower()
     if use_sim:
         mode = 'simulated'
-    elif not base_url.strip() or not base_url.startswith(('http://', 'https://')):
-        mode = 'simulated'  # 地址不合法时工厂同样回退模拟
+    elif not valid_mes_url(base_url):
+        mode = 'unconfigured'
     else:
         mode = protocol
     return {
@@ -129,6 +144,9 @@ class MesService:
         self.client = client or get_mes_client()
 
     def _record(self, action, request_payload, response, product=None, rack=None):
+        from apps.devices.log_context import current_trace
+        if current_trace() and not response.get('trace_id'):
+            response = {**response, 'trace_id': current_trace()}
         success = bool(response.get('success'))
         error_msg = ''
         if not success:
@@ -146,17 +164,20 @@ class MesService:
 
     # ── 业务动作 ─────────────────────────────────────
 
+    @traced
     def get_rack_recipe(self, rack_code, rack=None):
         payload = {'rack_code': rack_code}
         resp = map_pkg_type(self.client.get_rack_recipe(rack_code))
         return self._record(MesAction.GET_RACK_RECIPE, payload, resp, rack=rack)
 
+    @traced
     def upload_product_barcode(self, product_code, rack_code, product=None, rack=None):
         payload = {'product_code': product_code, 'rack_code': rack_code}
         resp = self.client.upload_product_barcode(product_code, rack_code)
         return self._record(MesAction.UPLOAD_PRODUCT_BARCODE, payload, resp,
                             product=product, rack=rack)
 
+    @traced
     def upload_boxing_result(self, payload, product=None, rack=None):
         resp = self.client.upload_boxing_result(payload)
         return self._record(MesAction.UPLOAD_BOXING_RESULT, payload, resp,
@@ -210,6 +231,17 @@ class MesService:
         except MesRecord.DoesNotExist:
             return {'success': False, 'error': f'记录 #{record_id} 不存在'}
 
+        from apps.devices.log_context import trace_scope
+        with trace_scope((record.response_payload or {}).get('trace_id')):
+            return self._retry_record_with_trace(record)
+
+    def _retry_record_with_trace(self, record):
+        from apps.devices.log_context import current_trace
+        from apps.devices.listener_logs import event
+        record_id = record.pk
+        event('mes', '人工请求重试既有 MES 记录', '沿用原任务编号重试', '开始处理',
+              event_code='mes.retry_requested', record_id=record_id)
+
         action = record.action
         payload = record.request_payload
 
@@ -234,6 +266,7 @@ class MesService:
             resp = handler(payload)
         if action == MesAction.GET_RACK_RECIPE:
             resp = map_pkg_type(resp)
+        resp = {**resp, 'trace_id': resp.get('trace_id') or current_trace()}
         new_record = MesRecord.objects.create(
             action=action,
             product=record.product,
@@ -244,6 +277,10 @@ class MesService:
             error_message='' if resp.get('success') else resp.get('error', ''),
         )
         resp['record_id'] = new_record.pk
+        event('mes', 'MES 重试已返回', '保存本次重试结果',
+              '成功' if resp.get('success') else str(resp.get('error') or '等待或失败，查看返回状态'),
+              level='INFO' if resp.get('success') else 'WARN' if resp.get('gateway_state') in ('pending','accepted','running','waiting_manual','unknown') else 'ERROR',
+              event_code='mes.retry_result', record_id=record_id, new_record_id=new_record.pk)
         logger.info('[MES] 重传 action=%s record_id=%s -> new_id=%s success=%s',
                     action, record_id, new_record.pk, resp.get('success'))
         return resp

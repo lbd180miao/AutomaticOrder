@@ -14,6 +14,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .rack_cloud_roi import required_targets, image_roi, algorithm_keys
 from .models import RackLocationRecipe
+from apps.devices.log_context import traced
 
 SALT = 'rack-dual-point-image-v1'
 
@@ -270,11 +271,14 @@ def recompute_robot_deviation(request):
 
 
 @require_POST
+@traced
 def cloud_match(request):
     """Explicit experimental registration/template actions, isolated from edge templates."""
     from .models import VisionTask
     from django.utils import timezone
     task = None
+    from apps.devices.listener_logs import event
+    data = {}
     try:
         from .rack_rivet import build_template
         from .rack_robot_points import evaluate_robot_points, workspace_context
@@ -284,6 +288,9 @@ def cloud_match(request):
             raise ValueError('未知点云匹配操作')
         if action == 'evaluate':
             task = VisionTask.objects.create(task_type='RACK_LOCATING', status='RUNNING', started_at=timezone.now())
+        if action != 'preview_rivet':
+            event('3d', '工作台人工请求', '计算定位' if action == 'evaluate' else '保存标准模板',
+                  '开始校验输入帧和配方', task_id=getattr(task, 'pk', None), recipe_id=data.get('recipe_id'))
         image_path = _signed_image(data['image_token'])
         if image_path.resolve() != _original_image(data).resolve():
             raise ValueError('原图与点云来源不一致，请重新载入')
@@ -329,6 +336,7 @@ def cloud_match(request):
                 sync_recipe_layers(recipe)
                 recipe.save(update_fields=['roi_config', 'layer_count', 'updated_at'])
             result = reference['measurement']
+            event('3d', '标准帧铆钉识别通过', '保存铆钉标准模板', '模板已保存，未写 PLC', recipe_id=recipe.pk)
         else:
             reference = (recipe.roi_config or {}).get(reference_key)
             config = data.get('config') or (recipe.roi_config or {}).get(config_key) or {}
@@ -356,6 +364,8 @@ def cloud_match(request):
             'reference': {'measurement': reference['measurement']}, 'robot_result': robot,
             'config': reference['config'], 'plc_publish_allowed': False})
     except Exception as exc:
+        event('3d', str(exc) or type(exc).__name__, '处理工作台铆钉请求', '请求失败，未写 PLC',
+              level='ERROR', task_id=getattr(task, 'pk', None), recipe_id=data.get('recipe_id') if isinstance(data, dict) else None)
         if task:
             message = f'点云计算失败：{str(exc) or type(exc).__name__}'
             VisionTask.objects.filter(pk=task.pk).update(status='FAILED', error_message=message, finished_at=timezone.now())

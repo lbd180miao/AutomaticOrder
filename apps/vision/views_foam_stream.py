@@ -23,7 +23,6 @@ def configuration(request):
     return JsonResponse({'success':True,'ready':profile is not None,
         'profile_name':profile['name'] if profile else '',
         'scope':profile.get('scope','') if profile else '请先配置正常泡棉标准模板',
-        'samples':[p.name for p in (Path(settings.BASE_DIR)/'2d_SDK/pic2').glob('*.avi')],
         'max_upload_mb':256,
         'plc_enabled':False,
         'auto_start':getattr(settings,'FOAM_STREAM_AUTO_START',False)})
@@ -47,14 +46,7 @@ def open_video(request):
                 for chunk in upload.chunks():
                     output.write(chunk)
         else:
-            data = json.loads(request.body or '{}')
-            if not isinstance(data, dict):
-                raise ValueError('请求内容必须是 JSON 对象')
-            sample = data.get('sample','')
-            allowed = {p.name:p for p in (Path(settings.BASE_DIR)/'2d_SDK/pic2').glob('*.avi')}
-            if sample not in allowed:
-                raise ValueError('请选择视频文件或列表中的测试素材')
-            path = allowed[sample]
+            raise ValueError('请导入视频文件')
         token, metadata = videos.create(path,owned=owned,owner=owner(request))
         if request.FILES.get('video'):
             metadata['filename'] = Path(request.FILES['video'].name).name

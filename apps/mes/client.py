@@ -33,6 +33,20 @@ class MesClient:
 
 # ─────────────────────────── HTTP 真实客户端 ───────────────────────────
 
+class UnconfiguredMesClient(MesClient):
+    """Fail closed while keeping the application and failed-request audit usable."""
+
+    def _failure(self, *args):
+        return {'success': False, 'configuration_error': True,
+                'error': 'MES 地址未配置或无效，请配置有效的 HTTP/HTTPS 地址'}
+
+    get_rack_recipe = _failure
+    upload_product_barcode = _failure
+    upload_boxing_result = _failure
+    upload_vision_result = _failure
+    upload_alarm = _failure
+
+
 class HttpMesClient(MesClient):
     """
     通过 HTTP POST 对接工厂 MES REST 接口。

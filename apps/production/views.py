@@ -145,7 +145,21 @@ def product_defective_api(request):
     except (json.JSONDecodeError, ValueError):
         return JsonResponse({'success': False, 'error': '无效的 JSON'}, status=400)
 
-    product_id = body.get('product_id') or body.get('product_code')
+    if not isinstance(body, dict):
+        return JsonResponse({'success': False, 'error': '请求内容必须是 JSON 对象'}, status=400)
+    # Preserve the explicit input field instead of guessing from its digits.
+    product_id = body.get('product_id')
+    if product_id is not None:
+        if (type(product_id) not in (int, str)
+                or len(str(product_id)) > 19
+                or not str(product_id).isascii() or not str(product_id).isdigit()
+                or int(product_id) <= 0 or int(product_id) > 9223372036854775807):
+            return JsonResponse({'success': False, 'error': 'product_id 必须是有效的正整数'}, status=400)
+        product_id = int(product_id)
+    else:
+        product_id = body.get('product_code')
+        if product_id is not None and not isinstance(product_id, str):
+            return JsonResponse({'success': False, 'error': 'product_code 必须是字符串'}, status=400)
     defect_reason = body.get('defect_reason', '残次品人工剔除')
     replacement_code = body.get('replacement_code')
     rack_code = body.get('rack_code')

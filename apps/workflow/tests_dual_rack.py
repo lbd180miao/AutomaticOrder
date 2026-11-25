@@ -197,10 +197,10 @@ class RoutingTests(SimpleTestCase):
 
     def test_updated_xyz_addresses_and_db_capacity(self):
         from apps.devices.plc_db100 import DB_SIZE
-        self.assertEqual(DB_SIZE, 104)
+        self.assertEqual(DB_SIZE, 102)
         self.assertEqual([POINTS_BY_NAME['layer_delta_' + axis].offset
                           for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')],
-                         [76, 80, 84, 88, 92, 96])
+                         [72, 76, 80, 84, 88, 92])
         plc = PLCAdapter(MemoryPLCTransport())
         for name, value in sample().items():
             plc.write_point(name, value)

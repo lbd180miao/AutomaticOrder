@@ -4,6 +4,8 @@
  <div class="comm-record-heading"><h3>通信记录</h3><div class="comm-record-tools"><input id="comm-filter" type="search" aria-label="筛选通信记录" placeholder="搜索条码、区位号或请求编号"><button type="button" class="btn btn-secondary" id="comm-refresh">刷新</button></div></div>
  <div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>接口</th><th>料框 / 产品条码</th><th>状态</th><th>操作</th></tr></thead><tbody id="comm-records"></tbody></table></div>
  <p class="comm-caption">显示最近 100 条通信记录</p>
+ <details class="mes-manual-debug">
+  <summary>MES 手动调试<span class="mes-debug-hint">点击展开 / 收起</span></summary>
  <div class="comm-workspace">
   <form id="comm-send" class="comm-panel">{% csrf_token %}
    <h3>发送请求</h3><p class="comm-caption">选择接口并填写条码，外部电脑查询后自动返回结果。</p>
@@ -14,13 +16,12 @@
    <p id="comm-feedback" role="status"></p>
   </form>
   <section class="comm-panel comm-response" aria-labelledby="comm-response-title">
-   <h3 id="comm-response-title">返回结果</h3><p class="comm-caption">自动接收外部电脑返回的数据。</p>
-   <div id="comm-result-status" class="comm-result-status" role="status">等待发送请求</div>
-   <dl id="comm-result-fields" class="comm-result-fields"></dl>
-   <p id="comm-result-note" class="comm-caption">发送后将在这里显示本次结果，也可以选择上方记录查看。</p>
-   <details id="comm-response-raw" hidden><summary>查看完整返回值</summary><pre id="comm-response-json"></pre></details>
+   <h3 id="comm-response-title">返回结果</h3>
+   <pre id="comm-response-json" role="status" aria-live="polite">等待发送请求</pre>
   </section>
  </div>
+ {% if show_manual_interfaces %}{% include 'mes/manual_interfaces.html' %}{% endif %}
+ </details>
  <dialog id="comm-record-dialog"><div class="comm-record-heading"><h3>通信记录详情</h3><button type="button" class="btn btn-secondary" id="comm-close-record">关闭</button></div><div id="comm-record-detail"></div></dialog>
  <dialog id="comm-config-dialog"><form id="comm-config-form">
  <h3>外部电脑通信配置</h3>

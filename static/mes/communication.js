@@ -20,13 +20,9 @@
  }
  function result(){
   const task=tasks.find(t=>t.id===selected); if(!task)return;
-  $('comm-result-status').textContent=states[task.state]||task.state;
-  $('comm-result-status').dataset.state=task.state;
-  const values=[['接口',names[task.action]||task.action],['料框码',task.payload.rack_code],['产品条码',task.payload.product_code],['料框类型',task.result?.pkg_type_code],['区位号',task.result?.bin_code],['请求编号',task.id]];
-  $('comm-result-fields').replaceChildren();
-  for(const [label,value] of values)if(value!==undefined&&value!==null&&value!=='') {const row=node('div');row.append(node('dt',label),node('dd',String(value)));$('comm-result-fields').append(row);}
-  $('comm-result-note').textContent=task.result?.error || task.error || (task.state==='succeeded'?'已收到外部电脑返回结果。':task.error?'通信暂时中断，等待恢复后自动接收结果。':terminal.has(task.state)?'请查看完整返回值核对结果。':'正在等待外部电脑返回结果…');
-  $('comm-response-raw').hidden=!terminal.has(task.state);$('comm-response-json').textContent=JSON.stringify(task.result||{},null,2);
+  $('comm-response-json').textContent=terminal.has(task.state)
+   ? JSON.stringify(task.result ?? {},null,2)
+   : (task.error || states[task.state] || '正在等待返回…');
  }
  const eventNames = {
   queued: 'AGV 已记录请求',

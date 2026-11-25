@@ -24,10 +24,10 @@ class El {
  const form=get('comm-send'); form.elements.namedItem('action').value='UPLOAD_BOXING_RESULT';form.elements.namedItem('rack_code').value='RACK001';
  await form.handlers.submit({preventDefault(){}});
  assert.equal(posts[0].operation,'send');assert.equal(posts[0].rack_code,'RACK001');
- assert.equal(get('comm-result-status').textContent,'等待外部电脑查询');
+ assert.equal(get('comm-response-json').textContent,'等待外部电脑查询');
  task.state='succeeded';task.result={success:true,bin_code:'BIN001'};
  await get('comm-refresh').handlers.click();
- assert.equal(get('comm-result-status').textContent,'成功');assert(get('comm-response-json').textContent.includes('BIN001'));
+ assert.equal(get('comm-response-json').textContent,JSON.stringify(task.result,null,2));
  await get('comm-records').children[0].children[4].children[0].handlers.click();assert(get('comm-record-dialog').open);
  assert(classes.has('comm-detail-open'));
  const detailText=get('comm-record-detail').children.map(e=>e.textContent).join('\n');

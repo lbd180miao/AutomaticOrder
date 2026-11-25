@@ -18,14 +18,14 @@
 <button id="position-start" type="submit" disabled>开始监听 PLC 3D 触发</button>
 <button id="position-stop" type="button" disabled>停止监听</button>
 </form>
-<p class="hint">DB2.DBX68.3 仅上升沿触发，PLC 约5秒后自行复位；高电平保持期间不重复拍照。两料架共用原有 XYZ 输出，每次结果覆盖上次结果。XYZ 写入 DBD76/80/84/88/92/96；仅另写料架种类 DBW100/102，其他反馈位暂不读写。</p>
+<p class="hint">DB2.DBX68.3 仅上升沿触发，PLC 约5秒后自行复位；高电平保持期间不重复拍照。两料架共用原有 XYZ 输出，每次结果覆盖上次结果。XYZ 写入 DBD72/76/80/84/88/92；另写料架种类 DBW98/100；连续泡棉结果写 DBX96.1。</p>
 <output id="position-status" aria-live="polite">调试脚本加载中；若此提示持续存在，请检查静态文件部署并强制刷新。</output>
 <p id="position-progress" class="hint" role="status">开始监听前会先检查PLC通信；通信失败不会启动拍照。</p>
 <div class="history"><table><thead><tr><th>完成时间</th><th>次数</th><th>ΔX（mm）</th><th>ΔY（mm）</th><th>ΔZ1（mm）</th><th>ΔX2（mm）</th><th>ΔY2（mm）</th><th>ΔZ2（mm）</th><th>结果 / 错误</th></tr></thead><tbody id="position-history"><tr><td colspan="9">暂无定位结果</td></tr></tbody></table></div>
 </section>
 <section class="panel">
 <h2>2D 泡棉连续检测</h2>
-<p class="hint">海康相机随服务持续采集、实时判断倒伏。DB2.DBX68.4 已停用，不监听其触发；泡棉结果不回写 PLC，3D 补偿流程不变。</p>
+<p class="hint">海康相机随服务持续采集、实时判断倒伏。DB2.DBX68.4 已停用，不监听其触发；自动模式泡棉结果写 DB2.DBX96.1（合格=1，其余=0），手动调试不自动回写。</p>
 <a class="btn btn-primary" href="{% url 'vision:foam_inspector_interactive' %}">打开连续检测工作台</a>
 </section>
 <div class="panels">

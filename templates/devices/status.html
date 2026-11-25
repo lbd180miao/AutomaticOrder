@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}设备状态 - AutomaticBoxing{% endblock %}
 {% block page_class %}device-overview inspection-page{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=inspection-overview-11">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=inspection-history-15">{% endblock %}
 {% block content %}
 {% csrf_token %}
 <section aria-label="检测结果">
@@ -43,7 +43,10 @@
   });
   async function refresh(kind) {
     try {
-      const response = await fetch('?section=' + kind, {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+      if (kind === 'log' && grid.querySelector('.inspection-log-filter')?.contains(document.activeElement)) return;
+      const params = new URLSearchParams(kind === 'log' ? location.search : '');
+      params.set('section', kind);
+      const response = await fetch('?' + params, {cache: 'no-store', signal: AbortSignal.timeout(8000)});
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const fragment = document.createElement('template');
       fragment.innerHTML = await response.text();

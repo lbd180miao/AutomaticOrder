@@ -9,8 +9,10 @@ from apps.core.constants import ResultStatus, VisionTaskType
 from .models import RackLocationResult, VisionTask
 from .rack_cloud_roi import required_targets, algorithm_keys
 from .rack_robot_points import evaluate_robot_points
+from apps.devices.log_context import traced
 
 
+@traced
 def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record=False,
                    product=None, rack=None, algorithm='rivet', camera_image=None, task=None):
     config_key, reference_key = algorithm_keys(algorithm)
@@ -33,6 +35,9 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
             raise ValueError('采集路径不在数据目录内')
         camera_image = _read_image(raw.with_name(raw.stem + '_image2d.png'))
     started = perf_counter()
+    from apps.devices.listener_logs import event
+    audit = dict(task_id=getattr(task, 'pk', None), recipe_id=getattr(recipe, 'pk', None), layer=layer_no)
+    event('3d', '当前帧已载入且配方匹配', '识别铆钉中心并计算相对补偿', '开始计算', event_code='vision.compute_started', **audit)
     result = match_rivets(cloud, metadata, reference, camera_image)
     matched = perf_counter()
     robot = evaluate_robot_points(result, reference) if result['success'] else None
@@ -50,6 +55,8 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
         'robot_groups': {},
         'plc_payload': {'compensation_valid': False, 'plc_publish_allowed': False},
     }
+    from apps.devices.log_context import current_trace
+    payload['trace_id'] = current_trace()
     if result['points'] and result['points'][0].get('xyz') is not None:
         point = result['points'][0]['xyz']
         payload.update({f'actual_{axis}': float(point[i]) for i, axis in enumerate('xyz')})
@@ -75,6 +82,10 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
             payload['error_code'] = ('ROBOT_CALIBRATION' if not robot or not robot.get('success')
                                      else 'COMPENSATION_INVALID')
     payload['plc_publish_allowed'] = payload['compensation_valid'] = allowed
+    event('3d', '铆钉识别和补偿校验完成', '检查是否允许写入 PLC',
+          '识别成功且补偿在限值内，允许后续回写；此步骤尚未写 PLC' if allowed else
+          '禁止有效补偿回写：' + payload['error_message'], level='INFO' if allowed else 'ERROR',
+          event_code='vision.compensation_valid' if allowed else 'vision.compensation_rejected', offsets=offsets, **audit)
     payload['plc_payload'].update(plc_publish_allowed=allowed, compensation_valid=allowed)
     if allowed:
         payload['plc_payload'].update({key: value for key, value in converted.items()

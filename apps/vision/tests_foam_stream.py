@@ -62,9 +62,14 @@ class VideoAPITests(SimpleTestCase):
     def test_workbench_and_post_only_endpoints(self):
         response=self.client.get('/vision/foam-inspector/')
         self.assertContains(response,'导入视频')
+        self.assertNotContains(response,'fs-samples')
         self.assertEqual(self.client.get('/vision/api/foam/stream/video/').status_code,405)
-        response=self.client.post('/vision/api/foam/stream/video/',data=json.dumps({'sample':'../db.sqlite3'}),content_type='application/json')
-        self.assertEqual(response.status_code,400)
+        with patch('apps.vision.views_foam_stream.videos.create') as create:
+            for sample in ('1.avi', '2.avi', '3.avi', '../db.sqlite3'):
+                response=self.client.post('/vision/api/foam/stream/video/',data=json.dumps({'sample':sample}),content_type='application/json')
+                self.assertEqual(response.status_code,400)
+                self.assertEqual(response.json()['error'],'请导入视频文件')
+            create.assert_not_called()
 
     def test_debug_video_decodes_and_seek_resets_without_plc(self):
         from .foam_video_sessions import VideoSession
@@ -120,7 +125,25 @@ class VideoAPITests(SimpleTestCase):
                         sessions._sessions.pop(token).close()
 
 
-class LiveIntegrationTests(SimpleTestCase):
+class LiveRuntimeTestCase(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        settings = override_settings(DATA_DIR=directory.name)
+        settings.enable()
+        self.addCleanup(settings.disable)
+        from apps.devices.adapters.plc import PLCAdapter, MemoryPLCTransport
+        for target, options in [
+            ('apps.devices.services.get_plc_adapter', {'side_effect': lambda: PLCAdapter(MemoryPLCTransport())}),
+            ('apps.vision.foam_live.LiveFoamRuntime._audit', {}),
+        ]:
+            patcher = patch(target, **options)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class LiveIntegrationTests(LiveRuntimeTestCase):
     def test_status_card_is_empty_and_details_collapsed_without_camera(self):
         from django.template.loader import render_to_string
         html=render_to_string('devices/foam_live_card.html')
@@ -183,9 +206,9 @@ class LiveIntegrationTests(SimpleTestCase):
         plc=PLCAdapter(MemoryPLCTransport())
         plc.transport.buffer[68]=16
         self.assertNotIn('foam_trigger',plc.read_listener_snapshot())
-        self.assertEqual(POINTS_BY_NAME['layer_delta_z2'].offset,96)
+        self.assertEqual(POINTS_BY_NAME['layer_delta_z2'].offset,92)
 
-    def test_capture_restart_resets_and_never_writes_plc(self):
+    def test_capture_restart_resets_with_live_plc_writer(self):
         import time
         from .foam_live import LiveFoamRuntime
         from apps.devices.adapters.camera import CameraAdapter
@@ -201,7 +224,7 @@ class LiveIntegrationTests(SimpleTestCase):
              patch.object(CameraAdapter,'acquire_frame',side_effect=capture), \
              patch.object(CameraAdapter,'decode_frame',return_value=np.full((48,64),100,np.uint8)), \
              patch.object(CameraAdapter,'close_worker'), \
-             patch('apps.devices.adapters.plc.PLCAdapter.write_point',side_effect=AssertionError('no PLC writes')):
+             patch('apps.devices.services.get_plc_adapter',return_value=Mock()):
             try:
                 live.start()
                 deadline=time.monotonic()+2
@@ -216,7 +239,7 @@ class LiveIntegrationTests(SimpleTestCase):
             self.assertFalse(CameraAdapter._stream_active)
 
 
-class ManualContinuousTests(SimpleTestCase):
+class ManualContinuousTests(LiveRuntimeTestCase):
     def test_manual_pause_survives_new_runtime_and_resume_keeps_capture(self):
         from .foam_live import LiveFoamRuntime
         from apps.devices.plc_position_debug import ownership, active
@@ -298,7 +321,7 @@ class ManualContinuousTests(SimpleTestCase):
                 live.set_manual.assert_called_with(enabled)
             live.stop.assert_not_called()
 
-class FieldReadinessTests(SimpleTestCase):
+class FieldReadinessTests(LiveRuntimeTestCase):
     def test_decode_error_recovers_without_operator_restart(self):
         import time
         from .foam_live import LiveFoamRuntime

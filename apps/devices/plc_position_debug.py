@@ -9,6 +9,7 @@ from pathlib import Path
 from django.conf import settings
 
 from .plc_db100 import POSITION_FAILURE_OFFSET, PLC_SCAN_INTERVAL
+from .log_context import traced
 
 
 class DebugBusy(RuntimeError):
@@ -117,64 +118,81 @@ def step(state, plc, capture, save=lambda: None):
         return
     if phase in ('WAIT_ACK', 'WAIT_RESET'):
         if not trigger:
+            state.pop('trace_id', None)
             state.update(phase='WAIT_TRIGGER', message='等待下一次触发')
             save()
         return
     if phase not in ('CAPTURING', 'WRITE_PENDING') and not trigger:
         return
-    if phase == 'CAPTURING':
-        # A previous request died after consuming the trigger. Never capture it twice.
-        state['pending_result'] = {
-            'ok': False, 'error': '上次采集被中断，回写失败结果',
-            'values': dict.fromkeys(('x', 'y', 'z', 'x2', 'y2', 'z2'), POSITION_FAILURE_OFFSET),
-        }
-    elif phase != 'WRITE_PENDING':
-        state.update(phase='CAPTURING', message='正在采集点云并计算双组三轴补偿',
-                     error='', values=None, result_id=None, done=False, ok=False, capture_done=False)
+    from .log_context import trace_scope, ensure_trace
+    with trace_scope(ensure_trace(state)):
+        if phase == 'CAPTURING':
+            # A previous request died after consuming the trigger. Never capture it twice.
+            state['pending_result'] = {
+                'ok': False, 'error': '上次采集被中断，回写失败结果',
+                'values': dict.fromkeys(('x', 'y', 'z', 'x2', 'y2', 'z2'), POSITION_FAILURE_OFFSET),
+            }
+        elif phase != 'WRITE_PENDING':
+            state.update(phase='CAPTURING', message='正在采集点云并计算双组三轴补偿',
+                         error='', values=None, result_id=None, done=False, ok=False, capture_done=False)
+            save()
+            try:
+
+                def captured():
+                    state['capture_done'] = True
+                    save()
+
+                result = capture(state['recipe_id'], state['layer_no'], on_captured=captured)
+                state['result_id'] = result.get('result_id')
+                if not result.get('is_success'):
+                    raise ValueError(result.get('error_message') or '3D 定位失败')
+                from .plc_db100 import position_values
+                values = position_values(result)
+                pending = {'ok': True, 'error': '', 'values': values}
+            except Exception as exc:
+                pending = {'ok': False, 'error': str(exc),
+                           'values': dict.fromkeys(('x', 'y', 'z', 'x2', 'y2', 'z2'), POSITION_FAILURE_OFFSET)}
+            state['pending_result'] = pending
+        state['phase'] = 'WRITE_PENDING'
         save()
+        pending = state['pending_result']
+        from .listener_logs import event
+        audit = dict(result_id=state.get('result_id'), recipe_id=state.get('recipe_id'), values=pending['values'])
+        if not state.get('write_audit_started'):
+            event('plc', '调试定位计算完成' if pending['ok'] else pending['error'],
+                  '写入两组补偿' if pending['ok'] else '写入两组失败值 0', '开始写入并回读校验', event_code='plc.write_started', **audit)
+            state['write_audit_started'] = True
+
+        def verified(name, value):
+            plc.write_point(name, value)
+            if plc.read_point(name) != value:
+                raise ValueError(f'{name} 写后回读不一致')
+
         try:
-
-            def captured():
-                state['capture_done'] = True
-                save()
-
-            result = capture(state['recipe_id'], state['layer_no'], on_captured=captured)
-            state['result_id'] = result.get('result_id')
-            if not result.get('is_success'):
-                raise ValueError(result.get('error_message') or '3D 定位失败')
-            from .plc_db100 import position_values
-            values = position_values(result)
-            pending = {'ok': True, 'error': '', 'values': values}
+            for axis, value in pending['values'].items():
+                verified(f'layer_delta_{axis}', value)
         except Exception as exc:
-            pending = {'ok': False, 'error': str(exc),
-                       'values': dict.fromkeys(('x', 'y', 'z', 'x2', 'y2', 'z2'), POSITION_FAILURE_OFFSET)}
-        state['pending_result'] = pending
-    state['phase'] = 'WRITE_PENDING'
-    save()
-    pending = state['pending_result']
-
-    def verified(name, value):
-        plc.write_point(name, value)
-        if plc.read_point(name) != value:
-            raise ValueError(f'{name} 写后回读不一致')
-
-    try:
-        for axis, value in pending['values'].items():
-            verified(f'layer_delta_{axis}', value)
-    except Exception as exc:
-        state.update(done=False, ok=False, error=f"{pending['error']}；PLC回写失败：{exc}".lstrip('；'),
-                     message='结果尚未完整回写，将重试回写，不重复拍照')
+            if state.get('write_audit_error') != str(exc):
+                event('plc', str(exc), '处理定位调试回写', '未完整回写；保留结果，下一轮只重试回写，不重复拍照', level='ERROR', event_code='plc.write_retry', **audit)
+                state['write_audit_error'] = str(exc)
+            state.update(done=False, ok=False, error=f"{pending['error']}；PLC回写失败：{exc}".lstrip('；'),
+                         message='结果尚未完整回写，将重试回写，不重复拍照')
+            save()
+            return
+        event('plc', '六个值写后回读一致', '完成定位调试回写',
+              '补偿已写入，等待触发复位' if pending['ok'] else '定位失败，两组失败值 0 已回读确认', event_code='plc.write_verified', **audit)
+        state.pop('write_audit_started', None)
+        state.pop('write_audit_error', None)
+        state.update(phase='WAIT_ACK', values=pending['values'], ok=pending['ok'], done=True,
+                     error=pending['error'], count=state.get('count', 0) + 1,
+                     completed_at=time.strftime('%Y-%m-%d %H:%M:%S'),
+                     message=('补偿已覆盖写入，等待触发复位' if pending['ok'] else
+                              '定位失败，两组X/Y/Z已覆盖写入0'))
+        state.pop('pending_result', None)
         save()
-        return
-    state.update(phase='WAIT_ACK', values=pending['values'], ok=pending['ok'], done=True,
-                 error=pending['error'], count=state.get('count', 0) + 1,
-                 completed_at=time.strftime('%Y-%m-%d %H:%M:%S'),
-                 message=('补偿已覆盖写入，等待触发复位' if pending['ok'] else
-                          '定位失败，两组X/Y/Z已覆盖写入0'))
-    state.pop('pending_result', None)
-    save()
 
 
+@traced
 def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=None, is_production=False, task=None):
     from apps.vision.models import VisionTask
     from django.utils import timezone

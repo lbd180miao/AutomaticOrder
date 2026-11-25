@@ -32,6 +32,13 @@ class PLCListenerLog(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     category = models.CharField(max_length=16, db_index=True)
     message = models.TextField()
+    level = models.CharField(max_length=8, default='INFO', db_index=True)
+    event_code = models.CharField(max_length=80, default='legacy', db_index=True)
+    trace_id = models.CharField(max_length=64, blank=True, db_index=True)
+    cause = models.TextField(blank=True)
+    action = models.TextField(blank=True)
+    outcome = models.TextField(blank=True)
+    context = models.JSONField(default=dict, blank=True)
 
 
 class PLCLogWindow(models.Model):

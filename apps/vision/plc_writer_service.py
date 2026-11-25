@@ -11,6 +11,7 @@ from apps.devices.services import get_plc_adapter
 from apps.devices.adapters.plc import MemoryPLCTransport
 from apps.devices.plc_db100 import position_values
 from apps.devices.plc_position_debug import ownership, active, dual_group_position
+from apps.devices.log_context import traced
 
 from apps.devices.services import DeviceService
 from apps.alarms.services import AlarmService
@@ -33,6 +34,7 @@ class PLCCompensationWriter:
         self.alarm_service = AlarmService()
         self.logger = logging.getLogger(self.__class__.__name__)
     
+    @traced
     def write_compensation_to_plc(
         self,
         compensation: CompensationData,
@@ -65,10 +67,14 @@ class PLCCompensationWriter:
             f"Y={compensation.compensation_y:.2f}mm, "
             f"Z={compensation.compensation_z:.2f}mm"
         )
+        from apps.devices.listener_logs import event
+        audit = dict(result_id=result_id, recipe_id=recipe_id, layer=layer_no)
+        event('plc', '收到补偿写入请求', '校验并写入两组补偿', '开始处理', **audit)
         
         # 验证补偿值
         if validate and not compensation.is_valid:
             error_msg = f"补偿值无效，拒绝写入PLC: {compensation.validation_message}"
+            event('plc', error_msg, '校验补偿', '拒绝写入，未操作 PLC', level='ERROR', **audit)
             self.logger.warning(error_msg)
             
             if result_id:
@@ -117,6 +123,7 @@ class PLCCompensationWriter:
                 adapter.send_rack_offsets({f'offset_{axis}': value for axis, value in values.items()})
             simulated = isinstance(adapter.transport, MemoryPLCTransport)
             message = '补偿已写入模拟PLC并回读验证' if simulated else '双组补偿已写入PLC并回读验证'
+            event('plc', '六个补偿值写入并回读一致', '完成补偿回写', message, values=values, **audit)
             if result_id:
                 self._update_result_plc_status(
                     result_id,
@@ -135,6 +142,7 @@ class PLCCompensationWriter:
         
         except Exception as e:
             error_msg = f"写入PLC异常: {str(e)}"
+            event('plc', str(e), '执行补偿回写', '未确认回写成功：' + error_msg, level='ERROR', **audit)
             self.logger.exception(error_msg)
             
             if result_id:
@@ -193,16 +201,18 @@ class PLCCompensationWriter:
             )
             
             # 写入PLC
-            return self.write_compensation_to_plc(
-                compensation=compensation,
-                layer_no=result.layer_no,
-                position_no=result.position_no,
-                rack_side=result.side,
-                recipe_id=result.recipe_id,
-                result_id=result_id,
-                validate=validate,
-                second_group={axis: grouped[f'compensation_{axis}2'] for axis in 'xyz'},
-            )
+            from apps.devices.log_context import trace_scope
+            with trace_scope((result.result_data or {}).get('trace_id')):
+                return self.write_compensation_to_plc(
+                    compensation=compensation,
+                    layer_no=result.layer_no,
+                    position_no=result.position_no,
+                    rack_side=result.side,
+                    recipe_id=result.recipe_id,
+                    result_id=result_id,
+                    validate=validate,
+                    second_group={axis: grouped[f'compensation_{axis}2'] for axis in 'xyz'},
+                )
         
         except RackLocationResult.DoesNotExist:
             error_msg = f"定位结果不存在: ID={result_id}"

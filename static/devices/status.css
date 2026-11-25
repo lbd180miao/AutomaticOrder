@@ -109,6 +109,16 @@
 
 .page.inspection-page{max-width:none;padding:20px 24px 32px}
 .inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(290px,.65fr);gap:16px;align-items:start}
+/* Let the log consume spare viewport space without stretching the camera cards. */
+body:has(.inspection-page){height:100vh;height:100dvh;display:flex;flex-direction:column}
+body:has(.inspection-page)>.topbar{flex-shrink:0}
+.page.inspection-page{flex:1;display:flex;flex-direction:column;width:100%;min-height:0;padding-bottom:16px}
+.inspection-page>section{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.inspection-page .inspection-grid{flex:1;min-height:0;margin-bottom:0;grid-template-rows:max-content minmax(240px,1fr)}
+.inspection-page .inspection-combined-log{align-self:stretch;display:flex;flex-direction:column;min-height:240px}
+.inspection-page .inspection-combined-log>header,.inspection-page .inspection-combined-log>p{flex-shrink:0}
+.inspection-page .inspection-combined-log>p{margin:0;padding:0 18px 12px;overflow-wrap:anywhere}
+.inspection-page .inspection-combined-log .inspection-log{flex:1;min-height:0;max-height:none}
 .inspection-page .inspection-picture img{object-fit:contain}
 .inspection-status-body{padding:0 18px 16px}
 .inspection-status-body h3{margin:4px 0 10px;color:#526476;font-size:14px}
@@ -125,5 +135,11 @@
 .inspection-plc-values dd{margin:0;text-align:right;overflow-wrap:anywhere;min-width:0;font-weight:600}
 .inspection-plc-values .is-working{color:#087f5b}
 .inspection-status-note{font-size:12px;color:#64748b;margin:16px 0 0}
-@media(max-width:1050px){.inspection-page .inspection-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.inspection-status{grid-column:1/-1}}
-@media(max-width:650px){.page.inspection-page{padding:12px}.inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1050px){.inspection-page .inspection-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:max-content max-content minmax(240px,1fr)}.inspection-status{grid-column:1/-1}}
+@media(max-width:650px){.page.inspection-page{padding:12px}.inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:max-content max-content max-content minmax(240px,1fr)}}
+
+.inspection-log-filter{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:0 0 10px}.inspection-log-filter label{display:flex;flex-direction:column;gap:4px}.inspection-log-filter input,.inspection-log-filter select{max-width:100%;padding:6px}.inspection-log li{overflow-wrap:anywhere}
+.inspection-card .inspection-log-heading{flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:12px 24px}
+.inspection-log-heading h2{flex-shrink:0}
+.inspection-log-heading .inspection-log-filter{flex:1;min-width:0;margin:0}
+@media(max-width:760px){.inspection-log-heading .inspection-log-filter{flex-basis:100%}}

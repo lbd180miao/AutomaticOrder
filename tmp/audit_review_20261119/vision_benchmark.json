@@ -1,0 +1,96 @@
+{
+  "position_failure_writes": [
+    [
+      "layer_delta_x",
+      0.0
+    ],
+    [
+      "layer_delta_y",
+      0.0
+    ],
+    [
+      "layer_delta_z",
+      0.0
+    ],
+    [
+      "layer_delta_x2",
+      0.0
+    ],
+    [
+      "layer_delta_y2",
+      0.0
+    ],
+    [
+      "layer_delta_z2",
+      0.0
+    ]
+  ],
+  "current_default_recipe": {
+    "id": 17,
+    "algorithm": "cloud_center",
+    "exception": "ValueError",
+    "message": "料架定位已改为铆钉算法，请重新框选并保存铆钉标准模板"
+  },
+  "persist_existing_cloud": {
+    "shape": [
+      1080,
+      1440,
+      3
+    ],
+    "source": "media/vision/rack_workbench/2026/11/15/rack_workbench_053757_369985.npy",
+    "times_ms": [
+      207.83,
+      190.85,
+      181.8
+    ],
+    "output_bytes": 119286918
+  },
+  "rivet_roi_100": {
+    "roi": [
+      670,
+      490,
+      100,
+      100
+    ],
+    "elapsed_ms": 94.85,
+    "candidates": 0,
+    "counts": {
+      "seeds": 0,
+      "bright": 0,
+      "tile_hits": 0,
+      "appearance": 0
+    }
+  },
+  "rivet_roi_300": {
+    "roi": [
+      570,
+      390,
+      300,
+      300
+    ],
+    "elapsed_ms": 321.35,
+    "candidates": 1,
+    "counts": {
+      "seeds": 0,
+      "bright": 0,
+      "tile_hits": 1,
+      "appearance": 1
+    }
+  },
+  "rivet_roi_600": {
+    "roi": [
+      420,
+      240,
+      600,
+      600
+    ],
+    "elapsed_ms": 749.65,
+    "candidates": 3,
+    "counts": {
+      "seeds": 0,
+      "bright": 0,
+      "tile_hits": 3,
+      "appearance": 3
+    }
+  }
+}

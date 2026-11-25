@@ -56,6 +56,13 @@ class RackRecipe(TimeStampedModel):
     mes_updated_at = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
 
+    # Preserve the master recipe association introduced by migration 0006.
+    rack_location_recipe = models.ForeignKey(
+        'vision.RackLocationRecipe', blank=True, null=True,
+        on_delete=models.PROTECT, related_name='rack_master_recipes',
+        help_text='整份料架主配方共用的 3D 定位技术配方。',
+    )
+
     def __str__(self):
         return self.recipe_code
 

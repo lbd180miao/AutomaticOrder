@@ -116,6 +116,8 @@ def poll_loop(stop, interval, retry_interval, factory=None):
         from .station_service import StationWorkflowService
         factory = StationWorkflowService
     from apps.devices.listener_logs import record, cleanup
+    from apps.devices.repeated_events import RepeatedEvents
+    incidents = RepeatedEvents()
     service = None
     previous_phase = None
     connection_reported = False
@@ -138,7 +140,8 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                     service.input_sampler = PLCInputSampler(service.plc)
                 cycle, changed = service.poll_once()
                 if not connection_reported and getattr(service, 'last_scan_succeeded', False):
-                    record('connection', 'PLC 扫描成功，监听运行中')
+                    incidents.observe('plc.connection', 'online', 'connection', 'PLC 扫描成功',
+                                      '恢复输入扫描和业务分派', '监听运行中')
                     logger.info('PLC 扫描成功，监听运行中（此前连续失败 %s 次）', failure_count)
                     last_error = None
                     failure_count = 0
@@ -150,12 +153,13 @@ def poll_loop(stop, interval, retry_interval, factory=None):
             except Exception as exc:
                 publish_inputs(error=str(exc))
                 failure_count += 1
+                incidents.observe('plc.connection', 'offline', 'connection', str(exc),
+                                  '暂停扫描并安排重连', f'{retry_interval} 秒后重试，其他服务继续', level='ERROR')
                 error_key = (type(exc), str(exc))
                 now = time.monotonic()
                 if error_key != last_error or now - last_error_at >= 60:
                     message = (f'PLC 监听失败，{retry_interval} 秒后重连'
                                f'（连续失败 {failure_count} 次，同类告警每 60 秒汇总）：{exc}')
-                    record('connection', f'[报警] {message}')
                     logger.error(message, exc_info=not isinstance(exc, (ConnectionError, TimeoutError)))
                     last_error, last_error_at = error_key, now
                 if service is not None:

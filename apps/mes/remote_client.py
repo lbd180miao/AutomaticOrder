@@ -37,6 +37,7 @@ def database():
         id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, direction TEXT,
         kind TEXT, data TEXT, created REAL)''')
     connection.execute('CREATE INDEX IF NOT EXISTS communication_task_idx ON communication_events(task_id)')
+    connection.execute('CREATE TABLE IF NOT EXISTS task_traces (task_id TEXT PRIMARY KEY, trace_id TEXT NOT NULL)')
     try:
         with connection:
             yield connection
@@ -50,6 +51,11 @@ def rows():
 
 
 def log_event(db, task_id, kind, data):
+    trace = db.execute('SELECT trace_id FROM task_traces WHERE task_id=?', (task_id,)).fetchone()
+    data = {**data, 'trace_id': trace['trace_id'] if trace else task_id, 'event_code': 'mes.' + kind}
+    outcome = data.get('result') if isinstance(data.get('result'), dict) else {}
+    data['level'] = ('WARN' if data.get('state') in ('unknown', 'waiting_manual') else
+                     'ERROR' if kind == 'transport_error' or data.get('state') == 'failed' or outcome.get('success') is False else 'INFO')
     db.execute('INSERT INTO communication_events (task_id,direction,kind,data,created) VALUES (?,?,?,?,?)',
                (task_id, 'AGV 本机', kind, json.dumps(data, ensure_ascii=False), time.time()))
 
@@ -84,6 +90,7 @@ def health():
 
 
 def submit(action, payload, business_key=None):
+    from apps.devices.log_context import current_trace, new_trace
     start_worker()
     task_id = str(uuid.uuid4())
     now = time.time()
@@ -96,6 +103,7 @@ def submit(action, payload, business_key=None):
         db.execute('INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?)',
                    (task_id, business_key, action, json.dumps(payload, ensure_ascii=False),
                     'pending', '{}', '', now, now))
+        db.execute('INSERT INTO task_traces VALUES (?,?)', (task_id, current_trace() or new_trace()))
         log_event(db, task_id, 'queued', {'action': action, 'payload': payload})
     _wake.set()
     return task_id
@@ -107,7 +115,9 @@ def result(task_id):
     if not row:
         raise ValueError('任务不存在')
     data = json.loads(row['result'])
-    return {**data, 'success': row['state'] == 'succeeded', 'gateway_request_id': task_id,
+    with database() as db:
+        trace = db.execute('SELECT trace_id FROM task_traces WHERE task_id=?', (task_id,)).fetchone()
+    return {**data, 'trace_id': trace['trace_id'] if trace else task_id, 'success': row['state'] == 'succeeded', 'gateway_request_id': task_id,
             'gateway_state': row['state'],
             'error': data.get('error') or row['error'] or
                      ('' if row['state'] == 'succeeded' else 'MES 任务尚未成功，请查看通信任务状态')}
@@ -122,8 +132,11 @@ def deliver_once():
         session.headers['Authorization'] = 'Bearer ' + cfg['token']
         for task in pending:
             try:
+                with database() as db:
+                    trace = db.execute('SELECT trace_id FROM task_traces WHERE task_id=?', (task['id'],)).fetchone()
                 response = session.post(cfg['gateway_url'].rstrip('/') + '/api/tasks',
-                    json={'id': task['id'], 'action': task['action'], 'payload': json.loads(task['payload'])},
+                    json={'id': task['id'], 'trace_id': trace['trace_id'] if trace else task['id'],
+                          'action': task['action'], 'payload': json.loads(task['payload'])},
                     timeout=(3, 5))
                 response.raise_for_status()
                 body = response.json()

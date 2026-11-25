@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}2D 泡棉倒伏检测 - AutomaticBoxing{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=2">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=20261123">{% endblock %}
 {% block content %}
 <section id="foam-stream" class="fs-workbench" data-api="/vision/api/foam/stream/">
   {% csrf_token %}
@@ -30,11 +30,10 @@
           <button id="fs-restart" class="btn btn-secondary" disabled>从头检测</button>
           <label>速度 <select id="fs-speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
         </div>
-        <div class="fs-samples"><span>现场测试素材</span><div id="fs-samples"></div></div>
       </div>
       <div id="fs-live-controls" class="fs-controls" hidden>
         <div class="fs-actions"><button id="fs-start-live" class="btn btn-primary">进入手动连续调试</button><button id="fs-stop-live" class="btn btn-secondary">退出调试并恢复自动</button><button id="fs-reset-live" class="btn btn-secondary">开始新一轮检测</button></div>
-        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>相机持续采集，算法持续检测。进入手动调试会暂停软件自动工序分派，PLC 心跳保持；关闭网页仍保持调试，需点击“退出调试并恢复自动”。泡棉结果不回写 PLC。</p>
+        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>相机持续采集，算法持续检测。进入手动调试会暂停软件自动工序分派，PLC 心跳保持；关闭网页仍保持调试，需点击“退出调试并恢复自动”。自动模式将泡棉结果写入 DB2.DBX96.1：合格=1，不合格、未判定或断流=0；手动调试不自动回写。</p>
       </div>
       <div id="fs-error" class="fs-error" role="alert" hidden></div>
     </section>
@@ -51,5 +50,5 @@
   </div>
   <footer class="fs-legend"><span><i class="normal"></i>正常展开</span><span><i class="fallen"></i>确认倒伏 NG</span><span><i class="unknown"></i>未确认 / 定位不足</span><p>没有看清泡棉时不判 OK；显示最新检测结果，相机连续检测的每次 NG 均保存日志，后续 OK 不删除 NG 记录。</p></footer>
 </section>
-<script src="{% static 'vision/js/foam_stream.js' %}?v=3" defer></script>
+<script src="{% static 'vision/js/foam_stream.js' %}?v=20261123" defer></script>
 {% endblock %}

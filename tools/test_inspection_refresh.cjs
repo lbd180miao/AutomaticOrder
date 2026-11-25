@@ -11,10 +11,10 @@ function card(kind, value) {
 }
 for (const kind of ['rack', 'foam', 'log']) cards[kind] = card(kind, kind + '-initial');
 const kindOf = selector => selector.match(/data-inspection="(\w+)"/)[1];
-const grid = {querySelector: s => s.startsWith('#') ? null : cards[kindOf(s)],
+const grid = {querySelector: s => s.startsWith('#') || s === '.inspection-log-filter' ? null : cards[kindOf(s)],
  querySelectorAll: s => s === '[data-inspection]' ? Object.values(cards) : [], addEventListener() {}};
 const pending = [], timers = [];
-const context = {console, URL, URLSearchParams, AbortSignal, HTMLImageElement: class {},
+const context = {console, URL, URLSearchParams, AbortSignal, HTMLImageElement: class {}, location: {search: '?log_date=2026-11-20&log_category=3d&log_q=123&log_page=2'},
  document: {hidden: false, getElementById: id => id === 'latest-inspections' ? grid : null,
  createElement: () => ({set innerHTML(text) {const data = JSON.parse(text); this.content = {querySelector: s => card(kindOf(s), data[kindOf(s)])};}})},
  window: {setTimeout: fn => timers.push(fn)}, fetch: (url) => new Promise(resolve => pending.push({url, resolve}))};
@@ -25,20 +25,19 @@ async function finish(index, rack, foam) {
 }
 (async () => {
  cards.rack.querySelector('.inspection-details').open = true;
- assert.deepEqual(pending.map(p => p.url), ['?section=rack', '?section=foam', '?section=log']);
+ const logUrl = '?log_date=2026-11-20&log_category=3d&log_q=123&log_page=2&section=log';
+ assert.deepEqual(pending.map(p => p.url), ['?section=rack', logUrl]);
  // Keep 3D pending: neither foam nor logs may wait for its response.
- await finish(2, 'rack-ignored', 'foam-ignored');
+ await finish(1, 'rack-ignored', 'foam-ignored');
  assert.deepEqual(replaced, ['log']);
- await finish(1, 'rack-ignored', 'foam-new');
- assert.deepEqual(replaced, ['log', 'foam']);
  assert.equal(cards.rack.outerHTML, 'rack-initial');
  await finish(0, 'rack-new', 'foam-ignored');
  assert.equal(cards.rack.querySelector('.inspection-details').open, true);
- assert.equal(cards.foam.outerHTML, 'foam-new');
+ assert.equal(cards.foam.outerHTML, 'foam-initial');
  const again = timers.shift()();
- assert.equal(pending[3].url, '?section=log');
- await finish(3, 'rack-ignored', 'foam-ignored');
+ assert.equal(pending[2].url, logUrl);
+ await finish(2, 'rack-ignored', 'foam-ignored');
  await again;
- assert.deepEqual(replaced, ['log', 'foam', 'rack']);
- console.log('PASS: log and foam refresh while 3D is pending; unchanged logs and details are preserved');
+ assert.deepEqual(replaced, ['log', 'rack']);
+ console.log('PASS: logs refresh while 3D is pending; date, category, query, page and details are preserved');
 })().catch(error => {console.error(error); process.exitCode = 1;});

@@ -86,8 +86,12 @@ class Gateway(CommunicationMixin):
             state = ('waiting_manual' if mode and mode['mode'] == 'manual'
                      and payload.get('_source') != 'communication_debug' else 'accepted')
             now = time.time()
+            trace_id = body.get('trace_id') or task_id
+            if not isinstance(trace_id, str) or not 1 <= len(trace_id) <= 64 or not all(c.isalnum() or c in '-_' for c in trace_id):
+                raise ValueError('日志任务编号无效')
             db.execute('INSERT INTO tasks VALUES (?,?,?,?,?,?,?)',
                        (task_id, action, encoded, state, '{}', now, now))
+            db.execute('INSERT INTO task_traces VALUES (?,?)', (task_id, trace_id))
             event(db, task_id, 'AGV → 外部电脑', 'request_received', {'action':action, 'payload':payload, 'state':state})
             row = db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
         self.wake.set()
@@ -266,6 +270,9 @@ class Gateway(CommunicationMixin):
                 return reply('200 OK', self.communication_detail(path.rsplit('/', 1)[-1]))
             if path == '/api/communication' and env['REQUEST_METHOD'] == 'GET':
                 return reply('200 OK', self.communication_status())
+            if path == '/api/communication/events' and env['REQUEST_METHOD'] == 'GET':
+                after = parse_qs(env.get('QUERY_STRING', '')).get('after', ['0'])[0]
+                return reply('200 OK', self.communication_events_since(after))
             if path in ('/api/communication/mode', '/api/communication/reply') and env['REQUEST_METHOD'] == 'POST':
                 length = int(env.get('CONTENT_LENGTH') or 0)
                 if not 0 < length <= 16384:

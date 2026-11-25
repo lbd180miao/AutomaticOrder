@@ -8,6 +8,7 @@ BUSINESS_ACTIONS = ('GET_RACK_RECIPE', 'UPLOAD_PRODUCT_BARCODE', 'UPLOAD_BOXING_
 
 
 def schema(db):
+    db.execute('CREATE TABLE IF NOT EXISTS task_traces (task_id TEXT PRIMARY KEY, trace_id TEXT NOT NULL)')
     db.execute("CREATE TABLE IF NOT EXISTS communication_modes (action TEXT PRIMARY KEY, mode TEXT NOT NULL)")
     db.execute("""CREATE TABLE IF NOT EXISTS communication_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT UNIQUE, task_id TEXT,
@@ -15,6 +16,11 @@ def schema(db):
 
 
 def event(db, task_id, direction, kind, data, *, once=False):
+    trace = db.execute('SELECT trace_id FROM task_traces WHERE task_id=?', (task_id,)).fetchone()
+    data = {**data, 'trace_id': trace[0] if trace else task_id, 'event_code': 'mes.' + kind}
+    outcome = data.get('result') if isinstance(data.get('result'), dict) else {}
+    data['level'] = ('WARN' if data.get('state') in ('unknown', 'waiting_manual') else
+                     'ERROR' if data.get('state') == 'failed' or data.get('success') is False or outcome.get('success') is False else 'INFO')
     encoded = json.dumps(data, ensure_ascii=False, sort_keys=True)
     key = hashlib.sha256((str(task_id)+kind+encoded).encode()).hexdigest() if once else str(uuid.uuid4())
     db.execute('INSERT OR IGNORE INTO communication_events (event_key,task_id,direction,kind,data,created) VALUES (?,?,?,?,?,?)',
@@ -22,6 +28,17 @@ def event(db, task_id, direction, kind, data, *, once=False):
 
 
 class CommunicationMixin:
+    def communication_events_since(self, after=0):
+        after = max(0, int(after))
+        with self.db() as db:
+            rows = [dict(row) for row in db.execute(
+                'SELECT id,task_id,direction,kind,data,created FROM communication_events WHERE id>? ORDER BY id LIMIT 500',
+                (after,))]
+        for row in rows:
+            row['data'] = json.loads(row['data'])
+        return {'success': True, 'events': rows, 'after': rows[-1]['id'] if rows else after,
+                'has_more': len(rows) == 500}
+
     def communication_status(self):
         with self.db() as db:
             modes = dict(db.execute('SELECT action,mode FROM communication_modes'))

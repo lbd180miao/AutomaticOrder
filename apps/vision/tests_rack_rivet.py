@@ -29,6 +29,32 @@ class RivetTests(SimpleTestCase):
     def detector(self, gray, roi, *args):
         return [dict(u=roi[0]+10., v=10., ranking_score=90., score=90.)], {}
 
+    def test_three_rivets_use_same_centers_as_single_roi_mode(self):
+        def measurement(cloud, hit):
+            index = int(hit['u'] // 20)
+            return {'xyz_mm': self.xyz[index].tolist(), 'status': 'OK_ESTIMATE'}
+
+        with patch.object(rack_rivet, 'detect_image', side_effect=self.detector) as detect, patch.object(
+                rack_rivet, 'measure_with_fallback', side_effect=measurement) as take_point:
+            previews = [rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, target)
+                        for target in rack_rivet.TARGETS]
+            preview_calls = detect.call_args_list[:]
+            detect.reset_mock()
+            take_point.reset_mock()
+            result = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata)
+            self.assertEqual(detect.call_count, 3)
+            self.assertEqual(take_point.call_count, 3)
+            for before, after in zip(preview_calls, detect.call_args_list):
+                np.testing.assert_array_equal(before.args[0], after.args[0])
+                self.assertEqual(before.args[1:], after.args[1:])
+        self.assertTrue(result['success'])
+        for point, detection, preview in zip(result['points'], result['detections'], previews):
+            center = preview['rivets'][0]
+            self.assertEqual(point['pixel'], center['pixel'])
+            self.assertEqual(point['xyz'], center['measurement']['xyz_mm'])
+            self.assertEqual(detection['measurement'], center['measurement'])
+        np.testing.assert_allclose(result['relative_vectors'], self.xyz[:2] - self.xyz[2])
+
     def test_unloading_preview_and_reference(self):
         self.config['rack_layers'] = 2
         self.config['rack_layout'] = 'unloading'

@@ -30,9 +30,9 @@ class FirstGroupTests(SimpleTestCase):
         step(state, PLC(), capture)
         self.assertTrue(state['ok'])
         self.assertEqual([values['layer_delta_'+a] for a in 'xyz'], [1.25,-2.5,3.75])
-        self.assertEqual([POINTS_BY_NAME['layer_delta_'+a].offset for a in 'xyz'], [76,80,84])
+        self.assertEqual([POINTS_BY_NAME['layer_delta_'+a].offset for a in 'xyz'], [72,76,80])
         self.assertEqual([values['layer_delta_'+a+'2'] for a in 'xyz'], [91,92,93])
-        self.assertEqual([POINTS_BY_NAME['layer_delta_'+a+'2'].offset for a in 'xyz'], [88,92,96])
+        self.assertEqual([POINTS_BY_NAME['layer_delta_'+a+'2'].offset for a in 'xyz'], [84,88,92])
         self.assertEqual({name for name, _ in writes}, {'layer_delta_' + axis for axis in ('x','y','z','x2','y2','z2')})
         count = len(writes)
         step(state, PLC(), lambda *_: self.fail('same trigger captured twice'))
@@ -122,7 +122,7 @@ class NewDBContractTests(SimpleTestCase):
         from .adapters.plc import PLCAdapter, MemoryPLCTransport
         from .plc_db100 import DB_SIZE
         plc = PLCAdapter(MemoryPLCTransport())
-        self.assertEqual(DB_SIZE, 104)
+        self.assertEqual(DB_SIZE, 102)
         plc.write_point('rack_type_code', 2)
         plc.write_point('rack_type_code', 1)
         self.assertEqual(plc.read_point('rack_type_code'), 1)
@@ -203,20 +203,18 @@ class StationContractTests(SimpleTestCase):
         service._position_trigger(cycle, {'position_trigger':True})
         for a,v in zip(('x','y','z','x2','y2','z2'),range(1,7)):
             self.assertEqual(service.plc.read_point(f'layer_delta_{a}'),v)
-        self.assertFalse(service.plc.read_point('position_done'))
+        self.assertNotIn('position_done', POINTS_BY_NAME)
         self.assertEqual(cycle.positioning_matrix,[[1,2,3],[4,5,6]])
 
-    def test_station_ng_overwrites_only_false_result(self):
+    def test_retired_foam_trigger_does_not_capture_or_write(self):
         from unittest.mock import Mock
         service = self.service()
-        service.vision.inspect_foam.return_value = (False, None)
         cycle = Mock(loaded_quantity=0, io_state={})
-        self.assertTrue(service._foam_trigger(cycle, {'foam_trigger':True}))
-        self.assertFalse(service.plc.read_point('foam_passed'))
-        self.assertFalse(service.plc.read_point('foam_done'))
-        self.assertFalse(cycle.foam_passed)
-        self.assertEqual(cycle.loaded_quantity,0)
-        service._channel_failure.assert_called_once()
+        before = bytes(service.plc.transport.buffer)
+        self.assertFalse(service._foam_trigger(cycle, {'foam_trigger':True}))
+        service.vision.inspect_foam.assert_not_called()
+        self.assertEqual(bytes(service.plc.transport.buffer), before)
+        service._channel_failure.assert_not_called()
         service._lock.assert_not_called()
 
 

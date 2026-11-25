@@ -23,7 +23,8 @@ from apps.mes.services import MesService
 from apps.production.services import ProductionService
 from apps.vision.services import FoamRecipeConfigurationError, VisionService
 
-from apps.devices.listener_logs import record, CATEGORIES
+from apps.devices.listener_logs import record, CATEGORIES, event
+from apps.devices.log_context import trace_scope, ensure_trace, submit_traced, traced
 
 from .models import StationCycle, StationPhase, WorkflowEvent, WorkflowInstance
 from apps.mes.remote_client import RemoteMesClient, RemotePending
@@ -86,13 +87,14 @@ class ExistingVisionGateway:
                 result.set_exception(exc)
             finally:
                 close_old_connections()
-        executors[channel].submit(run)
+        submit_traced(executors[channel], run)
         return result
 
-    def submit_position(self):
-        return self._submit_capture('3d', self._capture_position_job)
+    @traced
+    def submit_position(self, correlation=None):
+        return self._submit_capture('3d', lambda: self._capture_position_job(correlation))
 
-    def _capture_position_job(self):
+    def _capture_position_job(self, correlation=None):
         from concurrent.futures import ThreadPoolExecutor
         from django.db import close_old_connections
         from apps.vision.plc_defaults import get_default_recipe
@@ -103,19 +105,21 @@ class ExistingVisionGateway:
         from apps.vision.models import VisionTask
         task = VisionTask.objects.create(task_type='RACK_LOCATING', status='RUNNING',
                                          started_at=timezone.now(), is_production=True)
+        audit = dict(correlation or {}, task_id=task.pk)
         def failed(exc):
+            event('3d', str(exc), '处理定位任务', '定位失败，交由触发通道处理失败回写', level='ERROR', event_code='vision.failed', **audit)
             VisionTask.objects.filter(pk=task.pk).update(status='FAILED', error_message=str(exc), finished_at=timezone.now())
         try:
             recipe = get_default_recipe('rack')
             recipe_id, layer_no = recipe.pk, recipe.layer_no
             locator = Rack3DLocator()
-            record('3d', f'因 PLC 3D 定位触发，开始 3D 相机拍照，配方 #{recipe_id}')
+            event('3d', 'PLC 定位上升沿任务已受理', '启动 3D 相机采集', '开始采集', event_code='vision.capture_started', recipe_id=recipe_id, **audit)
             acquired = locator.acquire_workbench(recipe_id=recipe_id)
         except Exception as exc:
             failed(exc)
             raise
         queued_at = perf_counter()
-        record('3d', f'3D 采集完成，耗时 {queued_at - capture_started:.3f} 秒，进入计算队列')
+        event('3d', '相机采集完成', '将点云送入计算队列', f'采集耗时 {queued_at - capture_started:.3f} 秒', event_code='vision.capture_completed', **audit)
         if not hasattr(self, '_position_executor'):
             self._position_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='3d-calculate')
 
@@ -127,7 +131,9 @@ class ExistingVisionGateway:
                 payload = locator.persist_workbench(acquired)
                 record('3d', f'3D 点云及预览保存耗时 {perf_counter() - saving_started:.3f} 秒，开始定位')
                 result = capture_position(recipe_id, layer_no, captured_payload=payload, is_production=True, task=task)
-                record('3d', '料框定位计算完成：' + ('OK' if result.get('is_success') else 'NG') + '；' + str(result.get('error_message') or '准备回写 PLC 补偿'))
+                event('3d', '定位计算完成', '检查补偿结果',
+                      'OK，准备回写 PLC 补偿' if result.get('is_success') else 'NG：' + str(result.get('error_message')),
+                      level='INFO' if result.get('is_success') else 'ERROR', event_code='vision.compute_completed', **audit)
                 if not result.get('is_success'):
                     raise StationStepError(result.get('error_message') or '3D 定位失败', AlarmSource.VISION)
                 return {axis: float(result[f'compensation_{axis}'])
@@ -137,7 +143,7 @@ class ExistingVisionGateway:
                 raise
             finally:
                 close_old_connections()
-        return self._position_executor.submit(calculate)
+        return submit_traced(self._position_executor, calculate)
 
     def submit_foam(self, cycle):
         # Snapshot ownership before the cycle advances to another product/rack.
@@ -427,12 +433,19 @@ class StationWorkflowService:
         events, messages = collect_events(
             observed, samples, initialize=not getattr(self, '_inputs_initialized', False))
         self._inputs_initialized = True
+        for accepted in events:
+            ensure_trace(accepted)
         queue.extend(events)
         for category, message in messages:
             record(category, message)
         # The new contract always requires real rising edges, including debug mode.
         queue[:] = [job for job in queue if not job.get('debug_repeat') or job.get('mes_started')]
         self._save_io(cycle)
+        for accepted in events:
+            event(CATEGORIES.get(accepted['trigger'], 'mes'), 'PLC 上升沿或有效新条码',
+                  '锁定输入并加入任务队列', '已受理，新任务编号已持久化',
+                  trace_id=accepted['trace_id'], event_code='workflow.accepted',
+                  trigger=accepted['trigger'], inputs=accepted.get('data'), cycle_id=cycle.pk)
         handlers = {
             'mark_trigger': (StationPhase.WAIT_PRODUCT, self._product_trigger,
                              ('product_mes_upload_done', 'product_mes_upload_success')),
@@ -450,58 +463,62 @@ class StationWorkflowService:
             job['trigger'] == 'position_trigger'
             and not job.get('capture_started')))
         for pending in dispatch:
-            trigger = pending['trigger']
-            channel = (trigger, pending.get('data', {}).get('rack_slot'))
-            if channel in blocked:
-                continue
-            if trigger == 'boxing_trigger' and any(
-                job is not pending and job['trigger'] == 'mark_trigger' and
-                job.get('data', {}).get('rack_round') == pending['data'].get('rack_round')
-                for job in queue[:queue.index(pending)]
-            ):
-                continue
-            phase, execute, feedback = handlers[trigger]
-            state['pending'] = pending
-            cycle.phase = phase
-            try:
-                if not pending.get('feedback_cleared'):
-                    for name in feedback:
-                        if name in ACTIVE_OUTPUT_NAMES:
-                            self.plc.write_point(name, False)
-                    pending['feedback_cleared'] = True
-                    self._save_io(cycle)
-                result = execute(cycle, snapshot)
-            except RemotePending:
-                blocked.add(channel)
-            except Exception as exc:
-                # A camera/MES/recipe error belongs to this input only. Keep
-                # servicing other inputs instead of locking the shared station.
-                self._write_failure_result(cycle)
-                self._channel_failure(cycle, trigger, str(exc),
-                                      getattr(exc, 'source', AlarmSource.WORKFLOW))
-                queue.remove(pending)
-                changed = True
-            else:
-                if result:
+            with trace_scope(ensure_trace(pending)):
+                trigger = pending['trigger']
+                channel = (trigger, pending.get('data', {}).get('rack_slot'))
+                if channel in blocked:
+                    continue
+                if trigger == 'boxing_trigger' and any(
+                    job is not pending and job['trigger'] == 'mark_trigger' and
+                    job.get('data', {}).get('rack_round') == pending['data'].get('rack_round')
+                    for job in queue[:queue.index(pending)]
+                ):
+                    continue
+                phase, execute, feedback = handlers[trigger]
+                state['pending'] = pending
+                cycle.phase = phase
+                try:
+                    if not pending.get('feedback_cleared'):
+                        for name in feedback:
+                            if name in ACTIVE_OUTPUT_NAMES:
+                                self.plc.write_point(name, False)
+                        pending['feedback_cleared'] = True
+                        self._save_io(cycle)
+                    result = execute(cycle, snapshot)
+                except RemotePending:
+                    blocked.add(channel)
+                except Exception as exc:
+                    # A camera/MES/recipe error belongs to this input only. Keep
+                    # servicing other inputs instead of locking the shared station.
+                    event(CATEGORIES.get(trigger, 'connection'), str(exc), '结束本路任务并处理失败输出',
+                          '接下来尝试失败回写，其他通道继续运行', level='ERROR',
+                          cycle_id=cycle.pk, trigger=trigger, accepted_at=pending.get('accepted_at'), job_id=pending.get('position_job_id'))
+                    self._write_failure_result(cycle)
+                    self._channel_failure(cycle, trigger, str(exc),
+                                          getattr(exc, 'source', AlarmSource.WORKFLOW))
                     queue.remove(pending)
                     changed = True
-                    record(CATEGORIES[trigger], f'{trigger} 执行完成')
-                    if (trigger == 'boxing_trigger' and cycle.mes_upload_success and
-                            pending['data'].get('rack_round') == state.get('active_rack_round')):
-                        cycle.finished_at = timezone.now()
-                        cycle.save(update_fields=['finished_at', 'updated_at'])
-                        # Independent input queues must survive MES completion.
-                        self._set_phase(cycle, StationPhase.WAIT_RACK,
-                                        workflow_state=WorkflowState.COMPLETED)
-                    elif cycle.phase != StationPhase.LOCKED:
-                        self._set_phase(cycle, StationPhase.WAIT_RACK)
-                if cycle.phase in (StationPhase.LOCKED, StationPhase.COMPLETED):
-                    if cycle.phase == StationPhase.COMPLETED:
-                        state.pop('pending', None)
-                    self._save_io(cycle)
-                    return changed
-            state.pop('pending', None)
-            cycle.save(update_fields=['io_state', 'phase', 'updated_at'])
+                else:
+                    if result:
+                        queue.remove(pending)
+                        changed = True
+                        event(CATEGORIES[trigger], '本路业务执行完成', trigger, '执行成功', event_code='workflow.completed')
+                        if (trigger == 'boxing_trigger' and cycle.mes_upload_success and
+                                pending['data'].get('rack_round') == state.get('active_rack_round')):
+                            cycle.finished_at = timezone.now()
+                            cycle.save(update_fields=['finished_at', 'updated_at'])
+                            # Independent input queues must survive MES completion.
+                            self._set_phase(cycle, StationPhase.WAIT_RACK,
+                                            workflow_state=WorkflowState.COMPLETED)
+                        elif cycle.phase != StationPhase.LOCKED:
+                            self._set_phase(cycle, StationPhase.WAIT_RACK)
+                    if cycle.phase in (StationPhase.LOCKED, StationPhase.COMPLETED):
+                        if cycle.phase == StationPhase.COMPLETED:
+                            state.pop('pending', None)
+                        self._save_io(cycle)
+                        return changed
+                state.pop('pending', None)
+                cycle.save(update_fields=['io_state', 'phase', 'updated_at'])
         return changed
 
     def _channel_failure(self, cycle, trigger, message, source):
@@ -545,6 +562,8 @@ class StationWorkflowService:
             )
 
     def _record_input(self, name, value, offset):
+        event('plc', 'PLC 输入发生变化', f'读取 {name}', '已保存信号，后续按上升沿及业务条件分派',
+              point=name, value=value, db=DB_NUMBER, offset=POINTS_BY_NAME[name].offset, bit=POINTS_BY_NAME[name].bit)
         self.devices.record_signal(
             self.plc_device_code, name, value, raw_payload={'db': DB_NUMBER, 'offset': POINTS_BY_NAME[name].offset, 'bit': POINTS_BY_NAME[name].bit},
         )
@@ -553,7 +572,14 @@ class StationWorkflowService:
         # Only the eight outputs commissioned in the PLC participate in I/O.
         if name not in ACTIVE_OUTPUT_NAMES:
             return
-        self.plc.write_point(name, value)
+        try:
+            self.plc.write_point(name, value)
+        except Exception as exc:
+            event('plc', '业务流程要求更新输出', f'写入 {name}', '写调用失败：' + str(exc),
+                  level='ERROR', value=value, db=DB_NUMBER, offset=offset)
+            raise
+        event('plc', '业务流程要求更新输出', f'写入 {name}', '写调用完成；回读确认以对应任务最终记录为准',
+              value=value, db=DB_NUMBER, offset=offset)
         self.devices.record_signal(
             self.plc_device_code, name,
             int(bool(value)) if isinstance(value, bool) else value,
@@ -569,13 +595,19 @@ class StationWorkflowService:
                  'foam_trigger': StationPhase.WAIT_FOAM, 'boxing_trigger': StationPhase.WAIT_BOXING}.get(trigger, cycle.phase)
         if phase == StationPhase.WAIT_POSITION:
             from apps.devices.plc_db100 import POSITION_FAILURE_OFFSET
+            failed_axes = []
             # Attempt every result address even if one write/readback fails.
             for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2'):
                 name = f'layer_delta_{axis}'
                 try:
                     self._write(name, POSITION_FAILURE_OFFSET, POINTS_BY_NAME[name].offset)
                 except Exception as exc:
+                    failed_axes.append(name)
                     record('3d', f'[报警] 失败结果清零未完成：{name}：{exc}')
+            event('plc', '本次 3D 定位或回写失败', '向两组 XYZ 写入失败值 0',
+                  '清零未完成：' + ', '.join(failed_axes) if failed_axes else '六个清零写调用完成；本分支未执行回读，不能视为回读确认',
+                  level='ERROR' if failed_axes else 'WARN', event_code='plc.failure_zero_result', cycle_id=getattr(cycle, 'pk', None),
+                  job_id=(cycle.io_state.get('pending') or {}).get('position_job_id'))
             return
         failure_outputs = {
             StationPhase.WAIT_FOAM: (('foam_passed', False, 74),),
@@ -737,7 +769,8 @@ class StationWorkflowService:
                 job_id = uuid.uuid4().hex
                 pending.update(position_job_id=job_id, capture_started=True)
                 self._save_io(cycle)
-                self._position_futures[job_id] = self.vision.submit_position()
+                self._position_futures[job_id] = self.vision.submit_position(
+                    correlation={'cycle_id': cycle.pk, 'job_id': job_id, 'accepted_at': pending.get('accepted_at')})
             future = self._position_futures.get(job_id)
             if future is None:
                 raise StationStepError('后台 3D 任务已中断，请重新触发', AlarmSource.VISION)
@@ -769,12 +802,16 @@ class StationWorkflowService:
         values = pending['values']
         from apps.devices.plc_db100 import position_values
         values = position_values({f'compensation_{axis}': value for axis, value in values.items()})
+        audit = dict(cycle_id=cycle.pk, job_id=pending.get('position_job_id'), accepted_at=pending.get('accepted_at'))
+        event('plc', '3D 补偿有效且通过限值校验', '写入 DB2.DBD72～92 两组 XYZ', '开始写入及逐值回读', event_code='plc.write_started', values=values, **audit)
         for axis, value in values.items():
             name = f'layer_delta_{axis}'
             self._write(name, value, POINTS_BY_NAME[name].offset)
         for axis, value in values.items():
-            if self.plc.read_point(f'layer_delta_{axis}') != value:
-                raise StationStepError(f'{axis} 写后回读不一致', AlarmSource.DEVICE)
+            actual = self.plc.read_point(f'layer_delta_{axis}')
+            if actual != value:
+                raise StationStepError(f'{axis} 写后回读不一致：期望 {value}，实际 {actual}', AlarmSource.DEVICE)
+        event('plc', '两组 XYZ 已写入且逐值回读通过', '完成本次定位回写', '六个值回读一致，执行成功', event_code='plc.write_verified', values=values, **audit)
         delta_z = Decimal(str(values['z']))
         cycle.position_delta_z = delta_z
         cycle.positioning_matrix = [[values[a] for a in ('x', 'y', 'z')],
@@ -782,7 +819,7 @@ class StationWorkflowService:
         cycle.save(update_fields=['position_delta_z', 'positioning_matrix', 'updated_at'])
         self._set_phase(
             cycle, StationPhase.WAIT_POSITION_RESET, event_type='POSITIONED',
-            source=EventSource.VISION, message='当前层两组 XYZ 已写入 DB2.DBD76～96',
+            source=EventSource.VISION, message='当前层两组 XYZ 已写入 DB2.DBD72～92',
             payload=values, workflow_state=WorkflowState.RACK_LOCATED,
         )
         return True
@@ -910,7 +947,8 @@ class StationWorkflowService:
 
     def _lock(self, cycle, message, source):
         trigger = (cycle.io_state.get('pending') or {}).get('trigger')
-        record(CATEGORIES.get(trigger, 'connection'), f'工位锁定：{message}')
+        event(CATEGORIES.get(trigger, 'connection'), message, '锁定工位', '已进入锁定处理',
+              level='ERROR', event_code='workflow.locked', cycle_id=cycle.pk)
         workflow = cycle.workflow if cycle.workflow_id else None
         product = cycle.product
         rack = cycle.rack or (product.rack if product else None)

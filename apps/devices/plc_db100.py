@@ -23,7 +23,7 @@ class DB100Point:
 
 
 DB_NUMBER = 2
-DB_SIZE = 104
+DB_SIZE = 102
 PLC_SCAN_INTERVAL = 0.02  # Minimum gap after a scan completes, shared by all listeners.
 POSITION_FAILURE_OFFSET = 0.0  # 无法计算时覆盖两组 XYZ 为零
 
@@ -43,14 +43,15 @@ DB100_POINTS = (
     _point('rack_working', 68, 'BOOL', 'IN', '料箱 1 工作中', 1, 7),
     _point('rack_working_2', 69, 'BOOL', 'IN', '料箱 2 工作中', 1, 0),
     _point('heartbeat', 70, 'BOOL', 'OUT', 'AGV 在线心跳（每 0.5 秒翻转）', 1, 0),
-    _point('layer_delta_x', 76, 'REAL', 'OUT', '当前层视觉补偿 ΔX1', 4, 0),
-    _point('layer_delta_y', 80, 'REAL', 'OUT', '当前层视觉补偿 ΔY1', 4, 0),
-    _point('layer_delta_z', 84, 'REAL', 'OUT', '当前层视觉补偿 ΔZ1', 4, 0),
-    _point('layer_delta_x2', 88, 'REAL', 'OUT', '当前层视觉补偿 ΔX2', 4, 0),
-    _point('layer_delta_y2', 92, 'REAL', 'OUT', '当前层视觉补偿 ΔY2', 4, 0),
-    _point('layer_delta_z2', 96, 'REAL', 'OUT', '当前层视觉补偿 ΔZ2', 4, 0),
-    _point('rack_type_code_2', 102, 'INT', 'OUT', '料架种类 2', 2),
-    _point('rack_type_code', 100, 'INT', 'OUT', '料架种类 1', 2),
+    _point('layer_delta_x', 72, 'REAL', 'OUT', '当前层视觉补偿 ΔX1', 4, 0),
+    _point('layer_delta_y', 76, 'REAL', 'OUT', '当前层视觉补偿 ΔY1', 4, 0),
+    _point('layer_delta_z', 80, 'REAL', 'OUT', '当前层视觉补偿 ΔZ1', 4, 0),
+    _point('layer_delta_x2', 84, 'REAL', 'OUT', '当前层视觉补偿 ΔX2', 4, 0),
+    _point('layer_delta_y2', 88, 'REAL', 'OUT', '当前层视觉补偿 ΔY2', 4, 0),
+    _point('layer_delta_z2', 92, 'REAL', 'OUT', '当前层视觉补偿 ΔZ2', 4, 0),
+    _point('foam_ok', 96, 'BOOL', 'OUT', '泡棉检测结果（合格=1，不合格=0）', 1, 1),
+    _point('rack_type_code_2', 100, 'INT', 'OUT', '料架种类 2', 2),
+    _point('rack_type_code', 98, 'INT', 'OUT', '料架种类 1', 2),
 )
 
 ACTIVE_OUTPUT_NAMES = frozenset(point.name for point in DB100_POINTS if point.direction == 'OUT')
