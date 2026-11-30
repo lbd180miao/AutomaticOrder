@@ -20,8 +20,8 @@ def required_targets(config):
         if config.get('rack_layout') == 'unloading' and config.get('rack_layers') != 2:
             raise ValueError('下料框必须为两层料架')
         if config.get('rack_layers') == 2:
-            return ('P1_rivet', 'P3_rivet')
-        return ('P1_rivet', 'P2_rivet', 'P3_rivet')
+            return ('P1_rivet',)
+        return ('P1_rivet', 'P2_rivet')
     layers = config.get('rack_layers', 3)
     if layers not in (2, 3):
         raise ValueError('料架层数必须为 2 或 3')

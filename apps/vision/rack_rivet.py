@@ -1,4 +1,4 @@
-"""Three rivets, fixed P3 reference, two independent crossbar displacements."""
+"""Independent rack recipes: crossbar displacement from taught coordinates."""
 import copy
 import cv2
 import numpy as np
@@ -7,8 +7,8 @@ from .algorithms.rivet_vendor.localize_rivets import detect_image, measure_with_
 from .rack_cloud_match import pointmap, sensor_id
 from .rack_cloud_roi import image_roi, required_targets
 
-VERSION = 'rivet_relative_v1'
-TARGETS = ('P1_rivet', 'P2_rivet', 'P3_rivet')
+VERSION = 'rivet_absolute_v2'
+TARGETS = ('P1_rivet', 'P2_rivet')
 
 
 def inspect_roi(cloud, image, config, metadata, target):
@@ -39,7 +39,7 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
         targets = (preview_target,)
         rois = [r for r in rois if r.get("target") == preview_target]
     if len(rois) != len(targets) or {r['target'] for r in rois} != set(targets):
-        raise ValueError('请分别框选所选料架的横杆和固定参照铆钉')
+        raise ValueError('请分别框选所选料架的横杆铆钉')
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     points, pixels, errors, detections = [], [], [], []
     for target in targets:
@@ -79,9 +79,6 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
               'detections': detections, 'errorCode': 'RIVET_INVALID' if errors else '',
               'errorMessage': '；'.join(errors),
               'registration': {'quality_passed': not errors, 'failure_reasons': errors}}
-    if not errors and preview_target is None:
-        xyz = np.asarray([p['xyz'] for p in points], float)
-        result['relative_vectors'] = (xyz[:-1] - xyz[-1]).tolist()
     return result
 
 
@@ -91,10 +88,10 @@ def build_template(cloud, config, metadata, image):
     if not result['success']:
         raise ValueError(result['errorMessage'])
     return {'version': VERSION, 'algorithm': 'rivet', 'config': copy.deepcopy(config),
-            'taught_at': timezone.now().isoformat(), 'reference_point': 'P3',
+            'taught_at': timezone.now().isoformat(),
             'coordinate_system': 'camera', 'unit': 'mm',
             'shape': list(cloud.shape), 'sensor_id': sensor_id(metadata),
-            'measurement': result, 'relative_vectors': result['relative_vectors']}
+            'measurement': result}
 
 
 def _recipe_summary(recipe):
@@ -111,17 +108,12 @@ def _recipe_summary(recipe):
         issues.append('请在 3D 工作台完成铆钉 ROI')
     expected = [target.split('_')[0] for target in targets]
     points = measurement.get('points') or []
-    vectors = np.asarray(reference.get('relative_vectors') or [], dtype=float)
     valid_points = (measurement.get('success') is True and measurement.get('coordinateSystem') == 'camera'
                     and measurement.get('unit') == 'mm' and [p.get('name') for p in points] == expected
                     and all(p.get('success') and np.asarray(p.get('xyz')).shape == (3,)
                             and np.isfinite(np.asarray(p['xyz'], float)).all() for p in points))
     template_ready = (bool(targets) and reference.get('version') == VERSION and reference.get('algorithm') == 'rivet'
-                      and reference.get('config') == config and valid_points
-                      and vectors.shape == (len(targets)-1, 3) and np.isfinite(vectors).all())
-    if template_ready:
-        xyz = np.asarray([p['xyz'] for p in points], float)
-        template_ready = bool(np.allclose(vectors, xyz[:-1]-xyz[-1], atol=1e-6))
+                      and reference.get('config') == config and valid_points)
     if not template_ready:
         issues.append('铆钉模板缺失或与 ROI 不一致，请重新示教')
     if config.get('rack_layers', getattr(recipe, 'layer_count', config.get('rack_layers', 3))) != getattr(recipe, 'layer_count', config.get('rack_layers', 3)):
@@ -129,24 +121,24 @@ def _recipe_summary(recipe):
     return {'algorithm': 'rivet', 'version': reference.get('version'), 'roi_complete': roi_ready,
             'template_ready': bool(template_ready), 'ready': not issues, 'issues': issues,
             'rack_layers': config.get('rack_layers', getattr(recipe, 'layer_count', config.get('rack_layers', 3))),
-            'rack_layout': config.get('rack_layout', 'standard'), 'reference_point': 'P3',
+            'rack_layout': config.get('rack_layout', 'standard'),
             'image_size': config.get('imageSize'), 'rois': config.get('rois') or [],
-            'points': points, 'relative_vectors': reference.get('relative_vectors') or [],
+            'points': points,
             'taught_at': reference.get('taught_at'), 'sensor_id': reference.get('sensor_id'),
             'robot_transform_context': measurement.get('robot_transform_context')}
 
 
 def match_template(cloud, metadata, reference, image):
     if not reference or reference.get('version') != VERSION:
-        raise ValueError('请先保存铆钉标准模板；旧点云模板不能用于铆钉补偿')
+        raise ValueError('请重新保存当前料架的铆钉标准模板；旧参考点模板不能用于新补偿')
     if list(cloud.shape) != reference['shape']:
         raise ValueError('当前点云尺寸与铆钉模板不一致')
     if reference.get('sensor_id') and sensor_id(metadata) != reference['sensor_id']:
         raise ValueError('当前相机与铆钉模板不一致')
     result = measure(cloud, image, reference['config'], metadata)
     if result['success']:
-        result['relative_delta_camera_mm'] = (np.asarray(result['relative_vectors']) -
-            np.asarray(reference['relative_vectors'])).tolist()
+        result['delta_camera_mm'] = (np.asarray([p['xyz'] for p in result['points']]) -
+            np.asarray([p['xyz'] for p in reference['measurement']['points']])).tolist()
     return result
 
 
@@ -156,7 +148,7 @@ def recipe_summary(recipe):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return {'algorithm': 'rivet', 'roi_complete': False, 'template_ready': False,
                 'ready': False, 'issues': ['铆钉配方数据格式无效，请重新框选并保存标准模板'],
-                'points': [], 'rois': [], 'relative_vectors': []}
+                'points': [], 'rois': []}
 
 
 def sync_recipe_layers(recipe):

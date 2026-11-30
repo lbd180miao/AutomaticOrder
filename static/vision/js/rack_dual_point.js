@@ -6,8 +6,8 @@
   if (!panel) return;
   const canvas = $('dp-canvas'), ctx = canvas.getContext('2d');
   const depthCanvas = $('dp-depth-canvas'), depthCtx = depthCanvas.getContext('2d');
-  const targets = ['P1_rivet', 'P2_rivet', 'P3_rivet'];
-  const labels = ['1 号 · 上横杆铆钉', '2 号 · 下横杆铆钉', '3 号 · 固定参照铆钉'];
+  const targets = ['P1_rivet', 'P2_rivet'];
+  const labels = ['1 号 · 上横杆铆钉', '2 号 · 下横杆铆钉'];
   const algorithm = () => 'rivet';
   const regionLabel = index => `铆钉 ${index + 1}`;
   const centerLabel = index => {
@@ -23,7 +23,7 @@
   const recipeId = () => String($('recipe-select')?.value || $('recipe-id')?.value || '');
   const single = () => $('dp-rack-layers').value === 'single';
   const twoLayer = () => $('dp-rack-layers').value === '2';
-  const pointNames = () => single() ? ['P1'] : twoLayer() ? ['P1', 'P3'] : ['P1', 'P2', 'P3'];
+  const pointNames = () => single() ? ['P1'] : twoLayer() ? ['P1'] : ['P1', 'P2'];
   const activeTargets = () => pointNames().map(name => name + "_rivet");
   const roi = () => state.config?.rois.find(r => r.target === targets[state.selected]);
   const status = text => { $('dp-status').textContent = text; };
@@ -113,7 +113,7 @@
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
     $('dp-empty').querySelector('small').textContent = '分别框选所选铆钉，保存参考状态模板';
     $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，松开后显示铆钉中心的像素坐标和相机 XYZ。' : twoLayer() ? "分别框选横杆铆钉和固定参考点铆钉。松开后显示识别中心坐标。" : `分别框选 1 号上横杆、2 号下横杆、3 号固定铆钉。保存相对 3 号的标准向量，运行时输出两根横杆的相对偏差，不做整架平移补偿。修改 ROI 后需重新保存模板。`;
+    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，松开后显示铆钉中心的像素坐标和相机 XYZ。' : twoLayer() ? "框选当前料架的横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。" : `分别框选 1 号上横杆、2 号下横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。修改 ROI 后需重新保存模板。`;
     $('dp-targets').querySelectorAll('button').forEach((button, index) => {
       button.hidden = !activeTargets().includes(targets[index]);
       button.textContent = (single() ? "框选铆钉" : labels[index]) + (state.config?.rois.some(r => r.target === targets[index]) ? ' ✓' : '');
