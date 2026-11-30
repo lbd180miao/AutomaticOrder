@@ -43,8 +43,8 @@ def normalize_layer_index(value: Any = None, locate_type: Any = None) -> int:
 
     if normalized_type == LOCATE_TYPE_GLOBAL and layer_index != 0:
         raise ValueError('GLOBAL locate_type requires layer_index=0')
-    if normalized_type == LOCATE_TYPE_LAYER and layer_index not in {1, 2, 3}:
-        raise ValueError('LAYER locate_type requires layer_index 1, 2, or 3')
+    if normalized_type == LOCATE_TYPE_LAYER and layer_index not in {1, 2, 3, 4}:
+        raise ValueError('LAYER locate_type requires layer_index 1, 2, 3, or 4')
     return layer_index
 
 def locate_semantics(*, locate_type: Any = None, layer_index: Any = None,

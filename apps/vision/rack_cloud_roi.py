@@ -13,18 +13,18 @@ def algorithm_keys(algorithm='cloud_center'):
 def required_targets(config):
     algorithm_keys(config.get('algorithm', 'cloud_center'))
     if config.get('algorithm') == 'rivet':
-        if config.get('rack_layers', 3) not in (2, 3):
-            raise ValueError('料架层数必须为 2 或 3')
+        if config.get('rack_layers', 3) not in (2, 3, 4):
+            raise ValueError('料架层数必须为 2、3 或 4')
         if config.get('rack_layout') not in (None, '', 'unloading'):
             raise ValueError('未知料架布局')
         if config.get('rack_layout') == 'unloading' and config.get('rack_layers') != 2:
             raise ValueError('下料框必须为两层料架')
         if config.get('rack_layers') == 2:
             return ('P1_rivet',)
-        return ('P1_rivet', 'P2_rivet')
+        return ('P1_rivet', 'P2_rivet', 'P3_rivet') if config.get('rack_layers') == 4 else ('P1_rivet', 'P2_rivet')
     layers = config.get('rack_layers', 3)
     if layers not in (2, 3):
-        raise ValueError('料架层数必须为 2 或 3')
+        raise ValueError('旧点云算法仅支持 2 或 3 层料架')
     return ('P1_cross',) if layers == 2 else ('P1_cross', 'P2_cross')
 
 

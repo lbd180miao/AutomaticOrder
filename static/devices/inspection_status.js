@@ -15,7 +15,7 @@
     panel.querySelectorAll('[data-point]').forEach(cell => {
       const value = inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
       const isWorking = cell.dataset.point.startsWith('rack_working');
-      const isScanComplete = cell.dataset.point === 'scan_complete';
+      const isScanComplete = ['scan_complete', 'foam_trigger'].includes(cell.dataset.point);
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';
       const inactive = value === false || value === 0 || value === '0' || value === 'False' || value === 'false';
       cell.textContent = value == null || value === '' ? '—'

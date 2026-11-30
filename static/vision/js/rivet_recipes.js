@@ -19,18 +19,16 @@
   function table(headers,rows){return `<div class="rp-table"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;}
   function details(recipe){
     const summary=recipe.rivet_template||{},config=recipe.roi_config?.cloud_center_config||{},ref=recipe.roi_config?.cloud_center_reference||{};
-    const names=Number(recipe.layer_count ?? config.rack_layers)===2?['P1','P3']:['P1','P2','P3'];
+    const names=Number(recipe.layer_count ?? config.rack_layers)===2?['P1']:Number(recipe.layer_count ?? config.rack_layers)===4?['P1','P2','P3']:['P1','P2'];
     const rows=names.map(name=>{
       const roi=summary.rois?.find(r=>r.target===name+'_rivet'),point=summary.points?.find(p=>p.name===name);
       const detection=ref.measurement?.detections?.find(d=>d.name===name),m=detection?.measurement;
-      return [name==='P3'?'铆钉 3 · 固定参照':`铆钉 ${name.slice(1)} · 横杆`,roi?`${roi.x} / ${roi.y} / ${roi.width??roi.w} / ${roi.height??roi.h}`:'未框选',xyz(point?.xyz),
+      return [`铆钉 ${name.slice(1)} · ${names.length===3?['上','中','下'][names.indexOf(name)]:names.length===2?['上','下'][names.indexOf(name)]:''}横杆`,roi?`${roi.x} / ${roi.y} / ${roi.width??roi.w} / ${roi.height??roi.h}`:'未框选',xyz(point?.xyz),
         num(point?.score??detection?.candidates?.[0]?.score),`${point?.valid_count??m?.valid_count??'—'} / ${point?.sample_count??m?.sample_count??'—'}`,
         point?.status||m?.status||'未示教'];
     });
-    const relative=names.filter(n=>n!=='P3').map((name,i)=>[`${name} − P3`,xyz(summary.relative_vectors?.[i]),i===0?'A':'B']);
     return `<h3>2D 泡棉倒伏检测</h3><p>泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 视频流连续检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'标准模板已就绪':esc((summary.issues||['待示教']).join('；'))}</p>
       <h3>铆钉标准模板 · 相机坐标系</h3>${table(['铆钉','ROI x / y / 宽 / 高（px）','标准 X / Y / Z（mm）','检测分（非概率）','有效点 / 采样点','状态'],rows)}
-      <h3>相机坐标系标准相对向量</h3>${table(['参照关系','相对 X / Y / Z（mm）','PLC 机器人补偿组'],relative)}
       <p class="rp-note">算法：${esc(summary.version||'待建立铆钉模板')} · 图像尺寸：${esc(summary.image_size?.join(' × ')||'—')} · 保存时间：${esc(summary.taught_at||'—')}<br>模板拍照姿态：${summary.robot_transform_context?'已保存':'未保存，发送 PLC 前需有效手眼标定与拍照姿态'}<br>补偿限值：X ±${num(recipe.max_offset_x)} / Y ±${num(recipe.max_offset_y)} / Z ±${num(recipe.max_offset_z)} mm</p>`;
   }
   function render(){
@@ -45,9 +43,16 @@
   }
   async function load(){
     const [data,selected]=await Promise.all([request(api),request(defaults)]);recipes=data.recipes||[];
-    $('default').replaceChildren(new Option('未选择',''));
-    recipes.filter(r=>r.enabled).forEach(r=>$('default').add(new Option(r.recipe_name,String(r.id))));
-    $('default').value=selected.rack_recipe_id||'';render();
+    for(const slot of [1,2]) {
+      const select=$('default-'+slot);
+      select.replaceChildren(new Option('未选择',''));
+      recipes.filter(r=>r.enabled).forEach(r=>select.add(new Option(r.recipe_name,String(r.id))));
+      const selectedId=slot===1?selected.rack_recipe_id:selected.rack_recipe_2_id;
+      const disabled=recipes.find(r=>r.id===selectedId&&!r.enabled);
+      if(disabled)select.add(new Option(disabled.recipe_name+'（已禁用，请重新选择）',String(disabled.id)));
+      select.value=selectedId||'';
+    }
+    render();
   }
   function edit(recipe=null,copy=false){
     editId=copy?null:recipe?.id;copyId=copy?recipe.id:null;$('form').reset();
@@ -66,7 +71,12 @@
     try{await request(api,body,editId?'PATCH':'POST');$('dialog').close();await load();note('配方已保存。修改 3D 层数或 ROI 后请重新示教 3D 标准模板。');
     }catch(error){note(error.message,true);}finally{$('save').disabled=false;}
   };
-  $('default').onchange=async()=>{try{await request(defaults,{kind:'rack',recipe_id:$('default').value?Number($('default').value):null},'POST');note($('default').value?'默认视觉配方已更新，2D 视频流将自动切换并重新确认':'默认视觉配方已清空，自动视觉检测等待选择有效配方');}catch(e){note(e.message,true);await load();}};
+  for(const slot of [1,2]) $('default-'+slot).onchange=async()=>{
+    const select=$('default-'+slot);
+    for(const n of [1,2])$('default-'+n).disabled=true;
+    try{await request(defaults,{kind:'rack',rack_slot:slot,recipe_id:select.value?Number(select.value):null},'POST');note(`料框${slot}默认配方已${select.value?'更新；PLC 工作信号切换时自动使用对应配方':'清空；该料框自动检测需先选择有效配方'}`);}
+    catch(e){note(e.message,true);await load();}finally{for(const n of [1,2])$('default-'+n).disabled=false;}
+  };
   $('list').onclick=async event=>{
     const button=event.target.closest('[data-action]');if(!button)return;
     event.preventDefault();

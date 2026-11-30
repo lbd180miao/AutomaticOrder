@@ -305,7 +305,7 @@ def _attach_capture_images(task, captured, *, recipe=None):
 
 
 
-def dual_group_position(result, recipe):
+def dual_group_position(result, recipe, *, detection_only=False):
     """Map A/B robot-base translations to both PLC XYZ groups (mm)."""
     try:
         if not result.get('locate_ok'):
@@ -333,12 +333,12 @@ def dual_group_position(result, recipe):
             if not measured.get('success') or [p.get('name') for p in measured.get('points', [])] != names:
                 raise ValueError('铆钉测量点与所选料架不一致')
         layers = config.get('rack_layers', getattr(recipe, 'layer_count', 3 if 'B' in groups else 2))
-        if config.get('algorithm') == 'rivet' and config.get('rack_layers', 3) != 2:
-            layers = 3  # Legacy templates measure both crossbars.
-        if layers not in (2, 3):
+        if layers == 4 and not detection_only:
+            raise ValueError('四层料架仅支持检测和显示三组偏差，暂不发送 PLC')
+        if layers not in (2, 3, 4):
             layers = 3 if 'B' in groups else 2
         values = {}
-        for name, suffix in (('A', ''), ('B', '2')):
+        for name, suffix in (('A', ''), ('B', '2'), ('C', '3'))[:3 if layers == 4 else 2]:
             group = (result.get('robot_groups') or {}).get(name)
             if name == 'B' and layers == 2:
                 values.update({f'compensation_{axis}2': 0.0 for axis in 'xyz'})
@@ -357,7 +357,7 @@ def dual_group_position(result, recipe):
             if not math.isfinite(rz):
                 raise ValueError(f'{name}组 Rz 数值无效')
         return {'result_id': result.get('result_id'), 'is_success': True,
-                'error_message': '', 'compensation_group': 'A+B', **values}
+                'error_message': '', 'compensation_group': 'A+B+C' if layers == 4 else 'A+B', **values}
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         return {'result_id': result.get('result_id'), 'is_success': False,
                 'error_message': str(exc), 'compensation_group': 'A+B'}

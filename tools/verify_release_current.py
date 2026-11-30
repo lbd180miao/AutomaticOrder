@@ -18,8 +18,11 @@ report = {}
 for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
     archive = CArchiveReader(str(folder / (role + '.exe'))).open_embedded_archive('PYZ.pyz')
-    modules = ('apps.vision.foam_selection', 'apps.vision.plc_defaults', 'apps.vision.views_foam_stream',
-               'apps.vision.foam_video_sessions', 'apps.vision.views', 'apps.vision.models', 'apps.vision.foam_live', 'apps.vision.foam_ng_log', 'apps.vision.algorithms.foam_stream',
+    modules = ('rvc_service.camera_controller', 'rvc_service.server',
+               'apps.vision.rack_rivet', 'apps.vision.rack_cloud_roi', 'apps.vision.rack_robot_points',
+               'apps.vision.rack_cloud_service', 'apps.vision.rack_location', 'apps.vision.rack_dual_point_views',
+               'apps.vision.migrations.0031_dual_rack_vision_defaults', 'apps.vision.foam_selection', 'apps.vision.plc_defaults', 'apps.vision.views_foam_stream',
+               'apps.vision.foam_trigger_video', 'apps.vision.foam_video_sessions', 'apps.vision.views', 'apps.vision.models', 'apps.vision.foam_live', 'apps.vision.foam_ng_log', 'apps.vision.algorithms.foam_stream',
                'apps.workflow.station_service', 'apps.workflow.plc_inputs', 'apps.devices.views',
                'apps.devices.adapters.plc', 'apps.devices.plc_db100', 'apps.devices.plc_io',
                'apps.devices.inspection_events', 'apps.devices.plc_position_debug', 'deployment')
@@ -27,7 +30,10 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
         code = archive.extract(module)
         source = ROOT / (module.replace('.', '/') + '.py')
         assert signature(code) == signature(compile(source.read_text(encoding='utf-8'), code.co_filename, 'exec')), module
-    for relative in ('static/devices/foam_live_status.js', 'static/vision/js/foam_stream.js',
+    for relative in ('static/vision/js/rack_dual_point.js', 'static/vision/js/rack_result_tables.js',
+                     'staticfiles/vision/js/rivet_recipes.js', 'staticfiles/vision/js/rack_result_tables.js',
+                     'staticfiles/vision/js/rack_dual_point.js', 'templates/vision/rack_dual_point_panel.html',
+                     'static/vision/css/rivet_recipes.css', 'static/devices/foam_live_status.js', 'static/vision/js/foam_stream.js',
                      'static/devices/inspection_status.js', 'staticfiles/devices/inspection_status.js',
                      'static/vision/js/rivet_recipes.js', 'static/vision/foam_stream.css',
                      'templates/vision/recipe_management.html', 'templates/vision/foam_stream_workbench.html',

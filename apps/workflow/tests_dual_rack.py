@@ -11,7 +11,7 @@ from .station_service import StationWorkflowService
 
 def sample(**changes):
     return dict({'product_barcode': 'PROD001', 'rack_barcode': 'RACK001',
-                 'rack_barcode_2': 'RACK002', **dict.fromkeys(TRIGGERS, False)}, **changes)
+                 'rack_barcode_2': 'RACK002', 'foam_trigger': False, **dict.fromkeys(TRIGGERS, False)}, **changes)
 
 
 class RoutingTests(SimpleTestCase):
@@ -407,7 +407,7 @@ class WorkflowTests(TestCase):
         self.assertEqual(set(writes), {'layer_delta_' + axis for axis in axes})
         for axis, value in zip(axes, (1, 2, 3, 4, 5, 6)):
             self.assertEqual(self.plc.read_point('layer_delta_' + axis), value)
-        self.assertEqual(self.plc.read_listener_snapshot(), sample(position_trigger=True, scan_complete=True,
+        self.assertEqual(self.plc.read_listener_snapshot(), sample(position_trigger=True, scan_complete=True, foam_trigger=True,
                                                                 rack_working=True, boxing_trigger=True))
 
     def test_invalid_rack_read_then_original_does_not_repeat_mes_query(self):

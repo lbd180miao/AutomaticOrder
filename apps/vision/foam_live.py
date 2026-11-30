@@ -1,4 +1,4 @@
-"""Server-owned continuous camera pipeline. Browser closure does not stop capture.
+"""Server-owned PLC-triggered camera pipeline with continuous manual preview.
 
 Acquisition overwrites one latest-frame slot; inference never builds a backlog.
 Automatic live detection publishes its verdict to DB2.DBX96.1.
@@ -37,6 +37,12 @@ class LiveFoamRuntime:
         self.audit_states = {}
         self.selection = None
         self.automatic_requested = False
+        self.trigger_pending = threading.Event()
+        self.trigger_phase = 'waiting'
+        self.trigger_value = None
+        self.recording_path = ''
+        self.cleanup_at = 0
+        self._manual_mode = False
         from apps.devices.repeated_events import RepeatedEvents
         self.audit_summary = RepeatedEvents()
 
@@ -59,7 +65,10 @@ class LiveFoamRuntime:
                 state['foam_debug_recipe_id'] = None
                 save()
                 with self.lock:
+                    self._manual_mode = False
                     self.generation += 1
+                    self.trigger_pending.clear()
+                    self.trigger_phase = 'waiting'
                     self.result = self.image = None
                     self.result_at = 0
                 from django.conf import settings
@@ -77,11 +86,12 @@ class LiveFoamRuntime:
             else:
                 self.start()
             state['foam_manual'] = bool(enabled)
+            self._manual_mode = bool(enabled)
             state['foam_debug_recipe_id'] = recipe_id if enabled else None
             save()
             self.reset()
             self._audit('mode', bool(enabled), '人工切换检测模式',
-                        '进入手动观察' if enabled else '恢复自动观察', '连续采集保持运行；自动模式写 DB2.DBX96.1，手动模式暂停回写')
+                        '进入手动观察' if enabled else '恢复自动观察', '自动模式等待 68.4 上升沿录制 5 秒；手动模式连续观察且暂停回写')
 
     def select_debug_recipe(self, recipe_id):
         from apps.devices.plc_position_debug import ownership
@@ -112,8 +122,14 @@ class LiveFoamRuntime:
                 if self.halt.is_set():
                     raise RuntimeError('相机正在停止，请稍后重试')
                 return
-            selection = selection or current_selection()
-            detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
+            processing_error = ''
+            try:
+                selection = selection or current_selection()
+                detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
+            except Exception as exc:
+                # Preview must remain available while recipe/algorithm setup retries.
+                selection, detector = None, None
+                processing_error = f'检测初始化失败，正在重试：{exc}'
             from apps.devices.adapters.camera import CameraAdapter
             with CameraAdapter._capture_lock:
                 if CameraAdapter._stream_active:
@@ -122,6 +138,9 @@ class LiveFoamRuntime:
             self.detector = detector
             self.selection = selection
             self.halt.clear()
+            self.trigger_pending.clear()
+            self.trigger_phase = 'waiting'
+            self.trigger_value = None
             self.changed.clear()
             self.latest = self.result = self.image = None
             self.preview = None
@@ -129,7 +148,7 @@ class LiveFoamRuntime:
             self.processing_fps = 0
             self.result_at = 0
             self.error = ''
-            self.processing_error = ''
+            self.processing_error = processing_error
             self.started_at = time.monotonic()
             self.generation += 1
             self.threads = [threading.Thread(target=self._capture,name='foam-live-capture',daemon=True),
@@ -155,6 +174,8 @@ class LiveFoamRuntime:
         with self.lock:
             if any(t.is_alive() for t in self.threads):
                 self.generation += 1
+                self.trigger_pending.clear()
+                self.trigger_phase = 'waiting'
                 self.result = self.image = None
                 self.result_at = 0
                 self.audit_states.pop('decision', None)
@@ -166,6 +187,40 @@ class LiveFoamRuntime:
         index = 0
         try:
             while not self.halt.is_set():
+                from apps.devices.plc_position_debug import DebugBusy
+                try:
+                    manual = self.manual_status()
+                    self._manual_mode = manual
+                except DebugBusy:
+                    self.halt.wait(.02)
+                    continue
+                from .foam_trigger_video import cleanup_recordings, record_and_analyze
+                if time.monotonic() >= self.cleanup_at:
+                    try:
+                        cleanup_recordings()
+                        self.cleanup_at = time.monotonic() + 3600
+                    except Exception as exc:
+                        self._audit('cleanup', 'failed', str(exc), '清理两天前的触发录像', '稍后重试', 'ERROR')
+                        self.cleanup_at = time.monotonic() + 60
+                if not manual:
+                    if not self.trigger_pending.wait(.1):
+                        if CameraAdapter._worker is not None:
+                            CameraAdapter.close_worker()
+                        continue
+                    with self.lock:
+                        self.trigger_pending.clear()
+                        generation = self.generation
+                    try:
+                        record_and_analyze(self, adapter, generation)
+                    except Exception as exc:
+                        with self.lock:
+                            if generation == self.generation:
+                                self.error = f'2D 触发检测失败：{exc}'
+                                self.result = self.image = None
+                                self.result_at = 0
+                                self.trigger_phase = 'failed'
+                        self._audit('trigger', 'failed', str(exc), '结束本次检测', '等待下一次 68.4 上升沿', 'ERROR')
+                    continue
                 with self.lock:
                     generation = self.generation
                 try:
@@ -213,9 +268,11 @@ class LiveFoamRuntime:
                 self.changed.wait(.2)
                 self.changed.clear()
                 try:
+                    if not self.manual_status():
+                        continue
                     close_old_connections()
                     selection = self.active_selection()
-                    if selection != self.selection:
+                    if self.detector is None or selection != self.selection:
                         detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
                         with self.lock:
                             self.detector, self.selection = detector, selection
@@ -314,16 +371,18 @@ class LiveFoamRuntime:
             except Exception:
                 selection = None
             with self.lock:
+                if self.trigger_phase == 'complete' and selection != self.selection:
+                    self.result_at = 0
                 fresh = (not stopping and not self.halt.is_set()
                          and selection is not None and selection == self.selection
                          and not self.error and not self.processing_error
-                         and self.result_at and time.monotonic() - self.result_at <= 2)
+                         and self.result_at and self.trigger_phase == 'complete')
                 passed = bool(fresh and (self.result or {}).get('state') == 'NORMAL')
             # Network timeouts must not hold the camera/preview lock.
             adapter.write_point('foam_ok', passed)
             with self.lock:
                 self.plc_error = ''
-            self._audit('plc', passed, '连续检测结果更新',
+            self._audit('plc', passed, '触发录像检测结果更新',
                         f'写入 DB2.DBX96.1={int(passed)}', 'PLC 写入成功')
 
     def _write_plc(self):
@@ -333,11 +392,12 @@ class LiveFoamRuntime:
         adapter = None
         try:
             while not self.halt.is_set():
-                delay = .2
+                delay = .02
                 try:
                     if adapter is None:
                         close_old_connections()
                         adapter = get_plc_adapter()
+                    self.observe_trigger(bool(adapter.read_point('foam_trigger')))
                     self._sync_plc(adapter)
                 except DebugBusy:
                     pass
@@ -352,6 +412,9 @@ class LiveFoamRuntime:
                         except Exception:
                             pass
                     adapter = None
+                    with self.lock:
+                        self.trigger_value = None
+                        self.result_at = 0
                     delay = 1
                 self.halt.wait(delay)
         finally:
@@ -365,13 +428,36 @@ class LiveFoamRuntime:
                     adapter.disconnect()
             close_old_connections()
 
+    def observe_trigger(self, value):
+        manual = self.manual_status()
+        with self.lock:
+            rising = value and self.trigger_value is False
+            self.trigger_value = value
+            if not rising or manual:
+                return False
+            if self.trigger_phase in ('recording', 'analyzing'):
+                self._audit('trigger-busy', self.generation, '68.4 再次上升', '拒绝重叠录像', '当前检测未完成，请完成后重新触发', 'WARN')
+                return False
+            self.generation += 1
+            self.result = self.image = self.latest = None
+            self.result_at = 0
+            self.error = self.processing_error = ''
+            self.recording_path = ''
+            self.trigger_phase = 'recording'
+            self.trigger_pending.set()
+            self._audit('trigger', self.generation, 'DB2.DBX68.4 0→1', '录制 5 秒并分析录像', '清除上一轮结果，开始本次检测')
+            return True
+
     def status(self):
+        manual = self._manual_mode
         with self.lock:
             age = time.monotonic()-self.result_at if self.result_at else None
             running = bool(self.threads) and not self.halt.is_set() and all(t.is_alive() for t in self.threads)
-            stale = not running or bool(self.error or self.processing_error) or age is None or age > 2
+            stale = not running or bool(self.error or self.processing_error) or age is None or (age > 2 if manual else self.trigger_phase != 'complete')
             preview_stale = not running or bool(self.error) or time.monotonic()-self.preview_at > 2
             return {'running':running,'stopping':self.halt.is_set() and any(t.is_alive() for t in self.threads),
+                    'trigger_phase':self.trigger_phase, 'trigger_value':self.trigger_value,
+                    'recording_path':self.recording_path, 'manual':manual,
                     'selection':copy.deepcopy(self.selection),
                     'error':self.error,'processing_error':self.processing_error,'plc_error':self.plc_error,'result':None if stale else copy.deepcopy(self.result),
                     'image':None if preview_stale else self.preview,

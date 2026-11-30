@@ -34,9 +34,11 @@ def robot_point_difference(current, reference, context):
             matrices.append(matrix)
         return matrices[0] @ matrices[1]
 
+    if (reference or {}).get('version') == 'rivet_relative_v1':
+        raise ValueError('旧参考点模板不能用于横杆坐标补偿，请重新示教')
     names = tuple(p['name'] for p in ((reference or {}).get('measurement') or {}).get('points', []))
-    if names not in (('P1',), ('P1', 'P2')):
-        raise ValueError('标准模板参考点必须为 P1 或 P1、P2')
+    if names not in (('P1',), ('P1', 'P2'), ('P1', 'P2', 'P3')):
+        raise ValueError('标准模板横杆点必须为 P1、P1/P2 或 P1/P2/P3')
 
     def points(measurement):
         if not measurement or not measurement.get('success') or measurement.get('coordinateSystem') != 'camera' or measurement.get('unit') != 'mm':

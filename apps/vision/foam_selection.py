@@ -9,13 +9,10 @@ def validate_color(value):
 
 def current_selection():
     from .models import PlcVisionDefaults
-    defaults = PlcVisionDefaults.objects.select_related('rack_recipe').filter(pk=1).first()
-    recipe = defaults.rack_recipe if defaults else None
-    if recipe is None:
-        raise ValueError('未选择有效的默认视觉配方，请在配方管理页选择后再自动运行')
-    if not recipe.enabled:
-        raise ValueError('当前视觉配方已禁用，请选择已启用的视觉配方')
-    return {'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
+    from .plc_defaults import resolve_default_recipe
+    defaults = PlcVisionDefaults.objects.select_related('rack_recipe', 'rack_recipe_2').filter(pk=1).first()
+    recipe = resolve_default_recipe(defaults)
+    return {'rack_slot': defaults.active_rack_slot, 'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
             'foam_color': validate_color(recipe.foam_color)}
 
 

@@ -14,6 +14,8 @@
   }
   function render(data){
     const result=data.result;
+    if(!data.manual && data.result_image){data.image=data.result_image;data.preview_stale=false;}
+    const phase={waiting:'等待 2D 触发（68.4）',recording:'2D 触发已收到 · 正在录制 5 秒',analyzing:'正在分析本次 5 秒录像',complete:'本次录像检测完成 · 等待下一次触发',failed:'本次检测失败 · 等待重新触发'}[data.trigger_phase];
     const hasPreview=Boolean(data.running&&!data.error&&!data.preview_stale&&data.image);
     if(hasPreview){
       if(data.image!==lastFrame){field('image').src=data.image;lastFrame=data.image;}
@@ -23,17 +25,17 @@
     }
     field('error').textContent=data.error||data.processing_error||'';field('error').hidden=!(data.error||data.processing_error);
     if(!data.running||data.stale||data.error||!result){
-      unavailable(data.error?'相机断流 / 正在重连':data.stopping?'相机正在停止':hasPreview?'相机实时采集 · 等待有效检测结果':data.running?'相机已启动，等待有效画面':'连续检测未运行',hasPreview);
-      field('detail').textContent=result?.state==='FALLEN'?'当前画面不可用，已保存的 NG 日志仍保留。':'连续检测不依赖 68.4；可在工作台检查连接或启动相机。';
+      unavailable(data.error?'相机断流 / 正在重连':data.stopping?'相机正在停止':hasPreview?'相机实时采集 · 等待有效检测结果':data.running?(phase||'等待有效画面'):'检测服务未运行',hasPreview);
+      field('detail').textContent=result?.state==='FALLEN'?'当前画面不可用，已保存的 NG 日志仍保留。':'68.4 上升沿触发录制 5 秒；录像保存在 2d_SDK/pic，自动清理两天前的记录。';
       return;
     }
-    field('connection').textContent='● 相机持续采集 · 算法实时检测';
+    field('connection').textContent=data.manual?'● 手动连续观察':phase;
     field('verdict').hidden=false;field('sides').hidden=false;field('no-data').hidden=true;
     field('verdict').textContent=result.state==='FALLEN'?'NG':result.state==='NORMAL'?'OK':'未确认';
     field('verdict').className='inspection-verdict '+(result.state==='FALLEN'?'fail':result.state==='NORMAL'?'pass':'');
     for(const side of ['left','right'])field(side).textContent=labels[result.sides?.[side]?.state]||'未确认';
-    field('detail').textContent=result.state==='FALLEN'?'当前检出倒伏 NG，已记录日志，后续检测结果自动更新。':result.state==='NORMAL'?'左右泡棉均通过多帧确认，正常展开。':'定位或形态证据不足，等待多帧确认，不判 OK。';
-    field('metrics').textContent=`帧 ${result.frame_id} · 算法 ${result.elapsed_ms.toFixed(1)} ms · 画面延迟 ${Math.round(data.age_seconds*1000)} ms`;
+    field('detail').textContent=result.state==='FALLEN'?'当前检出倒伏 NG，已记录日志，本次录像判为 NG。':result.state==='NORMAL'?'左右泡棉均通过多帧确认，正常展开。':'定位或形态证据不足，等待多帧确认，不判 OK。';
+    field('metrics').textContent=`帧 ${result.frame_id} · 算法 ${result.elapsed_ms.toFixed(1)} ms · 结果距今 ${Math.round(data.age_seconds*1000)} ms`;
   }
   field('image').addEventListener('error',()=>unavailable('相机画面解码失败'));
   async function poll(){

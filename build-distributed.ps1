@@ -38,6 +38,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Django configuration check failed' }
     & $Python manage.py makemigrations --check --dry-run
     if ($LASTEXITCODE -ne 0) { throw 'Model changes require migrations before packaging' }
+    & $Python -m unittest rvc_service.test_reconnect
+    if ($LASTEXITCODE -ne 0) { throw '3D camera reconnection regression checks failed' }
+    & $Python manage.py test apps.vision.tests_foam_trigger_video apps.vision.tests_foam_stream apps.vision.tests_foam_plc apps.vision.tests_dual_defaults apps.vision.tests_visual_recipe_color apps.vision.tests_rack_rivet apps.workflow.tests_dual_rack apps.workflow.tests_async_position --noinput
+    if ($LASTEXITCODE -ne 0) { throw 'Rivet and dual-default regression checks failed' }
+
     & $Python tools/prepare_distributed.py
     if ($LASTEXITCODE -ne 0) { throw 'Preparation failed' }
     $env:AUTOMATIC_ORDER_DATA_DIR = Join-Path $PSScriptRoot 'build\distributed_seed'
@@ -69,6 +74,9 @@ try {
     if ($AgvOnly) { $auditArgs += '--agv-only' }
     & $Python tools/verify_release_current.py @auditArgs
     if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime verification failed' }
+    & $Python tools/verify_rivet_release.py $Output
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged rivet/default-routing regressions failed' }
+
     & $Python tools/smoke_release_pages.py @auditArgs
     if ($LASTEXITCODE -ne 0) { throw 'Packaged page startup verification failed' }
     Set-Content -LiteralPath (Join-Path $Output 'BUILD_SUCCESS.txt') -Value "Verified complete deployment: $(Get-Date -Format o)" -Encoding UTF8

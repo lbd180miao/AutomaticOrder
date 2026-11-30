@@ -117,7 +117,16 @@ def live_control(request):
 @require_GET
 def live_status(request):
     from .foam_live import runtime
+    from apps.devices.plc_position_debug import DebugBusy
     try:
-        return JsonResponse({'success':True,**runtime.status(),'manual':runtime.manual_status()})
+        snapshot = runtime.status()
+        try:
+            manual = runtime.manual_status()
+        except DebugBusy:
+            # PLC ownership does not govern read-only camera preview access.
+            # Unknown mode must not be reported as automatic or manual.
+            manual = None
+        return JsonResponse({'success':True,**snapshot,'manual':manual,
+                             'mode_pending':manual is None})
     except RuntimeError as exc:
         return JsonResponse({'success':False,'error':str(exc)},status=409)

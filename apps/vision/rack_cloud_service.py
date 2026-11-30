@@ -64,7 +64,7 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     payload['offset_rz'] = 0.
     # Assemble calibrated robot-base reference-point differences for result output.
     if robot and robot.get('success'):
-        for i, name in enumerate(('A', 'B')[:len(offsets)]):
+        for i, name in enumerate(('A', 'B', 'C')[:len(offsets)]):
             payload['robot_groups'][name] = {
                 'coordinate_system': 'robot_base',
                 'translation_mm': dict(zip('xyz', offsets[i])),
@@ -73,10 +73,15 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     # Use the same concrete validation for history and automatic PLC output.
     # Keep legacy flags as derived metadata only, never as an input gate.
     from apps.devices.plc_position_debug import dual_group_position
-    converted = dual_group_position(payload, recipe)
-    allowed = converted['is_success']
-    payload['locate_ok'] = payload['is_success'] = allowed
-    if not allowed:
+    detection_only = config.get('rack_layers') == 4
+    converted = dual_group_position(payload, recipe, detection_only=detection_only)
+    valid = converted['is_success']
+    allowed = valid and not detection_only
+    payload['detection_only'] = detection_only
+    if detection_only:
+        payload['plc_block_reason'] = '四层料架仅支持检测和显示三组偏差，暂不发送 PLC'
+    payload['locate_ok'] = payload['is_success'] = valid
+    if not valid:
         payload['error_message'] = converted['error_message']
         if not payload['error_code']:
             payload['error_code'] = ('ROBOT_CALIBRATION' if not robot or not robot.get('success')
@@ -84,7 +89,7 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     payload['plc_publish_allowed'] = payload['compensation_valid'] = allowed
     event('3d', '铆钉识别和补偿校验完成', '检查是否允许写入 PLC',
           '识别成功且补偿在限值内，允许后续回写；此步骤尚未写 PLC' if allowed else
-          '禁止有效补偿回写：' + payload['error_message'], level='INFO' if allowed else 'ERROR',
+          (payload['plc_block_reason'] if valid and detection_only else '禁止有效补偿回写：' + payload['error_message']), level='INFO' if valid else 'ERROR',
           event_code='vision.compensation_valid' if allowed else 'vision.compensation_rejected', offsets=offsets, **audit)
     payload['plc_payload'].update(plc_publish_allowed=allowed, compensation_valid=allowed)
     if allowed:

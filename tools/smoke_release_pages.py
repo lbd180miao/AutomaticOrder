@@ -77,14 +77,32 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             assert recipes['success'] and all(r['foam_color'] in ('gray','white') for r in recipes['recipes'])
             config = http.get(base + '/vision/api/foam/stream/config/', timeout=5).json()
             assert config['success'] and 'recipes' in config and not config['auto_start']
-            assert http.get(base + '/vision/recipes/', timeout=5).status_code == 200
+            recipe_page = http.get(base + '/vision/recipes/', timeout=5)
+            assert recipe_page.status_code == 200
+            assert all(f'id="rp-default-{slot}"' in recipe_page.text for slot in (1,2))
+            defaults = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
+            assert defaults['success'] and 'rack_recipe_2_id' in defaults and 'active_rack_slot' in defaults
+            enabled = [r for r in recipes['recipes'] if r['enabled']]
+            assert enabled, 'Need an enabled seed recipe to verify independent default persistence'
+            headers = {'X-CSRFToken': http.cookies.get('csrftoken', ''), 'Referer': base + '/vision/recipes/'}
+            chosen = [enabled[0]['id'], enabled[-1]['id']]
+            for slot, recipe_id in enumerate(chosen, 1):
+                saved = http.post(base + '/vision/api/recipes/plc-defaults/',
+                                  json={'kind':'rack', 'rack_slot':slot, 'recipe_id':recipe_id},
+                                  headers=headers, timeout=5)
+                assert saved.status_code == 200 and saved.json()['success'], saved.text[:300]
+            saved = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
+            assert [saved['rack_recipe_id'], saved['rack_recipe_2_id']] == chosen
+
+            workbench = http.get(base + '/vision/rack-locator/', timeout=5)
+            assert workbench.status_code == 200 and 'value="4"' in workbench.text
             invalid = http.get(base + '/vision/api/vision/3d/recipes/?layer_no=bad', timeout=5)
             assert invalid.status_code == 400 and not invalid.json()['success']
             js = http.get(base + '/static/devices/foam_live_status.js', timeout=5)
             assert js.status_code == 200 and 'processing_error' in js.text
             assert http.get(base + '/devices/status/?section=log', timeout=5).status_code == 200
             report[role] = {'page':200, 'live_api':True, 'camera_disabled':True, 'current_js':True,
-                            'scan_complete_ui':True}
+                            'scan_complete_ui':True, 'dual_defaults_save_reload':True, 'four_layer_ui':True}
             print('PASS frozen pages:', role, flush=True)
         finally:
             proc.terminate()

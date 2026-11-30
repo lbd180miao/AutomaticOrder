@@ -22,6 +22,10 @@ def collect_events(observed, samples, *, initialize=False):
             observed[name] = bool(samples[0].get(name))
     for sample in samples:
         now = timezone.now().isoformat()
+        working = [slot for slot, key in ((1, 'rack_working'), (2, 'rack_working_2')) if sample.get(key)]
+        if working:
+            observed['vision_rack_slot'] = working[0] if len(working) == 1 else 0
+
         for slot, field in ((1, 'rack_barcode'), (2, 'rack_barcode_2')):
             code = str(sample.get(field) or '').strip()
             if valid_barcode(code) and code != observed.get(field):
@@ -53,6 +57,8 @@ def collect_events(observed, samples, *, initialize=False):
                 continue
             data = {}
             trigger = name
+            if name == 'position_trigger':
+                data['rack_slot'] = observed.get('vision_rack_slot', 1)
             if name.startswith(('rack_working', 'boxing_trigger')):
                 slot = 2 if name.endswith('_2') else 1
                 field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'

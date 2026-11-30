@@ -325,10 +325,13 @@ class RecoveryRegressionTests(TestCase):
         live=LiveFoamRuntime()
         recipe=RackLocationRecipe.objects.create(recipe_name='recovery')
         with tempfile.TemporaryDirectory() as folder,override_settings(DATA_DIR=folder,FOAM_STREAM_AUTO_START=True),patch('apps.vision.foam_live.runtime',live),patch.object(live,'_audit'):
-            # No recipe: startup must fail before touching any camera.
-            start_automatic()
+            # Missing recipe permits preview startup, but never a detection verdict.
+            with patch('apps.vision.foam_live.threading.Thread'):
+                start_automatic()
+            from apps.devices.adapters.camera import CameraAdapter
+            CameraAdapter._stream_active = False
             self.assertTrue(live.automatic_requested)
-            self.assertIn('默认视觉配方',live.error)
+            self.assertIn('默认视觉配方',live.processing_error)
             def restarted():
                 self.assertEqual(current_selection()['recipe_id'],recipe.pk)
                 live.error=''

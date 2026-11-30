@@ -460,6 +460,10 @@ class PlcVisionDefaults(TimeStampedModel):
     rack_recipe = models.ForeignKey(RackLocationRecipe, null=True, blank=True,
                                     on_delete=models.SET_NULL)
 
+    rack_recipe_2 = models.ForeignKey(RackLocationRecipe, null=True, blank=True,
+                                      on_delete=models.SET_NULL, related_name='plc_defaults_slot_2')
+    active_rack_slot = models.PositiveSmallIntegerField(default=1, null=True, blank=True)
+
     class Meta:
         constraints = [models.CheckConstraint(condition=models.Q(pk=1),
                                               name='plc_vision_defaults_singleton')]

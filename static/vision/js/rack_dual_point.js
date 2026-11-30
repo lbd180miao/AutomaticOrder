@@ -6,8 +6,9 @@
   if (!panel) return;
   const canvas = $('dp-canvas'), ctx = canvas.getContext('2d');
   const depthCanvas = $('dp-depth-canvas'), depthCtx = depthCanvas.getContext('2d');
-  const targets = ['P1_rivet', 'P2_rivet'];
-  const labels = ['1 号 · 上横杆铆钉', '2 号 · 下横杆铆钉'];
+  const targets = ['P1_rivet', 'P2_rivet', 'P3_rivet'];
+  const labels = ['1 号 · 上横杆铆钉', '2 号 · 下横杆铆钉', '3 号 · 下横杆铆钉'];
+  const targetLabel = index => index === 1 && $('dp-rack-layers').value === '4' ? '2 号 · 中横杆铆钉' : labels[index];
   const algorithm = () => 'rivet';
   const regionLabel = index => `铆钉 ${index + 1}`;
   const centerLabel = index => {
@@ -23,7 +24,7 @@
   const recipeId = () => String($('recipe-select')?.value || $('recipe-id')?.value || '');
   const single = () => $('dp-rack-layers').value === 'single';
   const twoLayer = () => $('dp-rack-layers').value === '2';
-  const pointNames = () => single() ? ['P1'] : twoLayer() ? ['P1'] : ['P1', 'P2'];
+  const pointNames = () => single() ? ['P1'] : twoLayer() ? ['P1'] : $('dp-rack-layers').value === '4' ? ['P1', 'P2', 'P3'] : ['P1', 'P2'];
   const activeTargets = () => pointNames().map(name => name + "_rivet");
   const roi = () => state.config?.rois.find(r => r.target === targets[state.selected]);
   const status = text => { $('dp-status').textContent = text; };
@@ -49,7 +50,7 @@
     const item = document.createElement(header ? 'th' : 'td'); item.textContent = text; row.appendChild(item); return item;
   }
   function renderResults() {
-    $('dp-write-plc').disabled = single() || state.busy || state.capturing || state.dirty || state.redraw || !state.evaluation?.result_id || state.evaluation?.plc_publish_allowed !== true;
+    $('dp-write-plc').disabled = single() || $('dp-rack-layers').value === '4' || state.busy || state.capturing || state.dirty || state.redraw || !state.evaluation?.result_id || state.evaluation?.plc_publish_allowed !== true;
     $('dp-template-results').hidden = single();
     $('dp-single-results').hidden = false;
     {
@@ -113,10 +114,10 @@
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
     $('dp-empty').querySelector('small').textContent = '分别框选所选铆钉，保存参考状态模板';
     $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，松开后显示铆钉中心的像素坐标和相机 XYZ。' : twoLayer() ? "框选当前料架的横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。" : `分别框选 1 号上横杆、2 号下横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。修改 ROI 后需重新保存模板。`;
+    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，松开后显示铆钉中心的像素坐标和相机 XYZ。' : $('dp-rack-layers').value === '4' ? '分别框选上、中、下横杆的 3 颗铆钉，与本配方标准坐标比较。仅显示三组偏差，暂不发送 PLC。' : twoLayer() ? "框选当前料架的横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。" : `分别框选 1 号上横杆、2 号下横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。修改 ROI 后需重新保存模板。`;
     $('dp-targets').querySelectorAll('button').forEach((button, index) => {
       button.hidden = !activeTargets().includes(targets[index]);
-      button.textContent = (single() ? "框选铆钉" : labels[index]) + (state.config?.rois.some(r => r.target === targets[index]) ? ' ✓' : '');
+      button.textContent = (single() ? "框选铆钉" : targetLabel(index)) + (state.config?.rois.some(r => r.target === targets[index]) ? ' ✓' : '');
       button.style.outline = index === state.selected ? `2px solid ${colors[index]}` : '';
       button.disabled = state.busy || state.capturing;
     });
@@ -232,7 +233,7 @@
     button.addEventListener('click', () => action(async () => {
       if (!state.prepared || state.prepared.recipe_id !== recipeId() || state.prepared.frame !== currentFrame()?.pointcloud_token) await loadFrame();
       checkFrame(); state.selected = index; state.redraw = true;
-      status(single() ? "拖动框选待识别的铆钉。" : `请拖动重画 ${labels[index]}，画完暂存为草稿，再点击「保存配方」。`);
+      status(single() ? "拖动框选待识别的铆钉。" : `请拖动重画 ${targetLabel(index)}，画完暂存为草稿，再点击「保存配方」。`);
       refresh(); draw();
     }));
     $('dp-targets').appendChild(button);
@@ -327,6 +328,9 @@
     state.config.rack_layers = data.config.rack_layers || (data.config.rois.length ? 3 : (twoLayer() ? 2 : Number($('dp-rack-layers').value)));
     $('dp-rack-layers').value = state.config.rack_layout === 'unloading' ? '2' : String(state.config.rack_layers);
     }
+    const activeRois = state.config.rois.filter(r => activeTargets().includes(r.target));
+    state.dirty = activeRois.length !== state.config.rois.length;
+    state.config.rois = activeRois;
     state.centerPreview = null;
     state.selected = 0; state.result = null; state.evaluation = null; state.teachToken = null; state.reference = data.reference;
     state.prepared = {image_token: data.image_token, cloud_token: data.cloud_token, recipe_id: selectedRecipe, frame: snapshot.pointcloud_token};
@@ -346,7 +350,7 @@
       checkFrame();
       const selectedRecipe = recipeId(), revision = state.revision;
       const missing = activeTargets().filter(target => !state.config.rois.some(r => r.target === target));
-      if (missing.length) throw new Error(`尚缺 ${missing.map(target => labels[targets.indexOf(target)]).join('、')}，请完成后保存。`);
+      if (missing.length) throw new Error(`尚缺 ${missing.map(target => targetLabel(targets.indexOf(target))).join('、')}，请完成后保存。`);
       if (state.drag) throw new Error('请先松开鼠标，结束框选。');
       saveFeedback = '正在保存…'; refresh();
       const saved = await request(panel.dataset.saveUrl, {...state.prepared, recipe_id: selectedRecipe, config: state.config});
@@ -372,13 +376,13 @@
     }
     if (!state.reference) {
       await calculateRivet();
-      status((state.result.rivets.length ? '铆钉中心识别完成，详情见上方表格。' : '未识别到铆钉中心。') + (state.result.errorMessage || '') + '需要计算相对偏差时，请先保存铆钉标准模板。');
+      status((state.result.rivets.length ? '铆钉中心识别完成，详情见上方表格。' : '未识别到铆钉中心。') + (state.result.errorMessage || '') + '需要计算坐标偏差时，请先保存铆钉标准模板。');
       return;
     }
     // The evaluation returns the same single-rivet detector's centers and XYZ
     // together with compensation. Do not scan each ROI again for a preview.
     draw(); renderResults();
-    status('正在识别所选铆钉并计算相对偏差…');
+    status('正在识别所选铆钉并计算坐标偏差…');
     const revision = state.revision;
     const data = await request(panel.dataset.cloudMatchUrl, {...frameRequest(), ...state.prepared, config: state.config, coordinate_system: 'camera'});
     checkFrame(); if (revision !== state.revision) throw new Error('配置变化，请重新校验。');
@@ -386,7 +390,7 @@
     state.result = data.result; state.evaluation = data; state.teachToken = data.teach_token; state.reference = data.reference;
     draw();
     status(data.is_success === false ? [data.failure_reason, ...(data.result.registration?.failure_reasons || [])].filter(Boolean).join("；") : data.result.registration
-      ? data.result.success ? '所选铆钉检测通过，相对偏差与 A/B 补偿见右侧。'
+      ? data.result.success ? (data.detection_only ? '上中下横杆检测通过，三组偏差见右侧；暂不发送 PLC。' : '所选铆钉检测通过，坐标偏差与 A/B 补偿见右侧。')
         : `检测未通过：${(data.result.registration.failure_reasons || ['请查看铆钉检测详情']).join('；')}。当前仅显示候选位置。`
       : data.result.success ? ['相机坐标已计算，右侧显示与标准模板的差值。', ...(data.result.warnings || [])].join('\n') : `${data.result.errorCode}：${data.result.errorMessage}`);
 

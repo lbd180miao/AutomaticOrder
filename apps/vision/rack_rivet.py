@@ -8,7 +8,7 @@ from .rack_cloud_match import pointmap, sensor_id
 from .rack_cloud_roi import image_roi, required_targets
 
 VERSION = 'rivet_absolute_v2'
-TARGETS = ('P1_rivet', 'P2_rivet')
+TARGETS = ('P1_rivet', 'P2_rivet', 'P3_rivet')
 
 
 def inspect_roi(cloud, image, config, metadata, target):
@@ -153,15 +153,15 @@ def recipe_summary(recipe):
 
 def sync_recipe_layers(recipe):
     """Changing rack metadata must not leave a template silently usable."""
-    if recipe.layer_count not in (2, 3):
-        raise ValueError('料架层数必须为 2 或 3')
+    if recipe.layer_count not in (2, 3, 4):
+        raise ValueError('料架层数必须为 2、3 或 4')
     if not 1 <= recipe.layer_no <= recipe.layer_count:
         raise ValueError('检测层号必须在料架层数范围内')
     saved = copy.deepcopy(recipe.roi_config or {})
     config = saved.get('cloud_center_config') or {}
     if config.get('algorithm') == 'rivet' and config.get('rack_layers', 3) != recipe.layer_count:
         config['rack_layers'] = recipe.layer_count
-        if recipe.layer_count == 3:
+        if recipe.layer_count != 2:
             config.pop('rack_layout', None)
         saved['cloud_center_config'] = config
         recipe.roi_config = saved

@@ -1908,8 +1908,8 @@ def api_vision_3d_recipes(request):
                 return _api3d_error('请填写副本配方名称')
             if not rack_no:
                 return _api3d_error('请填写副本料架号')
-            if layer_count not in (2, 3):
-                return _api3d_error('料架层数只能是 2 或 3')
+            if layer_count not in (2, 3, 4):
+                return _api3d_error('料架层数只能是 2、3 或 4')
 
             with transaction.atomic():
                 recipe = deepcopy(source)
@@ -1956,8 +1956,8 @@ def api_vision_3d_recipes(request):
             data.get('reference_feature_config') or {},
         )
         layer_count = _as_int(data.get('layer_count'), 3)
-        if layer_count not in (2, 3) or not 1 <= layer_no <= layer_count:
-            return _api3d_error('料架层数必须为 2 或 3，检测层号不能超过层数')
+        if layer_count not in (2, 3, 4) or not 1 <= layer_no <= layer_count:
+            return _api3d_error('料架层数必须为 2、3 或 4，检测层号不能超过层数')
         reference = None
         recipe = RackLocationRecipe.objects.create(
             **_validated_3d_limits(data),

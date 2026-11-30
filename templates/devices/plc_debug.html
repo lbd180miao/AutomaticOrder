@@ -24,8 +24,8 @@
 <div class="history"><table><thead><tr><th>完成时间</th><th>次数</th><th>ΔX（mm）</th><th>ΔY（mm）</th><th>ΔZ1（mm）</th><th>ΔX2（mm）</th><th>ΔY2（mm）</th><th>ΔZ2（mm）</th><th>结果 / 错误</th></tr></thead><tbody id="position-history"><tr><td colspan="9">暂无定位结果</td></tr></tbody></table></div>
 </section>
 <section class="panel">
-<h2>2D 泡棉连续检测</h2>
-<p class="hint">海康相机随服务持续采集、实时判断倒伏。DB2.DBX68.4 已停用，不监听其触发；自动模式泡棉结果写 DB2.DBX96.1（合格=1，其余=0），手动调试不自动回写。</p>
+<h2>2D 泡棉触发检测</h2>
+<p class="hint">DB2.DBX68.4 上升沿触发海康相机录制 5 秒，仅分析本次录像；自动模式泡棉结果写 DB2.DBX96.1（合格=1，其余=0），手动调试不自动回写。</p>
 <a class="btn btn-primary" href="{% url 'vision:foam_inspector_interactive' %}">打开连续检测工作台</a>
 </section>
 <div class="panels">

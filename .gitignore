@@ -126,3 +126,10 @@ htmlcov/
 !AGVControl.spec
 !tools/prepare_distributed.py
 !tools/finalize_distributed.py
+
+!apps/vision/tests_dual_defaults.py
+/backups/vision-defaults-before-dual-*.sqlite3
+
+/tmp/audit_baseline.py
+/tmp/preview_recipes.py
+/tmp/project-audit-comparison-20261130.json

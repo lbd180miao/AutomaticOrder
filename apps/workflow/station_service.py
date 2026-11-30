@@ -53,7 +53,7 @@ class ExistingVisionGateway:
         from apps.devices.plc_position_debug import capture_position
 
         try:
-            recipe = get_default_recipe('rack')
+            recipe = get_default_recipe('rack', rack_slot=(getattr(cycle, 'io_state', {}).get('pending') or {}).get('data', {}).get('rack_slot'))
         except ValueError as exc:
             raise StationStepError(str(exc), AlarmSource.RECIPE) from exc
         target_layer_no = recipe.layer_no
@@ -110,7 +110,7 @@ class ExistingVisionGateway:
             event('3d', str(exc), '处理定位任务', '定位失败，交由触发通道处理失败回写', level='ERROR', event_code='vision.failed', **audit)
             VisionTask.objects.filter(pk=task.pk).update(status='FAILED', error_message=str(exc), finished_at=timezone.now())
         try:
-            recipe = get_default_recipe('rack')
+            recipe = get_default_recipe('rack', rack_slot=(correlation or {}).get('rack_slot'))
             recipe_id, layer_no = recipe.pk, recipe.layer_no
             locator = Rack3DLocator()
             event('3d', 'PLC 定位上升沿任务已受理', '启动 3D 相机采集', '开始采集', event_code='vision.capture_started', recipe_id=recipe_id, **audit)
@@ -423,6 +423,10 @@ class StationWorkflowService:
         from .plc_inputs import collect_events
         state = cycle.io_state
         observed = state.setdefault('listener_inputs', {})
+        if 'vision_rack_slot' not in observed:
+            from apps.vision.models import PlcVisionDefaults
+            defaults = PlcVisionDefaults.objects.filter(pk=1).first()
+            observed['vision_rack_slot'] = (defaults.active_rack_slot or 0) if defaults else 1
         queue = state.setdefault('listener_queue', [])
         # Retire queued jobs from older versions without camera or PLC I/O.
         queue[:] = [job for job in queue if job.get('trigger') != 'foam_trigger']
@@ -439,6 +443,9 @@ class StationWorkflowService:
         events, messages = collect_events(
             observed, samples, initialize=not getattr(self, '_inputs_initialized', False))
         self._inputs_initialized = True
+        if 'vision_rack_slot' in observed:
+            from apps.vision.plc_defaults import set_active_rack_slot
+            set_active_rack_slot(observed['vision_rack_slot'] or None)
         for accepted in events:
             ensure_trace(accepted)
         queue.extend(events)
@@ -777,7 +784,8 @@ class StationWorkflowService:
                 pending.update(position_job_id=job_id, capture_started=True)
                 self._save_io(cycle)
                 self._position_futures[job_id] = self.vision.submit_position(
-                    correlation={'cycle_id': cycle.pk, 'job_id': job_id, 'accepted_at': pending.get('accepted_at')})
+                    correlation={'cycle_id': cycle.pk, 'job_id': job_id, 'accepted_at': pending.get('accepted_at'),
+                                 'rack_slot': pending.get('data', {}).get('rack_slot')})
             future = self._position_futures.get(job_id)
             if future is None:
                 raise StationStepError('后台 3D 任务已中断，请重新触发', AlarmSource.VISION)

@@ -106,13 +106,14 @@
     $('view').textContent=$('fps').textContent=$('latency').textContent='—';
   }
   function renderLive(data) {
-    manual=Boolean(data.manual);updateRecipeHint();
+    const modePending=data.mode_pending===true;
+    if(!modePending)manual=Boolean(data.manual);updateRecipeHint();
     $('source').textContent='海康 2D 相机';
     $('connection').textContent=data.error?'相机异常 / 正在重连':data.running?'持续采集中':'等待相机启动';
-    $('mode-label').textContent=data.manual?'手动连续调试 · 自动工序已暂停':'自动监控 · 持续采集与检测';
-    $('plc').textContent=data.manual?'手动调试，不自动回写 PLC':'DB2.DBX96.1 · 合格=1，其余=0';
-    $('start-live').disabled=liveBusy||data.manual;
-    $('stop-live').disabled=liveBusy||!data.manual;
+    $('mode-label').textContent=modePending?'PLC 操作中 · 模式状态待刷新':data.manual?'手动连续调试 · 自动工序已暂停':'自动监控 · 持续采集与检测';
+    $('plc').textContent=modePending?'模式状态读取中':data.manual?'手动调试，不自动回写 PLC':'DB2.DBX96.1 · 合格=1，其余=0';
+    $('start-live').disabled=liveBusy||modePending||data.manual;
+    $('stop-live').disabled=liveBusy||modePending||!data.manual;
     if(data.generation!==config.liveGeneration){resetDisplay();config.liveGeneration=data.generation;}
     render({...data,image:$('annotated').checked?data.result_image:data.image});
     if(data.stale)invalidateLive('暂无有效检测结果，请检查相机连接及算法状态');

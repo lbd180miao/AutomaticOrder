@@ -1,23 +1,47 @@
 """Persist explicit default choices independently of recipe copies and names."""
 from django.http import JsonResponse
-from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_http_methods
 import json
 from django.db import transaction
 
-from .models import PlcVisionDefaults, VisionRecipe, RackLocationRecipe
+from .models import PlcVisionDefaults, RackLocationRecipe
 
 
-def get_default_recipe(kind):
+def validate_slot(value):
+    if isinstance(value, bool) or str(value) not in ('1', '2'):
+        raise ValueError('料框编号必须为 1 或 2')
+    return int(value)
+
+
+def get_default_recipe(kind, rack_slot=None):
     if kind != 'rack':
         raise ValueError('2D 配方已移除，连续检测不使用 PLC 配方')
-    defaults = PlcVisionDefaults.objects.select_related('foam_recipe', 'rack_recipe').filter(pk=1).first()
-    recipe = getattr(defaults, f'{kind}_recipe', None)
-    valid = (recipe and recipe.is_active and recipe.recipe_type == 'FOAM_2D') if kind == 'foam' else (recipe and recipe.enabled)
-    if not valid:
-        label = '2D' if kind == 'foam' else '3D'
-        raise ValueError(f'请在视觉配方管理页面选择已启用的 {label} 默认配方')
+    defaults = PlcVisionDefaults.objects.select_related('rack_recipe', 'rack_recipe_2').filter(pk=1).first()
+    return resolve_default_recipe(defaults, rack_slot)
+
+
+def resolve_default_recipe(defaults, rack_slot=None):
+    slot = rack_slot if rack_slot is not None else (defaults.active_rack_slot if defaults else 1)
+    if slot is None or slot == 0:
+        raise ValueError('两个料框工作信号冲突，无法确定默认视觉配方，请恢复唯一工作信号')
+    slot = validate_slot(slot)
+    recipe = getattr(defaults, 'rack_recipe' if slot == 1 else 'rack_recipe_2', None)
+    if recipe is not None and not recipe.enabled:
+        raise ValueError(f'料框{slot}默认视觉配方已禁用，请选择已启用的配方')
+    if recipe is None:
+        raise ValueError(f'请在视觉配方管理页面选择料框{slot}已启用的默认视觉配方')
     return recipe
+
+
+def set_active_rack_slot(slot):
+    """Persist the PLC-selected slot without overwriting either recipe choice."""
+    if slot is not None:
+        slot = validate_slot(slot)
+    defaults, _ = PlcVisionDefaults.objects.get_or_create(pk=1)
+    if defaults.active_rack_slot != slot:
+        PlcVisionDefaults.objects.filter(pk=1).update(active_rack_slot=slot)
+        from .foam_live import retry_automatic_after_recipe_change
+        transaction.on_commit(retry_automatic_after_recipe_change)
 
 
 @require_http_methods(['GET', 'POST'])
@@ -30,6 +54,7 @@ def api_plc_defaults(request):
                 raise ValueError('未知配方类型')
             if 'recipe_id' not in data:
                 raise ValueError('缺少 recipe_id；清空默认配方请显式传 null')
+            slot = validate_slot(data.get('rack_slot', 1))
             raw_id = data.get('recipe_id')
             recipe = None
             if raw_id is not None:
@@ -38,7 +63,7 @@ def api_plc_defaults(request):
                 recipe = RackLocationRecipe.objects.filter(pk=int(raw_id), enabled=True).first()
                 if recipe is None:
                     return JsonResponse({'success': False, 'error': '配方不存在或已禁用，请重新选择'}, status=404)
-            PlcVisionDefaults.objects.update_or_create(pk=1, defaults={f'{kind}_recipe': recipe})
+            PlcVisionDefaults.objects.update_or_create(pk=1, defaults={'rack_recipe' if slot == 1 else 'rack_recipe_2': recipe})
             if recipe is not None:
                 from .foam_live import retry_automatic_after_recipe_change
                 transaction.on_commit(retry_automatic_after_recipe_change)
@@ -46,4 +71,6 @@ def api_plc_defaults(request):
             return JsonResponse({'success': False, 'error': str(exc)}, status=400)
     defaults = PlcVisionDefaults.objects.filter(pk=1).first()
     return JsonResponse({'success': True,
-                         'rack_recipe_id': defaults.rack_recipe_id if defaults else None})
+                         'rack_recipe_id': defaults.rack_recipe_id if defaults else None,
+                         'rack_recipe_2_id': defaults.rack_recipe_2_id if defaults else None,
+                         'active_rack_slot': defaults.active_rack_slot if defaults else 1})

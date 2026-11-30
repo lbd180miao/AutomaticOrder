@@ -185,13 +185,13 @@ def make_server(
 
     if auto_connect:
         try:
-            controller.system_init()
             status = controller.connect(
                 sn=camera_sn, ip=camera_ip, camera_id=camera_id
             )
             logger.info("RVC 相机自动连接成功: %s", status.get("device", {}))
         except Exception as exc:  # noqa: BLE001 - 相机未上电不应阻止服务启动
             logger.warning(
-                "启动时自动连接相机失败（服务仍启动，可稍后 /recover）: %s", exc
+                "启动时自动连接相机失败（后台将持续重试）: %s", exc
             )
+    controller.start_connection_monitor()
     return server

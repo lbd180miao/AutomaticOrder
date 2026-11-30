@@ -355,6 +355,8 @@ def cloud_match(request):
                 'reference': payload['reference'], 'robot_result': payload['robot_result'],
                 'config': reference['config'], 'plc_publish_allowed': payload['plc_publish_allowed'],
                 'plc_payload': payload['plc_payload'],
+                'detection_only': payload.get('detection_only', False),
+                'plc_block_reason': payload.get('plc_block_reason', ''),
                 'is_success': payload['is_success'], 'failure_reason': payload['error_message'],
                 'error_message': payload['error_message'], 'error_code': payload['error_code'],
                 'result_id': payload['result_id'], 'task_id': payload['task_id']})

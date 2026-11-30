@@ -37,6 +37,8 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+logger = logging.getLogger("rvc_service")
+
 try:
     import PyRVC as RVC
 except ImportError as exc:  # pragma: no cover - 仅在未装 PyRVC 的开发机出现
@@ -158,6 +160,9 @@ class RvcCameraController:
         self._lock = threading.RLock()
         self._inited = False
         self._dev: Optional[_Device] = None
+        self._connection_target = None
+        self._monitor_stop = threading.Event()
+        self._monitor_thread = None
         
         root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
         if getattr(sys, "frozen", False) and not (root / "3d_SDK" / "rvc.json").exists():
@@ -232,7 +237,9 @@ class RvcCameraController:
             self._inited = True
 
     def system_shutdown(self) -> None:
+        self._monitor_stop.set()
         with self._lock:
+            self._connection_target = None
             self._close_locked()
             if self._inited:
                 try:
@@ -374,8 +381,9 @@ class RvcCameraController:
         ip: Optional[str] = None,
         camera_id: Any = 0,
     ) -> Dict[str, Any]:
-        self.system_init()
         with self._lock:
+            self._connection_target = dict(sn=sn, ip=ip, camera_id=camera_id)
+            self.system_init()
             # opened records a previous Open(), not current network connectivity.
             # After a NIC reset an old handle must be destroyed before enumeration.
             if self._dev:
@@ -430,6 +438,11 @@ class RvcCameraController:
                 device=device, info=info, ip=dev_ip, family=family,
                 camera=camera, opened=True,
             )
+            # Pin recovery to this physical camera, even if discovery order changes.
+            self._connection_target = dict(
+                sn=getattr(info, "sn", "") or sn, ip=None if getattr(info, "sn", "") else dev_ip,
+                camera_id=camera_id,
+            )
             self.last_error = ""
             return self.status()
 
@@ -470,8 +483,47 @@ class RvcCameraController:
 
     def disconnect(self) -> Dict[str, Any]:
         with self._lock:
+            self._connection_target = None
             self._close_locked()
             return self.status()
+
+    def start_connection_monitor(self) -> None:
+        """Check idle connections every five seconds; never race SDK capture calls."""
+        with self._lock:
+            if self._monitor_thread is not None and self._monitor_thread.is_alive():
+                return
+            self._monitor_stop.clear()
+            self._monitor_thread = threading.Thread(
+                target=self._monitor_connections, name="rvc-reconnect", daemon=True,
+            )
+            self._monitor_thread.start()
+
+    def _is_connected_locked(self) -> bool:
+        try:
+            return bool(self._dev and self._dev.opened and self._dev.camera.IsOpen())
+        except Exception:
+            return False
+
+    def _ensure_connected_locked(self) -> None:
+        if self._is_connected_locked():
+            return
+        if self._connection_target is None:
+            raise RvcControllerError("相机未连接，请先连接相机（/connect）")
+        self.recover(**self._connection_target)
+
+    def _monitor_connections(self) -> None:
+        while not self._monitor_stop.wait(5):
+            with self._lock:
+                if self._monitor_stop.is_set():
+                    return
+                if self._connection_target is None or self._is_connected_locked():
+                    continue
+                try:
+                    self._ensure_connected_locked()
+                    logger.info("3D 相机自动重连成功")
+                except Exception as exc:
+                    self.last_error = str(exc)
+                    logger.warning("3D 相机自动重连失败，5 秒后重试: %s", exc)
 
     def recover(
         self, sn: Optional[str] = None, ip: Optional[str] = None, camera_id: Any = 0
@@ -595,11 +647,7 @@ class RvcCameraController:
             "save_2d": save_2d,
         }
         with self._lock:
-            if self._dev is None or not self._dev.opened:
-                raise RvcControllerError("相机未连接，请先连接相机（/connect）")
-            # SDK 示例：cam.IsOpen() 是实例方法
-            if not self._dev.camera.IsOpen():
-                raise RvcControllerError("相机连接已断开，请一键恢复连接")
+            self._ensure_connected_locked()
 
             self._reload_config()
             native_mode = self.resolve_mode(mode or self.state.mode)
@@ -615,11 +663,21 @@ class RvcCameraController:
             token = f"{stamp}_{self.capture_count + 1:06d}"
 
             options, native_mode = self._build_options(self._dev.family, overrides)
-            ok = bool(self._dev.camera.Capture(options))
-
-            if not ok:
-                self.last_error = RVC.GetLastErrorMessage() or "Capture 返回 False"
-                raise RvcControllerError(f"采集失败: {self.last_error}")
+            # IsOpen can remain true on a stale SDK handle. Rebuild it on a
+            # failed acquisition, then retry only once (before saving any output).
+            for attempt in range(2):
+                try:
+                    if not self._dev.camera.Capture(options):
+                        raise RvcControllerError(RVC.GetLastErrorMessage() or "Capture 返回 False")
+                    break
+                except Exception as exc:
+                    self.last_error = str(exc)
+                    self._close_locked()
+                    if attempt:
+                        raise RvcControllerError(f"重连后采集仍失败: {exc}") from exc
+                    logger.warning("3D 采集失败，重建连接后重试一次: %s", exc)
+                    self._ensure_connected_locked()
+                    options, native_mode = self._build_options(self._dev.family, overrides)
 
             scale = (
                 float(pointcloud_scale)

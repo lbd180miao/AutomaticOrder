@@ -3,22 +3,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from . import rack_rivet
 from .rack_robot_points import robot_point_difference
 from .rack_cloud_service import evaluate_cloud
 
 
-class RivetTests(SimpleTestCase):
+class RivetTests(TestCase):
     def setUp(self):
         self.cloud = np.zeros((60, 60, 3))
         self.image = np.zeros((60, 60), np.uint8)
         self.config = {'algorithm': 'rivet', 'rack_layers': 3, 'imageSize': [60, 60],
                        'rois': [dict(target=name, x=i*20, y=0, width=20, height=20)
-                                for i, name in enumerate(rack_rivet.TARGETS)]}
+                                for i, name in enumerate(rack_rivet.TARGETS[:2])]}
         self.metadata = {'source': 'rvc_camera', 'camera': {'pointcloud_unit': 'mm', 'sn': 'test'}}
-        self.xyz = np.array([[20., 10., 1000.], [20., 50., 1000.], [0., 30., 1000.]])
+        self.xyz = np.array([[20., 10., 1000.], [20., 50., 1000.]])
         self.context = {'T_flange_camera': np.eye(4).tolist(),
                         'T_base_flange': [[0,-1,0,100], [1,0,0,200], [0,0,1,300], [0,0,0,1]]}
 
@@ -29,7 +29,7 @@ class RivetTests(SimpleTestCase):
     def detector(self, gray, roi, *args):
         return [dict(u=roi[0]+10., v=10., ranking_score=90., score=90.)], {}
 
-    def test_three_rivets_use_same_centers_as_single_roi_mode(self):
+    def test_crossbar_rivets_use_same_centers_as_single_roi_mode(self):
         def measurement(cloud, hit):
             index = int(hit['u'] // 20)
             return {'xyz_mm': self.xyz[index].tolist(), 'status': 'OK_ESTIMATE'}
@@ -37,13 +37,13 @@ class RivetTests(SimpleTestCase):
         with patch.object(rack_rivet, 'detect_image', side_effect=self.detector) as detect, patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=measurement) as take_point:
             previews = [rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, target)
-                        for target in rack_rivet.TARGETS]
+                        for target in rack_rivet.TARGETS[:2]]
             preview_calls = detect.call_args_list[:]
             detect.reset_mock()
             take_point.reset_mock()
             result = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata)
-            self.assertEqual(detect.call_count, 3)
-            self.assertEqual(take_point.call_count, 3)
+            self.assertEqual(detect.call_count, 2)
+            self.assertEqual(take_point.call_count, 2)
             for before, after in zip(preview_calls, detect.call_args_list):
                 np.testing.assert_array_equal(before.args[0], after.args[0])
                 self.assertEqual(before.args[1:], after.args[1:])
@@ -53,7 +53,7 @@ class RivetTests(SimpleTestCase):
             self.assertEqual(point['pixel'], center['pixel'])
             self.assertEqual(point['xyz'], center['measurement']['xyz_mm'])
             self.assertEqual(detection['measurement'], center['measurement'])
-        np.testing.assert_allclose(result['relative_vectors'], self.xyz[:2] - self.xyz[2])
+        self.assertNotIn('relative_vectors', result)
 
     def test_unloading_preview_and_reference(self):
         self.config['rack_layers'] = 2
@@ -61,29 +61,29 @@ class RivetTests(SimpleTestCase):
         self.config['rois'].pop(1)
         with patch.object(rack_rivet, 'detect_image', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[
-                    {'xyz_mm': self.xyz[i].tolist()} for i in (2, 0, 2)]):
-            preview = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target='P3_rivet')
-            self.assertEqual(preview['pixels'], [[50., 10.]])
+                    {'xyz_mm': self.xyz[i].tolist()} for i in (0, 0)]):
+            preview = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target='P1_rivet')
+            self.assertEqual(preview['pixels'], [[10., 10.]])
             reference = rack_rivet.build_template(self.cloud, self.config, self.metadata, self.image)
-        np.testing.assert_allclose(reference['relative_vectors'], [self.xyz[0]-self.xyz[2]])
+        self.assertNotIn('reference_point', reference)
         offsets = robot_point_difference(reference['measurement'], reference, self.context)['offsets']
         np.testing.assert_allclose(offsets, [[0, 0, 0]])
 
-    def test_relative_delta_rotates_without_translation(self):
+    def test_displacement_includes_whole_rack_translation(self):
         reference = {'measurement': self.measurement(self.xyz)}
         moved = self.xyz + [100, 200, 300]
         moved[0] += [1, 2, 3]
         moved[1] += [-4, 5, -6]
         result = robot_point_difference(self.measurement(moved), reference, self.context)
-        np.testing.assert_allclose(result['offsets'], [[-2, 1, 3], [-5, -4, -6]])
+        np.testing.assert_allclose(result['offsets'], [[-202, 101, 303], [-205, 96, 294]])
         fixed = robot_point_difference(self.measurement(self.xyz+[10,20,30]), reference, self.context)
-        np.testing.assert_allclose(fixed['offsets'], np.zeros((2,3)))
+        np.testing.assert_allclose(fixed['offsets'], [[-20, 10, 30], [-20, 10, 30]])
 
     def test_template_detection_service_and_both_plc_groups(self):
         with patch.object(rack_rivet, 'detect_image', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'} for p in self.xyz]):
             reference = rack_rivet.build_template(self.cloud, self.config, self.metadata, self.image)
-        np.testing.assert_allclose(reference['relative_vectors'], self.xyz[:2]-self.xyz[2])
+        self.assertNotIn('relative_vectors', reference)
         recipe = SimpleNamespace(roi_config={'cloud_center_config': self.config,
             'cloud_center_reference': reference}, max_offset_x=10, max_offset_y=10, max_offset_z=10, layer_count=3)
         moved = self.xyz.copy(); moved[0] += [1,2,3]; moved[1] += [-4,5,-6]
@@ -101,6 +101,22 @@ class RivetTests(SimpleTestCase):
             failed = evaluate_cloud(recipe, self.cloud, self.metadata, camera_image=self.image)
         self.assertFalse(failed['plc_publish_allowed'])
         self.assertEqual(failed['robot_groups'], {})
+
+    def test_legacy_reference_template_is_rejected_and_preserved(self):
+        legacy = {'version': 'rivet_relative_v1', 'reference_point': 'P3'}
+        original = copy.deepcopy(legacy)
+        with self.assertRaisesRegex(ValueError, '旧参考点模板'):
+            rack_rivet.match_template(self.cloud, self.metadata, legacy, self.image)
+        self.assertEqual(legacy, original)
+
+    def test_each_rack_uses_its_own_standard(self):
+        current = self.measurement(self.xyz + [2, 3, 4])
+        left = {'measurement': self.measurement(self.xyz)}
+        right = {'measurement': self.measurement(self.xyz + [10, 20, 30])}
+        np.testing.assert_allclose(robot_point_difference(current, left, self.context)['offsets'],
+                                   [[-3, 2, 4], [-3, 2, 4]])
+        np.testing.assert_allclose(robot_point_difference(current, right, self.context)['offsets'],
+                                   [[17, -8, -26], [17, -8, -26]])
 
     def test_missing_ambiguous_or_bad_depth_rejects_template(self):
         for hits, measurement in [([], None),
@@ -125,8 +141,8 @@ class RivetTests(SimpleTestCase):
         reference = {'measurement': self.measurement(self.xyz)}
         reference['measurement']['robot_transform_context'] = copy.deepcopy(self.context)
         reference['measurement']['robot_transform_context']['T_base_flange'] = np.eye(4).tolist()
-        with self.assertRaises(ValueError):
-            robot_point_difference(self.measurement(self.xyz), reference, self.context)
+        result = robot_point_difference(self.measurement(self.xyz), reference, self.context)
+        np.testing.assert_allclose(result['offsets'], [[70, 210, 300], [30, 170, 300]])
 
 
 from django.test import TestCase, override_settings
@@ -199,7 +215,7 @@ class RivetRecipeContractTests(TestCase):
         for layers,unloading in [(3,False),(2,False),(2,True)]:
             with self.subTest(layers=layers,unloading=unloading):
                 config=copy.deepcopy(fixture.config); config['rack_layers']=layers
-                indexes=[0,2] if layers == 2 else [0,1,2]
+                indexes=[0] if layers == 2 else [0,1]
                 if unloading:
                     config['rack_layout']='unloading'
                 if layers == 2:
@@ -252,4 +268,111 @@ class RivetRecipeContractTests(TestCase):
         self.assertFalse(rack_rivet.recipe_summary(recipe)['template_ready'])
         self.assertEqual(recipe.roi_config['cloud_center_reference'],ref)
         detail=self.client.get(f'/vision/api/vision/3d/recipes/?id={recipe.pk}').json()['recipes'][0]
-        self.assertEqual(len(detail['rivet_template']['points']),3)
+        self.assertEqual(len(detail['rivet_template']['points']),2)
+
+
+class FourLayerRivetTests(TestCase):
+    def setUp(self):
+        from .models import RackLocationRecipe
+        fixture = RivetTests(); fixture.setUp()
+        self.fixture = fixture
+        fixture.config['rack_layers'] = 4
+        fixture.config['rois'].append(dict(target='P3_rivet', x=40, y=0, width=20, height=20))
+        fixture.xyz = np.vstack([fixture.xyz, [20., 90., 1000.]])
+        with patch.object(rack_rivet, 'detect_image', side_effect=fixture.detector), patch.object(
+                rack_rivet, 'measure_with_fallback', side_effect=self.measures(fixture.xyz)):
+            self.reference = rack_rivet.build_template(fixture.cloud, fixture.config, fixture.metadata, fixture.image)
+        self.recipe = RackLocationRecipe.objects.create(recipe_name='four-crossbars', layer_count=4,
+            layer_no=4, roi_config={'cloud_center_config': fixture.config,
+                                   'cloud_center_reference': self.reference})
+
+    def measures(self, xyz):
+        return [dict(xyz_mm=p.tolist(), status='OK_ESTIMATE') for p in xyz]
+
+    def evaluate(self, shift=None):
+        f = self.fixture
+        moved = f.xyz + (np.asarray(shift) if shift is not None else [[1,2,3], [-4,5,-6], [7,-8,9]])
+        with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                rack_rivet, 'measure_with_fallback', side_effect=self.measures(moved)), patch(
+                'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
+            return evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image, layer_no=4)
+
+    def test_three_crossbar_offsets_and_no_plc_publication(self):
+        from unittest.mock import Mock
+        from .rack_cloud_service import save_result
+        from .rack_location import PlcVisionResultWriter
+        from apps.devices.plc_position_debug import dual_group_position
+        summary = rack_rivet.recipe_summary(self.recipe)
+        self.assertTrue(summary['ready'], summary)
+        payload = self.evaluate()
+        self.assertTrue(payload['is_success'], payload['error_message'])
+        self.assertEqual([p['name'] for p in payload['result']['points']], ['P1', 'P2', 'P3'])
+        np.testing.assert_allclose(payload['result']['delta_camera_mm'], [[1,2,3], [-4,5,-6], [7,-8,9]])
+        np.testing.assert_allclose(payload['robot_result']['offsets'], [[-2,1,3], [-5,-4,-6], [8,7,9]])
+        self.assertEqual(set(payload['robot_groups']), {'A', 'B', 'C'})
+        self.assertFalse(payload['plc_publish_allowed'])
+        self.assertFalse(payload['plc_payload']['compensation_valid'])
+        self.assertTrue(all(not g['plc_publish_allowed'] for g in payload['robot_groups'].values()))
+        self.assertFalse(dual_group_position(payload, self.recipe)['is_success'])
+        record = save_result(self.recipe, payload, layer_no=4)
+        record.refresh_from_db()
+        self.assertEqual(record.result_data['robot_groups']['C']['translation_mm'], {'x':8, 'y':7, 'z':9})
+        device = Mock()
+        response = PlcVisionResultWriter(device_service=device).write(record)
+        self.assertFalse(response['success'])
+        self.assertIn('暂不发送 PLC', response['error'])
+        self.assertEqual(device.mock_calls, [])
+
+    def test_third_crossbar_limit_is_checked(self):
+        payload = self.evaluate([[0,0,0], [0,0,0], [0,0,11]])
+        self.assertFalse(payload['is_success'])
+        self.assertIn('C组', payload['error_message'])
+        self.assertFalse(payload['plc_publish_allowed'])
+
+    def test_missing_third_roi_is_not_complete(self):
+        from .rack_cloud_roi import config_status
+        config = copy.deepcopy(self.fixture.config)
+        config['rois'].pop()
+        self.assertFalse(config_status(config)['is_complete'])
+        with self.assertRaisesRegex(ValueError, '横杆铆钉'):
+            rack_rivet.measure(self.fixture.cloud, self.fixture.image, config, self.fixture.metadata)
+
+    def test_four_layer_recipe_create_and_copy(self):
+        import json
+        url = '/vision/api/vision/3d/recipes/'
+        response = self.client.post(url, json.dumps({'recipe_name':'four-new', 'rack_type':'four',
+            'layer_count':4, 'layer_no':4}), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        response = self.client.post(url, json.dumps({'source_recipe_id':self.recipe.pk,
+            'recipe_name':'four-copy', 'rack_type':'four-copy', 'layer_count':4}), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+
+
+    def test_workbench_response_marks_four_layer_detection_only(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from django.urls import reverse
+        import cv2
+        f=self.fixture
+        with tempfile.TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory), patch.object(
+                rack_rivet,'detect_image',side_effect=f.detector), patch.object(
+                rack_rivet,'measure_with_fallback',side_effect=self.measures(f.xyz)), patch(
+                'apps.vision.rack_robot_points.workspace_context',return_value=f.context), patch(
+                'apps.vision.rack_cloud_service.archive_history'):
+            root=Path(directory)
+            np.save(root/'frame.npy',f.cloud)
+            cv2.imwrite(str(root/'frame_image2d.png'),f.image)
+            (root/'frame.units.json').write_text(json.dumps({'unit':'mm','capture_metadata':f.metadata}))
+            data={'recipe_id':self.recipe.pk,'pointcloud_token':'frame.npy','algorithm':'rivet','layer_no':4}
+            prepared=self.client.post(reverse('vision:rack_dual_point_prepare'),json.dumps(data),content_type='application/json')
+            self.assertEqual(prepared.status_code,200,prepared.content)
+            data.update({key:prepared.json()[key] for key in ('image_token','cloud_token')})
+            response=self.client.post(reverse('vision:rack_dual_point_cloud_match'),json.dumps(data),content_type='application/json')
+            self.assertEqual(response.status_code,200,response.content)
+            result=response.json()
+            self.assertTrue(result['is_success'],result)
+            self.assertTrue(result['detection_only'])
+            self.assertFalse(result['plc_publish_allowed'])
+            self.assertIn('暂不发送 PLC',result['plc_block_reason'])
+            self.assertEqual(len(result['robot_result']['offsets']),3)

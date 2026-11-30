@@ -179,6 +179,7 @@ class LiveIntegrationTests(LiveRuntimeTestCase):
                 time.sleep(.02)
             self.assertTrue(check())
         live = LiveFoamRuntime()
+        live.manual_status = Mock(return_value=True)
         with patch('apps.vision.foam_live.current_selection', side_effect=lambda: dict(selection)), \
              patch('apps.vision.foam_live.FoamStreamInspector', side_effect=[gray, white]) as factory, \
              patch.object(CameraAdapter, 'acquire_frame', side_effect=capture), \
@@ -253,12 +254,12 @@ class LiveIntegrationTests(LiveRuntimeTestCase):
             start_automatic()
             start.assert_called_once()
 
-    def test_foam_bit_is_reserved_and_not_in_snapshot(self):
+    def test_foam_bit_is_input_and_in_snapshot(self):
         from apps.devices.adapters.plc import PLCAdapter, MemoryPLCTransport
         from apps.devices.plc_db100 import POINTS_BY_NAME
         plc=PLCAdapter(MemoryPLCTransport())
         plc.transport.buffer[68]=16
-        self.assertNotIn('foam_trigger',plc.read_listener_snapshot())
+        self.assertTrue(plc.read_listener_snapshot()['foam_trigger'])
         self.assertEqual(POINTS_BY_NAME['layer_delta_z2'].offset,92)
 
     def test_capture_restart_resets_with_live_plc_writer(self):
@@ -266,6 +267,7 @@ class LiveIntegrationTests(LiveRuntimeTestCase):
         from .foam_live import LiveFoamRuntime
         from apps.devices.adapters.camera import CameraAdapter
         live=LiveFoamRuntime()
+        live.manual_status = Mock(return_value=True)
         fake=Mock()
         fake.process.side_effect=lambda frame,timestamp,frame_id:dict(
             state=NORMAL,sides={},timestamp=timestamp,frame_id=frame_id,elapsed_ms=1)
@@ -344,6 +346,7 @@ class ManualContinuousTests(LiveRuntimeTestCase):
             counter[0]+=1
             return np.full((48,64),counter[0]%255,np.uint8)
         live=LiveFoamRuntime()
+        live.manual_status = Mock(return_value=True)
         with patch('apps.vision.foam_live.FoamStreamInspector',return_value=detector), \
              patch.object(CameraAdapter,'acquire_frame',side_effect=capture), \
              patch.object(CameraAdapter,'decode_frame',side_effect=lambda frame:frame), \
@@ -375,11 +378,64 @@ class ManualContinuousTests(LiveRuntimeTestCase):
             live.stop.assert_not_called()
 
 class FieldReadinessTests(LiveRuntimeTestCase):
+    def test_plc_busy_does_not_discard_live_preview(self):
+        from apps.devices.plc_position_debug import DebugBusy
+        from .views_foam_stream import live_status
+        from django.test import RequestFactory
+        import json
+        with patch('apps.vision.foam_live.runtime') as live:
+            live.status.return_value = dict(running=True, image='current-frame', stale=True, result=None)
+            live.manual_status.side_effect = DebugBusy('PLC 操作正在执行，请稍后重试')
+            response = live_status(RequestFactory().get('/vision/api/foam/stream/live/'))
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertTrue(data['success'])
+        self.assertEqual(data['image'], 'current-frame')
+        self.assertTrue(data['mode_pending'])
+        self.assertIsNone(data['manual'])
+        self.assertIsNone(data['result'])
+
+    def test_preview_survives_initialization_failure_and_detection_recovers(self):
+        import time
+        from .foam_live import LiveFoamRuntime
+        from apps.devices.adapters.camera import CameraAdapter
+        live = LiveFoamRuntime()
+        live.manual_status = Mock(return_value=True)
+        detector = Mock()
+        detector.process.side_effect = lambda frame, timestamp, frame_id: dict(
+            state=NORMAL, sides={}, timestamp=timestamp, frame_id=frame_id, elapsed_ms=1)
+        def capture(*args, **kwargs):
+            time.sleep(.02)
+            return np.full((48, 64), 80, np.uint8)
+        with patch('apps.vision.foam_live.FoamStreamInspector', side_effect=ValueError('模板不可用')) as factory, \
+             patch.object(CameraAdapter, 'acquire_frame', side_effect=capture), \
+             patch.object(CameraAdapter, 'decode_frame', side_effect=lambda raw: raw), \
+             patch.object(CameraAdapter, 'close_worker'):
+            try:
+                live.start()
+                deadline = time.monotonic() + 3
+                while not live.status()['image'] and time.monotonic() < deadline:
+                    time.sleep(.02)
+                state = live.status()
+                self.assertTrue(state['image'])
+                self.assertTrue(state['stale'])
+                self.assertIsNone(state['result'])
+                self.assertIn('模板不可用', state['processing_error'])
+                factory.side_effect = None
+                factory.return_value = detector
+                deadline = time.monotonic() + 3
+                while not live.status()['result'] and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertEqual(live.status()['result']['state'], NORMAL)
+            finally:
+                live.stop()
+
     def test_decode_error_recovers_without_operator_restart(self):
         import time
         from .foam_live import LiveFoamRuntime
         from apps.devices.adapters.camera import CameraAdapter
         live=LiveFoamRuntime()
+        live.manual_status = Mock(return_value=True)
         detector=Mock()
         detector.process.side_effect=lambda frame,timestamp,frame_id:dict(state=NORMAL,sides={},timestamp=timestamp,frame_id=frame_id,elapsed_ms=1)
         calls=[0]

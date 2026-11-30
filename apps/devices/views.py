@@ -32,7 +32,7 @@ def api_device_health(request):
         fresh = bool(running and sample.get('sampled_at') and
                      time.monotonic() - sample['sampled_at'] <= STALE_AFTER and
                      not sample.get('error'))
-        names = ('product_barcode', 'scan_complete', 'rack_barcode', 'rack_barcode_2', 'rack_working', 'rack_working_2')
+        names = ('product_barcode', 'scan_complete', 'rack_barcode', 'rack_barcode_2', 'rack_working', 'rack_working_2', 'foam_trigger')
         data['inputs'] = {
             'fresh': fresh, 'running': running, 'error': sample.get('error', ''),
             'checked_at': sample.get('checked_at'),
@@ -126,9 +126,9 @@ PLC_SCENES = (
     },
     {
         'key': 'product', 'number': 4, 'name': '泡棉视觉检测',
-        'subtitle': '2D 相机连续检测；DB2.DBX68.4 已停用，结果写 DBX96.1',
+        'subtitle': 'DB2.DBX68.4 上升沿录制 5 秒并检测，结果写 DBX96.1',
         'phases': ('WAIT_PRODUCT', 'WAIT_MARK_RESET', 'WAIT_FOAM', 'WAIT_FOAM_RESET'),
-        'points': (('泡棉检测结果', 'foam_ok', 'DBX96.1', 'OUT', 'result'),),
+        'points': (('2D 触发', 'foam_trigger', 'DBX68.4', 'IN', 'trigger'), ('泡棉检测结果', 'foam_ok', 'DBX96.1', 'OUT', 'result'),),
     },
     {
         'key': 'upload', 'number': 5, 'name': '装箱完成与 MES 上传',
@@ -333,20 +333,27 @@ def status(request):
     rack = rack_task.rack_results.order_by('-created_at', '-pk').first() if rack_task else None
     rack_overlay = None
     rack_image = None
-    if rack:
-        images = rack.vision_task.images.exclude(file='').order_by('-pk')
-        rack_image = images.filter(image_type='RESULT').first() or images.filter(image_type='DEPTH').first()
+    if rack_task:
+        images = rack_task.images.exclude(file='').order_by('-pk')
+        rack_image = (images.filter(image_type='RESULT').first() or images.filter(image_type='DEPTH').first()
+                      or images.filter(image_type='ORIGINAL').first())
         original = images.filter(image_type='ORIGINAL').first()
-        if original:
+        if original and rack:
             rack_overlay = _rack_overlay(rack, original)
             if rack_overlay:
                 rack_image = original
+    rack_error = rack_task.error_message if rack_task else ''
+    if not rack_error and rack and not rack.is_success:
+        rack_error = rack.error_message or rack.error_code
+    if not rack_error and rack_task and rack_task.status == 'FAILED':
+        rack_error = '本次定位失败，任务未记录具体原因，请检查检测日志。'
     entries = []
     template = 'devices/status.html'
     if section in ('inspections', 'rack', 'foam'):
         template = 'devices/latest_inspections.html'
     return render(request, template, {
         'section': section, 'rack': rack, 'rack_task': rack_task, 'rack_image': rack_image, 'rack_overlay': rack_overlay,
+        'rack_error': rack_error,
         'entries': sorted((entry for entry in entries if start <= entry[0] < end),
                           key=lambda entry: entry[0], reverse=True),
     })
@@ -736,7 +743,7 @@ def api_plc_position_debug(request, mode="position"):
 
 @require_POST
 def api_plc_foam_debug(request):
-    return JsonResponse({'success': False, 'error': '68.4 泡棉触发已停用，请使用 2D 连续检测工作台'}, status=410)
+    return JsonResponse({'success': False, 'error': '旧版单张泡棉联调接口已停用；68.4 自动触发 5 秒录像，请在检测页查看结果'}, status=410)
 
 
 def api_plc_logs(request):
