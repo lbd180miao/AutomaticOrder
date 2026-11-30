@@ -8,11 +8,12 @@
   let opening=false, liveBusy=false, lastLiveResponse=0, manual=false, recipeBusy=false;
   let selectedRecipe='';
   const recipeId=()=>selectedRecipe?Number(selectedRecipe):null;
-  const recipeLabel=r=>`${r.recipe_name} · ${r.foam_color==='white'?'白色':'灰色'}泡棉`;
+  const durationLabel=r=>r?.foam_duration_seconds?` · ${r.foam_duration_seconds}秒`:'';
+  const recipeLabel=r=>`${r.recipe_name} · ${r.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(r)}`;
   function updateRecipeHint(){
     $('recipe').disabled=recipeBusy||opening;
     $('recipe-hint').textContent=mode==='live'&&!manual
-      ? '当前为自动监控，检测使用默认配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
+      ? '当前为自动触发模式（DB2.DBX68.4），检测使用默认配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
       : '此处选择仅用于调试；退出相机调试后，自动恢复使用默认视觉配方。';
   }
   const waitForFrame=async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,20));};
@@ -41,8 +42,8 @@
     const r=data.result;
     const selection=data.selection||r;
     if(selection?.foam_color){
-      $('profile-name').textContent=`${selection.recipe_name} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉`;
-      const key=`${selection.recipe_id}:${selection.foam_color}`;
+      $('profile-name').textContent=`${selection.recipe_name} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(selection)}`;
+      const key=`${selection.recipe_id}:${selection.foam_color}:${selection.foam_duration_seconds||''}`;
       if(config.selectionKey&&config.selectionKey!==key)resetDisplay();
       config.selectionKey=key;
     }
@@ -93,10 +94,10 @@
     if(next===mode)return;
     pause();clearTimeout(liveTimer);generation++;mode=next;updateRecipeHint();
     for(const name of ['video','live']){$(`${name}-tab`).classList.toggle('active',name===next);$(`${name}-tab`).setAttribute('aria-selected',String(name===next));$(`${name}-controls`).hidden=name!==next;}
-    $('mode-label').textContent=next==='video'?'调试模式 · 不回写 PLC':'海康相机 · 服务器连续检测';
-    $('plc').textContent=next==='video'?'视频调试，不回写 PLC':'自动检测写 DB2.DBX96.1';
-    $('empty-title').textContent=next==='live'?'等待相机实时画面':'导入视频，边播放边检测';
-    $('empty-help').textContent=next==='live'?'连接相机后持续采集和检测，无需导入视频':'支持 AVI、MP4、MOV、MKV · 最大 256 MB';
+    $('mode-label').textContent=next==='video'?'调试模式 · 不回写 PLC':'海康相机 · 2D 触发检测 / 手动调试';
+    $('plc').textContent=next==='video'?'视频调试，不回写 PLC':'DB2.DBX68.4 触发 → DB2.DBX96.1';
+    $('empty-title').textContent=next==='live'?'等待 2D 触发或手动调试画面':'导入视频，边播放边检测';
+    $('empty-help').textContent=next==='live'?'自动模式等待 DB2.DBX68.4 上升沿按配方时间录制检测；点击“进入手动连续调试”可实时观察相机':'支持 AVI、MP4、MOV、MKV · 最大 256 MB';
     resetDisplay();$('image').hidden=true;$('empty').hidden=false;$('overlay').hidden=true;
     if(next==='live') {await waitForFrame();await closeCurrent();pollLive();}else{$('source').textContent='等待导入视频';$('connection').textContent='未连接';for(const b of ['play','step','restart','seek'])$(b).disabled=true;}
   }
@@ -108,17 +109,36 @@
   function renderLive(data) {
     const modePending=data.mode_pending===true;
     if(!modePending)manual=Boolean(data.manual);updateRecipeHint();
+    const activeDuration=Number(data.recording_duration||data.selection?.foam_duration_seconds||data.configured_duration)||null;
+    const recordingSeconds=activeDuration?`${activeDuration} 秒`:'配方时长';
+    const phase={
+      waiting:'等待 2D 触发（68.4）',
+      recording:`2D 触发已收到 · 正在录制 ${recordingSeconds}`,
+      analyzing:`正在分析本次 ${recordingSeconds}录像`,
+      complete:'本次录像检测完成 · 等待下一次触发',
+      failed:'本次检测失败 · 等待重新触发',
+    }[data.trigger_phase];
+    const errorLabel=data.manual?'相机异常 / 正在重连':(data.trigger_phase==='failed'?'本次检测失败 · 等待重新触发':'2D 触发检测异常');
     $('source').textContent='海康 2D 相机';
-    $('connection').textContent=data.error?'相机异常 / 正在重连':data.running?'持续采集中':'等待相机启动';
-    $('mode-label').textContent=modePending?'PLC 操作中 · 模式状态待刷新':data.manual?'手动连续调试 · 自动工序已暂停':'自动监控 · 持续采集与检测';
-    $('plc').textContent=modePending?'模式状态读取中':data.manual?'手动调试，不自动回写 PLC':'DB2.DBX96.1 · 合格=1，其余=0';
+    $('connection').textContent=data.error?errorLabel:!data.running?'等待服务启动':data.manual?'手动持续采集中':(phase||'等待 2D 触发（68.4）');
+    $('mode-label').textContent=modePending?'PLC 操作中 · 模式状态待刷新':data.manual?'手动连续调试 · 自动工序已暂停':'自动触发 · 等待 DB2.DBX68.4 上升沿';
+    $('plc').textContent=modePending?'模式状态读取中':data.manual?'手动调试，不自动回写 PLC':'DB2.DBX68.4 触发 → DB2.DBX96.1（合格=1，其余=0）';
     $('start-live').disabled=liveBusy||modePending||data.manual;
     $('stop-live').disabled=liveBusy||modePending||!data.manual;
     if(data.generation!==config.liveGeneration){resetDisplay();config.liveGeneration=data.generation;}
-    render({...data,image:$('annotated').checked?data.result_image:data.image});
-    if(data.stale)invalidateLive('暂无有效检测结果，请检查相机连接及算法状态');
-    else $('fps').textContent=`${data.processing_fps.toFixed(1)} fps`;
-    if(data.preview_stale||($('annotated').checked&&data.stale)) {
+    const useResultImage=!data.manual&&Boolean(data.result_image);
+    const displayImage=useResultImage?data.result_image:($('annotated').checked?data.result_image:data.image);
+    const previewStale=useResultImage?false:data.preview_stale;
+    render({...data,image:displayImage});
+    if(data.stale){
+      const reason=!data.manual&&data.running&&!data.error&&!data.processing_error
+        ?(phase||'等待 DB2.DBX68.4 上升沿按配方时间录制检测')
+        :'暂无有效检测结果，请检查相机连接、配方及算法状态';
+      invalidateLive(reason);
+    }else{
+      $('fps').textContent=data.manual?`${data.processing_fps.toFixed(1)} fps`:'录像逐帧分析';
+    }
+    if(previewStale||(!useResultImage&&$('annotated').checked&&data.stale)) {
       $('image').hidden=true;$('empty').hidden=false;
     }
     error(data.error||data.processing_error||data.plc_error||'');
@@ -176,7 +196,7 @@
       $('recipe').add(new Option('原调试配方已禁用或删除，请重新选择',selectedRecipe));
     }
     $('recipe').value=selectedRecipe;
-    $('default-recipe').textContent=`自动运行默认配方：${data.default_error||data.profile_name||'未选择有效默认配方'}${data.foam_color?' · '+(data.foam_color==='white'?'白色':'灰色')+'泡棉':''}`;
+    $('default-recipe').textContent=`自动运行默认配方：${data.default_error||data.profile_name||'未选择有效默认配方'}${data.foam_color?' · '+(data.foam_color==='white'?'白色':'灰色')+'泡棉':''}${durationLabel(data)}`;
     if(initial)$('profile-name').textContent=data.profile_name||'未选择有效默认配方';
     $('profile-scope').textContent=data.scope;
     updateRecipeHint();

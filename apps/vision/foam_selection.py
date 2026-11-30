@@ -1,10 +1,25 @@
 """Shared recipe selection for continuous camera and offline video detection."""
 
 
+FOAM_DURATION_CHOICES = (5, 10, 15)
+DEFAULT_FOAM_DURATION_SECONDS = 5
+
+
 def validate_color(value):
     if value not in ('gray', 'white'):
         raise ValueError('泡棉颜色只能为灰色或白色')
     return value
+
+
+def validate_duration_seconds(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if value in ('5', '10', '15'):
+            return int(value)
+        raise ValueError('检测时间只能为 5 秒、10 秒或 15 秒')
+    if type(value) is int and value in FOAM_DURATION_CHOICES:
+        return value
+    raise ValueError('检测时间只能为 5 秒、10 秒或 15 秒')
 
 
 def current_selection():
@@ -13,7 +28,8 @@ def current_selection():
     defaults = PlcVisionDefaults.objects.select_related('rack_recipe', 'rack_recipe_2').filter(pk=1).first()
     recipe = resolve_default_recipe(defaults)
     return {'rack_slot': defaults.active_rack_slot, 'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
-            'foam_color': validate_color(recipe.foam_color)}
+            'foam_color': validate_color(recipe.foam_color),
+            'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds)}
 
 
 def debug_selection(recipe_id):
@@ -27,4 +43,5 @@ def debug_selection(recipe_id):
     if recipe is None:
         raise ValueError('调试配方不存在或已禁用，请重新选择')
     return {'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
-            'foam_color': validate_color(recipe.foam_color)}
+            'foam_color': validate_color(recipe.foam_color),
+            'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds)}

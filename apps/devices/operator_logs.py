@@ -31,12 +31,17 @@ def plain(text):
                 text = text[:start] + '；'.join(details) + text[end+1:]
             except (ValueError, SyntaxError, TypeError):
                 text = text[:start] + '详细信息已保存' + text[end+1:]
+    prefix_match = re.match(r'^([^；\n]*[\u4e00-\u9fff][^；\n]*：[^；\n]*；)\s*', text)
+    prefix = prefix_match.group(1) if prefix_match else ''
+    body = text[prefix_match.end():] if prefix_match else text
     if 'No Hikrobot camera was found' in text:
-        return '未找到 2D 相机，请检查相机电源和网线。'
+        return (prefix if 'No Hikrobot camera was found' in body else '') + '未找到 2D 相机，请检查相机电源和网线。'
     if any(word in text for word in ('RemoteDisconnected', 'Connection aborted', 'Connection closed by peer')):
-        return '连接被中断，请检查对方设备是否开机、网络是否正常。'
+        keep = prefix if any(word in body for word in ('RemoteDisconnected', 'Connection aborted', 'Connection closed by peer')) else ''
+        return keep + '连接被中断，请检查对方设备是否开机、网络是否正常。'
     if any(word in text.lower() for word in ('receive timeout', 'read timed out', 'connect timeout', 'connection timeout')):
-        return '设备没有及时响应，请检查网络和设备状态。'
+        keep = prefix if any(word in body.lower() for word in ('receive timeout', 'read timed out', 'connect timeout', 'connection timeout')) else ''
+        return keep + '设备没有及时响应，请检查网络和设备状态。'
     text = text.replace('；执行：', '；').replace('；结果：', '；')
     text = re.sub(r'^因\s+', '', text)
     for before, after in {
@@ -65,6 +70,24 @@ def duration(seconds):
     return f'{minutes}分{seconds}秒' if minutes else f'{seconds}秒'
 
 
+def _plc_value_text(value):
+    if value in ('', None):
+        return '空'
+    if isinstance(value, bool):
+        return '开(1)' if value else '关(0)'
+    if isinstance(value, float):
+        return f'{value:.3f}'
+    return str(value)
+
+
+def _plc_point_label(point_name, fallback=''):
+    from .plc_db100 import POINTS_BY_NAME
+    point = POINTS_BY_NAME.get(point_name) if point_name else None
+    if point is not None:
+        return f'{point.description}（{point.name}）'
+    return point_name or fallback
+
+
 def local_message(row):
     code = row.event_code or ''
     context = row.context if isinstance(row.context, dict) else {}
@@ -91,8 +114,24 @@ def local_message(row):
         message = f'2D 相机图像获取失败：{cause} 系统正在尝试重新连接。'
     elif code.startswith('plc.connection.') and row.level == 'ERROR' and not code.endswith('.ended'):
         message = f'PLC 暂时连接不上：{cause} 系统会自动重试。'
+    elif code == 'plc.input_changed' or (row.cause == 'PLC 输入发生变化' and 'value' in context):
+        label = _plc_point_label(context.get('point'), action)
+        message = f'PLC 输入变化：{label} = {_plc_value_text(context.get("value"))}'
+    elif code in ('plc.output_written', 'plc.axis_written', 'plc.write_failed') or (
+            row.cause == '业务流程要求更新输出' and 'value' in context):
+        label = _plc_point_label(context.get('point'), action)
+        if row.level == 'ERROR':
+            message = f'PLC 写入失败：{label} = {_plc_value_text(context.get("value"))}；{outcome}'
+        else:
+            message = f'PLC 写入：{label} = {_plc_value_text(context.get("value"))}'
     elif code == 'plc.write_verified':
         message = outcome or '补偿值已写入 PLC，并已读取核对。'
+        values = context.get('values')
+        if isinstance(values, dict) and all(isinstance(values.get(a), (int, float)) for a in ('x', 'y', 'z')):
+            summary = f'组1 X {values["x"]:+.2f}, Y {values["y"]:+.2f}, Z {values["z"]:+.2f}'
+            if all(isinstance(values.get(a), (int, float)) for a in ('x2', 'y2', 'z2')):
+                summary += f'；组2 X {values["x2"]:+.2f}, Y {values["y2"]:+.2f}, Z {values["z2"]:+.2f}'
+            message = f'{message}（{summary} mm）'
     elif code == 'plc.write_retry':
         message = f'写入 PLC 后核对未通过：{cause} 系统会重试写入，不会重复拍照。'
     elif row.cause or row.action or row.outcome:

@@ -456,3 +456,29 @@ class WorkflowTests(TestCase):
             self.poll(rack_working=False)
             self.poll(rack_working=True)
             self.assertEqual(upload.call_count, 1)
+
+    def test_empty_and_noread_barcodes_do_not_flood_logs_or_idle_saves(self):
+        from apps.devices.models import PLCListenerLog
+        # Startup poll in setUp established empty baseline; repeated empty/NoRead polls must not spam logs.
+        PLCListenerLog.objects.all().delete()
+        with patch.object(self.service, '_save_io', wraps=self.service._save_io) as save_io:
+            for _ in range(5):
+                self.poll()
+            for invalid in ('', 'NoRead', '', 'NoRead'):
+                self.poll(rack_barcode=invalid, rack_barcode_2=invalid, product_barcode=invalid)
+        self.assertEqual(PLCListenerLog.objects.filter(category='plc').count(), 0)
+        self.assertEqual(save_io.call_count, 0)
+
+        # After reading valid codes, clearing to empty/NoRead logs at most once per point, never per poll.
+        self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
+        PLCListenerLog.objects.all().delete()
+        self.poll(rack_barcode='', rack_barcode_2='NoRead')
+        after_clear = PLCListenerLog.objects.filter(event_code='plc.input_changed').count()
+        self.assertEqual(after_clear, 2)
+        with patch.object(self.service, '_save_io', wraps=self.service._save_io) as save_io:
+            for invalid in ('', 'NoRead', '', 'NoRead'):
+                self.poll(rack_barcode=invalid, rack_barcode_2=invalid)
+        self.assertEqual(PLCListenerLog.objects.filter(event_code='plc.input_changed').count(), after_clear)
+        self.assertEqual(save_io.call_count, 0)
+        observed = self.service.active_cycle().io_state['listener_inputs']
+        self.assertEqual((observed['rack_barcode'], observed['rack_barcode_2']), ('RACK001', 'RACK002'))

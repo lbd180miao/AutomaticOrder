@@ -41,8 +41,15 @@ class LiveFoamRuntime:
         self.trigger_phase = 'waiting'
         self.trigger_value = None
         self.recording_path = ''
+        self.recording_duration = None
+        self.configured_duration = None
         self.cleanup_at = 0
         self._manual_mode = False
+        self._last_plc_passed = None
+        self._last_plc_sync_at = 0.0
+        self._last_init_retry_at = 0.0
+        self._cached_selection = None
+        self._selection_checked_at = 0.0
         from apps.devices.repeated_events import RepeatedEvents
         self.audit_summary = RepeatedEvents()
 
@@ -55,7 +62,7 @@ class LiveFoamRuntime:
         from apps.devices.plc_position_debug import ownership, active
         # The same cross-process lock guards a complete automatic dispatch.
         # Never acknowledge a pause while that dispatch is still executing.
-        with ownership() as (state, save):
+        with ownership(wait_timeout=0.5) as (state, save):
             if enabled and not state.get('foam_manual') and active(state):
                 raise ValueError('其他工序正在调试，请先退出该调试')
             if not enabled:
@@ -69,15 +76,21 @@ class LiveFoamRuntime:
                     self.generation += 1
                     self.trigger_pending.clear()
                     self.trigger_phase = 'waiting'
+                    self.recording_duration = None
                     self.result = self.image = None
                     self.result_at = 0
+                    self.error = ''
+                    self.processing_error = ''
+                    self._last_plc_passed = None
+                    self._last_plc_sync_at = 0.0
+                    self._selection_checked_at = 0.0
                 from django.conf import settings
                 if getattr(settings, 'FOAM_STREAM_AUTO_START', False):
                     try:
                         self.start()
                     except Exception as exc:
                         with self.lock:
-                            self.error = f'已退出手动调试；自动检测启动失败：{exc}'
+                            self.error = f'已退出手动调试；2D 触发检测启动失败：{exc}'
                 self._audit('mode', False, '人工退出调试', '解除手动暂停并使旧结果失效',
                             '自动工序可恢复；视觉检测是否就绪请查看检测状态')
                 return
@@ -91,11 +104,11 @@ class LiveFoamRuntime:
             save()
             self.reset()
             self._audit('mode', bool(enabled), '人工切换检测模式',
-                        '进入手动观察' if enabled else '恢复自动观察', '自动模式等待 68.4 上升沿录制 5 秒；手动模式连续观察且暂停回写')
+                        '进入手动观察' if enabled else '恢复自动观察', '自动模式等待 68.4 上升沿按配方时间录制；手动模式连续观察且暂停回写')
 
     def select_debug_recipe(self, recipe_id):
         from apps.devices.plc_position_debug import ownership
-        with ownership() as (state, save):
+        with ownership(wait_timeout=0.5) as (state, save):
             if not state.get('foam_manual'):
                 raise ValueError('请先进入手动连续调试，再切换相机调试配方')
             debug_selection(recipe_id)
@@ -106,7 +119,7 @@ class LiveFoamRuntime:
     @staticmethod
     def active_selection():
         from apps.devices.plc_position_debug import ownership
-        with ownership() as (state, save):
+        with ownership(wait_timeout=0.5) as (state, save):
             recipe_id = state.get('foam_debug_recipe_id') if state.get('foam_manual') else None
         return debug_selection(recipe_id) if recipe_id else current_selection()
 
@@ -116,7 +129,50 @@ class LiveFoamRuntime:
         with ownership() as (state, save):
             return bool(state.get('foam_manual'))
 
+    def _refresh_selection_after_recipe_change(self):
+        try:
+            selection = current_selection()
+            detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
+        except Exception as exc:
+            with self.lock:
+                self._cached_selection = None
+                self._selection_checked_at = time.monotonic()
+                self.configured_duration = None
+                self.processing_error = f'检测初始化失败，正在重试：{exc}'
+                if self.trigger_phase == 'complete':
+                    self.result_at = 0
+                    self._last_plc_passed = None
+                if self.error.startswith(('默认配方已保存；', '工作料框已切换；')):
+                    self.error = ''
+            return
+        with self.lock:
+            self._cached_selection = selection
+            self._selection_checked_at = time.monotonic()
+            self.configured_duration = selection.get('foam_duration_seconds')
+            if self.trigger_phase == 'complete' and selection != self.selection:
+                self.result_at = 0
+                self._last_plc_passed = None
+            if self.trigger_phase not in ('recording', 'analyzing', 'complete'):
+                self.detector = detector
+                self.selection = selection
+                self.processing_error = ''
+            elif self.processing_error.startswith('检测初始化失败'):
+                self.processing_error = ''
+            if self.error.startswith(('默认配方已保存；', '工作料框已切换；')):
+                self.error = ''
+
     def start(self, *, selection=None):
+        with self.lock:
+            if any(t.is_alive() for t in self.threads):
+                if self.halt.is_set():
+                    raise RuntimeError('相机正在停止，请稍后重试')
+                already_running = True
+            else:
+                already_running = False
+        if already_running:
+            if selection is None:
+                self._refresh_selection_after_recipe_change()
+            return
         with self.lock:
             if any(t.is_alive() for t in self.threads):
                 if self.halt.is_set():
@@ -137,6 +193,10 @@ class LiveFoamRuntime:
                 CameraAdapter._stream_active = True
             self.detector = detector
             self.selection = selection
+            self._cached_selection = selection
+            self._selection_checked_at = time.monotonic()
+            self.configured_duration = selection.get('foam_duration_seconds') if selection else None
+            self.recording_duration = None
             self.halt.clear()
             self.trigger_pending.clear()
             self.trigger_phase = 'waiting'
@@ -149,6 +209,9 @@ class LiveFoamRuntime:
             self.result_at = 0
             self.error = ''
             self.processing_error = processing_error
+            self._last_plc_passed = None
+            self._last_plc_sync_at = 0.0
+            self._last_init_retry_at = time.monotonic()
             self.started_at = time.monotonic()
             self.generation += 1
             self.threads = [threading.Thread(target=self._capture,name='foam-live-capture',daemon=True),
@@ -156,8 +219,8 @@ class LiveFoamRuntime:
                             threading.Thread(target=self._write_plc,name='foam-live-plc',daemon=True)]
             for thread in self.threads:
                 thread.start()
-            self._audit('lifecycle', 'running', '收到连续检测启动请求', '启动采集和检测线程',
-                        f'已启动；使用模板 {profile_path()}；自动模式由结果线程回写 DB2.DBX96.1')
+            self._audit('lifecycle', 'running', '收到 2D 泡棉触发检测启动请求', '启动触发监听与检测线程',
+                        f'已启动；使用模板 {profile_path()}；自动模式等待 DB2.DBX68.4 上升沿并回写 DB2.DBX96.1')
 
     def stop(self):
         was_running = any(t.is_alive() for t in self.threads)
@@ -167,7 +230,7 @@ class LiveFoamRuntime:
             thread.join(timeout=1)
         if was_running:
             self._audit('lifecycle', 'stopping' if any(t.is_alive() for t in self.threads) else 'stopped',
-                        '收到停止请求或程序退出', '停止连续检测',
+                        '收到停止请求或程序退出', '停止 2D 泡棉检测',
                         '仍有线程退出中' if any(t.is_alive() for t in self.threads) else '采集和检测线程已停止')
 
     def reset(self):
@@ -176,12 +239,19 @@ class LiveFoamRuntime:
                 self.generation += 1
                 self.trigger_pending.clear()
                 self.trigger_phase = 'waiting'
+                self.recording_duration = None
                 self.result = self.image = None
                 self.result_at = 0
+                self.error = ''
+                self.processing_error = ''
+                self._last_plc_passed = None
+                self._last_plc_sync_at = 0.0
+                self._selection_checked_at = 0.0
                 self.audit_states.pop('decision', None)
-                self._audit('reset', self.generation, '检测模式或模板重置', '清除上一轮判定', '等待新帧重新判断；自动模式由结果线程同步 PLC')
+                self._audit('reset', self.generation, '检测模式或模板重置', '清除上一轮判定', '等待新触发或新帧重新判断；自动模式由结果线程同步 PLC')
 
     def _capture(self):
+        from django.db import close_old_connections
         from apps.devices.adapters.camera import CameraAdapter
         adapter = CameraAdapter()
         index = 0
@@ -203,6 +273,12 @@ class LiveFoamRuntime:
                         self._audit('cleanup', 'failed', str(exc), '清理两天前的触发录像', '稍后重试', 'ERROR')
                         self.cleanup_at = time.monotonic() + 60
                 if not manual:
+                    if (self.processing_error.startswith('检测初始化失败')
+                            and self.trigger_phase == 'waiting'
+                            and time.monotonic() >= self._last_init_retry_at + 1.0):
+                        close_old_connections()
+                        self._last_init_retry_at = time.monotonic()
+                        self._refresh_selection_after_recipe_change()
                     if not self.trigger_pending.wait(.1):
                         if CameraAdapter._worker is not None:
                             CameraAdapter.close_worker()
@@ -211,6 +287,7 @@ class LiveFoamRuntime:
                         self.trigger_pending.clear()
                         generation = self.generation
                     try:
+                        close_old_connections()
                         record_and_analyze(self, adapter, generation)
                     except Exception as exc:
                         with self.lock:
@@ -255,6 +332,7 @@ class LiveFoamRuntime:
             self.halt.set()
             self.changed.set()
         finally:
+            close_old_connections()
             with CameraAdapter._capture_lock:
                 CameraAdapter.close_worker()
                 CameraAdapter._stream_active = False
@@ -358,54 +436,81 @@ class LiveFoamRuntime:
         finally:
             close_old_connections()
 
-    def _sync_plc(self, adapter, *, stopping=False):
+    def _sync_plc(self, adapter, *, stopping=False, force=True):
         from apps.devices.plc_position_debug import ownership, active
-        # Match the mode switch's lock order; no automatic writes during debug.
-        with ownership() as (state, save):
-            if active(state):
-                return
-            # Invalidate old OK even when a different server process changes the DB
-            # while this process is still computing a frame with the old recipe.
+        now = time.monotonic()
+        selection = self._cached_selection
+        if (force or stopping or self.trigger_phase == 'complete'
+                or now - self._selection_checked_at >= 0.25 or selection is None):
+            # Read DB recipe state outside the PLC file lock to avoid starving
+            # StationWorkflowService and interactive PLC/recipe actions.
             try:
                 selection = current_selection()
             except Exception:
                 selection = None
+            self._cached_selection = selection
+            self._selection_checked_at = now
+
+        def compute_passed():
             with self.lock:
+                if selection is not None:
+                    self.configured_duration = selection.get('foam_duration_seconds')
                 if self.trigger_phase == 'complete' and selection != self.selection:
                     self.result_at = 0
                 fresh = (not stopping and not self.halt.is_set()
                          and selection is not None and selection == self.selection
                          and not self.error and not self.processing_error
                          and self.result_at and self.trigger_phase == 'complete')
-                passed = bool(fresh and (self.result or {}).get('state') == 'NORMAL')
+                return bool(fresh and (self.result or {}).get('state') == 'NORMAL')
+
+        if not force and not stopping:
+            passed_preview = compute_passed()
+            with self.lock:
+                if (self._last_plc_passed is not None
+                        and self._last_plc_passed == passed_preview
+                        and now - self._last_plc_sync_at < 0.5):
+                    return
+        # Match the mode switch's lock order; no automatic writes during debug.
+        with ownership() as (state, save):
+            if active(state):
+                return
+            passed = compute_passed()
             # Network timeouts must not hold the camera/preview lock.
             adapter.write_point('foam_ok', passed)
-            with self.lock:
-                self.plc_error = ''
-            self._audit('plc', passed, '触发录像检测结果更新',
-                        f'写入 DB2.DBX96.1={int(passed)}', 'PLC 写入成功')
+        with self.lock:
+            self._last_plc_passed = passed
+            self._last_plc_sync_at = time.monotonic()
+            self.plc_error = ''
+        self._audit('plc', passed, '触发录像检测结果更新',
+                    f'写入 DB2.DBX96.1={int(passed)}', 'PLC 写入成功')
 
     def _write_plc(self):
         from apps.devices.services import get_plc_adapter
         from apps.devices.plc_position_debug import DebugBusy
         from django.db import close_old_connections
         adapter = None
+        last_db_cleanup = time.monotonic()
         try:
             while not self.halt.is_set():
                 delay = .02
                 try:
-                    if adapter is None:
+                    now = time.monotonic()
+                    if adapter is None or now - last_db_cleanup >= 5.0:
                         close_old_connections()
+                        last_db_cleanup = now
+                    if adapter is None:
                         adapter = get_plc_adapter()
                     self.observe_trigger(bool(adapter.read_point('foam_trigger')))
-                    self._sync_plc(adapter)
+                    self._sync_plc(adapter, force=False)
                 except DebugBusy:
                     pass
                 except Exception as exc:
                     with self.lock:
                         self.plc_error = f'泡棉结果写入 PLC 失败，正在重试：{exc}'
+                        self._last_plc_passed = None
+                        self._last_plc_sync_at = 0.0
                     self._audit('plc', 'failed', str(exc), '重试写入 DB2.DBX96.1',
-                                '连续检测继续运行', 'ERROR')
+                                '触发监听继续运行', 'ERROR')
                     if adapter is not None:
                         try:
                             adapter.disconnect()
@@ -429,6 +534,11 @@ class LiveFoamRuntime:
             close_old_connections()
 
     def observe_trigger(self, value):
+        with self.lock:
+            rising = value and self.trigger_value is False
+            if not rising:
+                self.trigger_value = value
+                return False
         manual = self.manual_status()
         with self.lock:
             rising = value and self.trigger_value is False
@@ -443,9 +553,12 @@ class LiveFoamRuntime:
             self.result_at = 0
             self.error = self.processing_error = ''
             self.recording_path = ''
+            self.recording_duration = None
             self.trigger_phase = 'recording'
             self.trigger_pending.set()
-            self._audit('trigger', self.generation, 'DB2.DBX68.4 0→1', '录制 5 秒并分析录像', '清除上一轮结果，开始本次检测')
+            duration = self.configured_duration
+            action = f'录制 {duration} 秒并分析录像' if duration else '按配方检测时间录制并分析录像'
+            self._audit('trigger', self.generation, 'DB2.DBX68.4 0→1', action, '清除上一轮结果，开始本次检测')
             return True
 
     def status(self):
@@ -454,10 +567,15 @@ class LiveFoamRuntime:
             age = time.monotonic()-self.result_at if self.result_at else None
             running = bool(self.threads) and not self.halt.is_set() and all(t.is_alive() for t in self.threads)
             stale = not running or bool(self.error or self.processing_error) or age is None or (age > 2 if manual else self.trigger_phase != 'complete')
-            preview_stale = not running or bool(self.error) or time.monotonic()-self.preview_at > 2
+            preview_stale = (
+                not running or bool(self.error) or self.preview is None
+                or (time.monotonic() - self.preview_at > 2
+                    and not (not manual and self.trigger_phase == 'analyzing'))
+            )
             return {'running':running,'stopping':self.halt.is_set() and any(t.is_alive() for t in self.threads),
                     'trigger_phase':self.trigger_phase, 'trigger_value':self.trigger_value,
-                    'recording_path':self.recording_path, 'manual':manual,
+                    'recording_path':self.recording_path, 'recording_duration':self.recording_duration,
+                    'configured_duration':self.configured_duration, 'manual':manual,
                     'selection':copy.deepcopy(self.selection),
                     'error':self.error,'processing_error':self.processing_error,'plc_error':self.plc_error,'result':None if stale else copy.deepcopy(self.result),
                     'image':None if preview_stale else self.preview,
@@ -481,27 +599,39 @@ def start_automatic():
         try:
             runtime.start()
         except Exception as exc:
-            runtime._audit('lifecycle', 'failed', str(exc), '尝试自动启动连续检测', '启动失败，其他服务继续运行', 'ERROR')
+            runtime._audit('lifecycle', 'failed', str(exc), '尝试自动启动 2D 触发检测', '启动失败，其他服务继续运行', 'ERROR')
             with runtime.lock:
-                runtime.error = f'连续泡棉检测启动失败：{exc}'
-            logging.getLogger(__name__).exception('连续泡棉检测启动失败，其他服务继续运行')
+                runtime.error = f'2D 泡棉触发检测启动失败：{exc}'
+            logging.getLogger(__name__).exception('2D 泡棉触发检测启动失败，其他服务继续运行')
 
 
-def retry_automatic_after_recipe_change():
-    """Retry only in the serving process that requested automatic operation.
+def retry_automatic_after_recipe_change(*, ownership_held=False, source='default'):
+    """Retry or refresh automatic trigger detection after recipe/slot changes.
 
     A database write from a command or an external-computer UI must never
     implicitly claim camera ownership. Keep manual-debug ownership unchanged.
     """
     from django.conf import settings
-    from apps.devices.plc_position_debug import ownership, active
+    from apps.devices.plc_position_debug import ownership, active, DebugBusy
     if not getattr(settings, 'FOAM_STREAM_AUTO_START', False) or not runtime.automatic_requested:
         return
+    prefix = '工作料框已切换；2D 触发检测启动失败：' if source == 'slot' else '默认配方已保存；2D 触发检测启动失败：'
     try:
-        with ownership() as (state, save):
-            if active(state):
-                return
+        if ownership_held:
             runtime.start()
+        else:
+            with ownership(wait_timeout=0.5) as (state, save):
+                if active(state):
+                    return
+                runtime.start()
+    except DebugBusy as exc:
+        with runtime.lock:
+            running = bool(runtime.threads) and not runtime.halt.is_set() and all(t.is_alive() for t in runtime.threads)
+            if running:
+                # Runtime is already active; never clobber live status with a transient lock error.
+                runtime._selection_checked_at = 0.0
+                return
+            runtime.error = f'{prefix}{exc}'
     except Exception as exc:
         with runtime.lock:
-            runtime.error = f'默认配方已保存；自动检测启动失败：{exc}'
+            runtime.error = f'{prefix}{exc}'

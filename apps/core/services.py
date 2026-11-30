@@ -51,7 +51,7 @@ def _stage_cards(current_state, demo_mode=False):
         ('02', '料框配方', 'DBB24/46 → DBW98/100'),
         ('03', '3D 定位', 'DBX68.3 → DBD72/76/80/84/88/92'),
         ('04', '配方核对', '当前未启用配方校验触发'),
-        ('05', '泡棉检测', '连续检测 → DBX96.1'),
+        ('05', '泡棉检测', 'DBX68.4 触发录像 → DBX96.1'),
         ('06', 'MES 上传', 'DBX68.5/68.6 → 对应料框MES封箱'),
     ]
     return [
@@ -89,7 +89,7 @@ def _station_stage_cards(phase, resume_phase=''):
         ('02', '料框配方', 'DBB24/46 → DBW98/100'),
         ('03', '3D 定位', 'DBX68.3 → DBD72/76/80/84/88/92'),
         ('04', '配方核对', '当前未启用配方校验触发'),
-        ('05', '泡棉检测', '连续检测 → DBX96.1'),
+        ('05', '泡棉检测', 'DBX68.4 触发录像 → DBX96.1'),
         ('06', 'MES 上传', 'DBX68.5/68.6 → 对应料框MES封箱'),
     ]
     return [
@@ -198,8 +198,8 @@ class DashboardService:
             StationPhase.WAIT_POSITION_RESET: ('DBD72～92', '定位结果已写回', '等待下一次3D触发上升沿'),
             StationPhase.WAIT_RECIPE_VERIFY: ('DBX68.2', '等待配方校验触发', '结果写入 DBX70.7/71.0'),
             StationPhase.WAIT_RECIPE_RESET: ('DBX68.2', '等待 PLC 清除校验触发', 'DBX70.7 保持确认'),
-            StationPhase.WAIT_FOAM: ('DBX96.1', '2D 相机连续检测', '合格写 DBX96.1=1，不合格写 0'),
-            StationPhase.WAIT_FOAM_RESET: ('DBX96.1', '泡棉连续检测中', '不监听泡棉触发位'),
+            StationPhase.WAIT_FOAM: ('DBX68.4 / DBX96.1', '等待 2D 泡棉触发', 'DBX68.4 上升沿按配方时间录制检测，合格写 DBX96.1=1'),
+            StationPhase.WAIT_FOAM_RESET: ('DBX96.1', '2D 泡棉检测完成', '合格写 DBX96.1=1，不合格写 0'),
             StationPhase.WAIT_BOXING: ('DBX68.5/68.6', '等待封箱触发', '分别上传对应料框，结果保存在上位机'),
             StationPhase.WAIT_BOXING_RESET: ('DBX68.5/68.6', '封箱已处理', '结果保存在上位机，等待下次上升沿'),
             StationPhase.COMPLETED: ('DBX68.5', '料框装箱已完成', '等待下一料框'),
@@ -211,7 +211,7 @@ class DashboardService:
             )
         elif demo_mode:
             signal_code, wait_label, signal_hint = (
-                'DBX96.1', '2D 相机连续检测', '合格写 DBX96.1=1，不合格写 0'
+                'DBX68.4 / DBX96.1', '等待 2D 泡棉触发', 'DBX68.4 上升沿按配方时间录制检测，合格写 DBX96.1=1'
             )
         else:
             signal_code, wait_label, signal_hint = ('DBB24/46', '等待料框到位触发', '读取 DBB24 料框码')

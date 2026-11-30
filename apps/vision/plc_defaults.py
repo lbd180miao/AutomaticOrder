@@ -33,7 +33,7 @@ def resolve_default_recipe(defaults, rack_slot=None):
     return recipe
 
 
-def set_active_rack_slot(slot):
+def set_active_rack_slot(slot, *, ownership_held=False):
     """Persist the PLC-selected slot without overwriting either recipe choice."""
     if slot is not None:
         slot = validate_slot(slot)
@@ -41,7 +41,11 @@ def set_active_rack_slot(slot):
     if defaults.active_rack_slot != slot:
         PlcVisionDefaults.objects.filter(pk=1).update(active_rack_slot=slot)
         from .foam_live import retry_automatic_after_recipe_change
-        transaction.on_commit(retry_automatic_after_recipe_change)
+        transaction.on_commit(
+            lambda: retry_automatic_after_recipe_change(
+                ownership_held=ownership_held, source='slot',
+            )
+        )
 
 
 @require_http_methods(['GET', 'POST'])

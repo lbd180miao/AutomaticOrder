@@ -9,11 +9,13 @@ from django.conf import settings
 from django.utils import timezone
 
 from .algorithms.foam_stream import FoamStreamInspector
+from .foam_selection import DEFAULT_FOAM_DURATION_SECONDS, validate_duration_seconds
 from .foam_video_sessions import encode_preview, profile_path
 
 
 def recording_directory():
-    path = Path(settings.BASE_DIR) / '2d_SDK' / 'pic'
+    base = getattr(settings, 'DATA_DIR', settings.BASE_DIR)
+    path = Path(base) / '2d_SDK' / 'pic'
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -32,39 +34,54 @@ def cleanup_recordings(now=None):
 
 def record_and_analyze(runtime, adapter, generation):
     selection = runtime.active_selection()
+    duration = validate_duration_seconds(
+        selection.get('foam_duration_seconds', DEFAULT_FOAM_DURATION_SECONDS)
+    )
     path = recording_directory() / ('foam_trigger_' + timezone.localtime().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex + '.avi')
     raw_path = path.with_suffix('.recording.avi')
     metadata = {'trigger': 'DB2.DBX68.4', 'triggered_at': timezone.now().isoformat(),
-                'selection': selection, 'duration_seconds': 5, 'timestamps': [], 'status': 'recording'}
+                'selection': selection, 'duration_seconds': duration, 'timestamps': [], 'status': 'recording'}
     writer = capture = None
+    with runtime.lock:
+        if generation == runtime.generation:
+            runtime.recording_duration = duration
+            runtime.configured_duration = duration
     try:
-        # Start the five-second window at the first valid frame, after camera opening.
+        # Start the configured recording window at the first valid frame, after camera opening.
         frame = adapter.decode_frame(adapter.acquire_frame('CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION', continuous=True))
         start = time.monotonic()
         size = (frame.shape[1], frame.shape[0])
         writer = cv2.VideoWriter(str(raw_path), cv2.VideoWriter_fourcc(*'MJPG'), 20, size, isColor=frame.ndim == 3)
         if not writer.isOpened():
             raise RuntimeError('无法创建 2D 触发录像')
+        last_preview_at = 0.0
         while True:
             elapsed = time.monotonic() - start
             if runtime.halt.is_set() or generation != runtime.generation:
                 raise RuntimeError('本次 2D 录像已取消')
-            if elapsed >= 5:
+            if elapsed >= duration:
                 break
             writer.write(frame)
             metadata['timestamps'].append(elapsed)
-            with runtime.lock:
-                runtime.preview, runtime.preview_at = encode_preview(frame), time.monotonic()
+            now = time.monotonic()
+            if len(metadata['timestamps']) == 1 or now - last_preview_at >= 0.1:
+                preview = encode_preview(frame)
+                last_preview_at = now
+                with runtime.lock:
+                    if generation == runtime.generation:
+                        runtime.preview, runtime.preview_at = preview, now
             frame = adapter.decode_frame(adapter.acquire_frame('CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION', continuous=True))
         writer.release()
         writer = None
         adapter.close_worker()
-        # Re-encode at the measured frame rate so playback is five seconds long.
+        if not metadata['timestamps']:
+            raise RuntimeError('本次 2D 录像没有有效帧')
+        # Re-encode at the measured frame rate so playback matches the configured duration.
         # Inference uses original acquisition timestamps, never nominal video FPS.
         capture = cv2.VideoCapture(str(raw_path))
-        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), len(metadata['timestamps']) / 5, size)
+        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), len(metadata['timestamps']) / duration, size)
         if not capture.isOpened() or not writer.isOpened():
-            raise RuntimeError('无法保存本次 5 秒录像')
+            raise RuntimeError(f'无法保存本次 {duration} 秒录像')
         for _ in metadata['timestamps']:
             ok, frame = capture.read()
             if not ok:
@@ -121,4 +138,8 @@ def record_and_analyze(runtime, adapter, generation):
             writer.release()
         if capture is not None:
             capture.release()
+        try:
+            raw_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         adapter.close_worker()

@@ -15,7 +15,11 @@
   function render(data){
     const result=data.result;
     if(!data.manual && data.result_image){data.image=data.result_image;data.preview_stale=false;}
-    const phase={waiting:'等待 2D 触发（68.4）',recording:'2D 触发已收到 · 正在录制 5 秒',analyzing:'正在分析本次 5 秒录像',complete:'本次录像检测完成 · 等待下一次触发',failed:'本次检测失败 · 等待重新触发'}[data.trigger_phase];
+    const activeDuration=Number(data.recording_duration||data.selection?.foam_duration_seconds||data.configured_duration)||null;
+    const configuredDuration=Number(data.configured_duration||data.selection?.foam_duration_seconds)||null;
+    const recordingSeconds=activeDuration?`${activeDuration} 秒`:'配方时长';
+    const waitingSeconds=configuredDuration?`${configuredDuration} 秒`:'配方设定时长';
+    const phase={waiting:'等待 2D 触发（68.4）',recording:`2D 触发已收到 · 正在录制 ${recordingSeconds}`,analyzing:`正在分析本次 ${recordingSeconds}录像`,complete:'本次录像检测完成 · 等待下一次触发',failed:'本次检测失败 · 等待重新触发'}[data.trigger_phase];
     const hasPreview=Boolean(data.running&&!data.error&&!data.preview_stale&&data.image);
     if(hasPreview){
       if(data.image!==lastFrame){field('image').src=data.image;lastFrame=data.image;}
@@ -23,10 +27,12 @@
     }else{
       field('image').hidden=true;field('empty').hidden=false;field('empty').textContent='暂无相机画面';lastFrame='';
     }
-    field('error').textContent=data.error||data.processing_error||'';field('error').hidden=!(data.error||data.processing_error);
+    const errorMessage=data.error||data.processing_error||data.plc_error||'';
+    const errorLabel=data.manual?'相机断流 / 正在重连':(data.trigger_phase==='failed'?'本次检测失败 · 等待重新触发':'2D 触发检测异常');
+    field('error').textContent=errorMessage;field('error').hidden=!errorMessage;
     if(!data.running||data.stale||data.error||!result){
-      unavailable(data.error?'相机断流 / 正在重连':data.stopping?'相机正在停止':hasPreview?'相机实时采集 · 等待有效检测结果':data.running?(phase||'等待有效画面'):'检测服务未运行',hasPreview);
-      field('detail').textContent=result?.state==='FALLEN'?'当前画面不可用，已保存的 NG 日志仍保留。':'68.4 上升沿触发录制 5 秒；录像保存在 2d_SDK/pic，自动清理两天前的记录。';
+      unavailable(data.error?errorLabel:data.stopping?'相机正在停止':(!data.manual&&data.running&&phase)?phase:hasPreview?'相机实时采集 · 等待有效检测结果':data.running?(phase||'等待有效画面'):'检测服务未运行',hasPreview);
+      field('detail').textContent=result?.state==='FALLEN'?'当前画面不可用，已保存的 NG 日志仍保留。':`68.4 上升沿触发录制 ${waitingSeconds}；录像保存在 2d_SDK/pic，自动清理两天前的记录。`;
       return;
     }
     field('connection').textContent=data.manual?'● 手动连续观察':phase;
@@ -46,7 +52,7 @@
         const data=await response.json();if(!data.success)throw new Error(data.error||'状态读取失败');
         lastResponse=Date.now();render(data);
       }
-    }catch(error){unavailable('连续检测服务连接中断');field('error').textContent=error.message;field('error').hidden=false;}
+    }catch(error){unavailable('2D 检测服务连接中断');field('error').textContent=error.message;field('error').hidden=false;}
     finally{setTimeout(poll,250);}
   }
   // Invalidate an old OK even while a status request is waiting for timeout.

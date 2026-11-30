@@ -54,8 +54,8 @@
           ${index === 0 ? `<section class="plc-listener-records"><div class="plc-listener-heading"><h3>PLC 监听记录</h3><button type="button" id="plc-debug-toggle" class="plc-debug-toggle" aria-pressed="false" disabled>调试监听：读取中</button></div><p id="plc-debug-note" role="status">正常 PLC 逻辑</p>
           <p class="plc-log-state"></p>
           <div id="plc-input-status"></div>
-          <p class="device-note">九项监听：三路条码、六路上升沿信号。扫码完成 22.0 上升沿读取产品条码，允许重复码再次扫码绑定；料箱工作中触发对应产品绑定，封箱触发上传对应料框。输入由 PLC 自行复位。</p>
-          <p class="device-note">回写两组 XYZ：72/76/80/84/88/92，料架种类1/2：98/100，以及泡棉检测结果：96.1。两个料架共用 XYZ；泡棉由 68.4 上升沿触发，录制 5 秒后检测。</p>
+          <p class="device-note">十项监听：三路条码、七路触发/工作信号（含 68.4 2D 泡棉触发）。扫码完成 22.0 上升沿读取产品条码，允许重复码再次扫码绑定；料箱工作中触发对应产品绑定，封箱触发上传对应料框。输入由 PLC 自行复位。</p>
+          <p class="device-note">回写两组 XYZ：72/76/80/84/88/92，料架种类1/2：98/100，以及泡棉检测结果：96.1。两个料架共用 XYZ；泡棉由 68.4 上升沿触发，按配方检测时间（默认 5 秒）录制后检测。</p>
           <h4>最近记录</h4><div id="plc-log-rows">正在加载…</div>
           <details class="plc-diagnostics"><summary>诊断详情</summary>
           <p>DB2 · 记录保留 48 小时。六个 Bool 启动或重连先读取基线，仅实际 False→True（0→1）触发。扫码完成 22.0 上升沿后读取并锁定 0.0 的 String[20] 产品条码；即使条码相同，每次新扫码也允许重新绑定并上传 MES。对应料箱工作中上升沿决定绑定料框，没有新扫码时不重复上传。空码/NoRead 扫码需重新触发；两路料框码仍按有效值变化查询 MES。</p>
@@ -140,6 +140,7 @@
         ['rack_barcode', '料框码 1', 'DB2.DBB24 · String[20]'],
         ['rack_barcode_2', '料框码 2', 'DB2.DBB46 · String[20]'],
         ['position_trigger', '3D定位触发', 'DB2.DBX68.3 · Bool'],
+        ['foam_trigger', '2D泡棉触发', 'DB2.DBX68.4 · Bool'],
         ['boxing_trigger', 'MES封箱上传触发 1', 'DB2.DBX68.5 · Bool'],
         ['boxing_trigger_2', 'MES封箱上传触发 2', 'DB2.DBX68.6 · Bool'],
         ['rack_working', '料箱 1 工作中', 'DB2.DBX68.7 · Bool'],

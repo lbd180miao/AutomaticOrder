@@ -34,7 +34,7 @@ class VisionTask(TimeStampedModel):
 
 
 class RackLocationRecipe(TimeStampedModel):
-    """统一视觉配方：3D 料架定位及 2D 视频流泡棉颜色。
+    """统一视觉配方：3D 料架定位及 2D 视频流泡棉颜色与检测时间。
 
     不复用已停用的单张图片检测 VisionRecipe。
     一条记录对应一套完整料架配方；position_no 和 layer_no 仅保留给旧定位链路兼容。
@@ -43,6 +43,11 @@ class RackLocationRecipe(TimeStampedModel):
     recipe_name = models.CharField(max_length=128, unique=True)
     foam_color = models.CharField('泡棉颜色', max_length=8, default='gray',
                                   choices=(('gray', '灰色'), ('white', '白色')))
+    foam_duration_seconds = models.PositiveSmallIntegerField(
+        '2D 泡棉检测时间（秒）',
+        default=5,
+        choices=((5, '5 秒'), (10, '10 秒'), (15, '15 秒')),
+    )
     rack_type = models.CharField(max_length=64, blank=True)
     rack_side = models.CharField(
         max_length=16,

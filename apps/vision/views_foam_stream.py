@@ -24,7 +24,7 @@ def configuration(request):
     try:
         selection = current_selection()
     except ValueError as exc:
-        selection = {'recipe_id': None, 'recipe_name': '未选择有效默认配方', 'foam_color': None}
+        selection = {'recipe_id': None, 'recipe_name': '未选择有效默认配方', 'foam_color': None, 'foam_duration_seconds': None}
         default_error = str(exc)
     path = videos.profile_path()
     profile = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
@@ -33,7 +33,7 @@ def configuration(request):
         'scope': '手动调试使用顶部所选配方；自动运行使用配方管理页的默认视觉配方。',
         'default_error': default_error,
         'recipes': list(RackLocationRecipe.objects.filter(enabled=True).order_by('recipe_name').values(
-            'id', 'recipe_name', 'foam_color')),
+            'id', 'recipe_name', 'foam_color', 'foam_duration_seconds')),
         **selection,
         'max_upload_mb':256,
         'plc_enabled':False,

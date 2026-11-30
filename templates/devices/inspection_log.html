@@ -1,16 +1,17 @@
 <header class="inspection-log-heading"><h2>日志记录</h2>
-<form method="get" class="inspection-log-filter">
+<form method="get" class="inspection-log-filter" data-log-form data-today="{{ log_today }}" data-live="{% if log_is_live %}1{% else %}0{% endif %}">
   <label>日期 <input type="date" name="log_date" value="{{ log_date }}"></label>
   <label>范围 <select name="log_category">
-    <option value="">全部过程</option>
-    <option value="2d" {% if log_category == '2d' %}selected{% endif %}>2D 状态变化</option>
+    <option value="">关键日志（默认）</option>
+    <option value="2d" {% if log_category == '2d' %}selected{% endif %}>2D 泡棉检测</option>
     <option value="2d-ng" {% if log_category == '2d-ng' %}selected{% endif %}>2D 不合格记录</option>
     <option value="3d" {% if log_category == '3d' %}selected{% endif %}>3D 定位</option>
-    <option value="plc" {% if log_category == 'plc' %}selected{% endif %}>PLC 回写</option>
     <option value="mes" {% if log_category == 'mes' %}selected{% endif %}>MES</option>
     <option value="communication" {% if log_category == 'communication' %}selected{% endif %}>内外电脑通信</option>
     <option value="connection" {% if log_category == 'connection' %}selected{% endif %}>设备连接</option>
     <option value="rack" {% if log_category == 'rack' %}selected{% endif %}>料框码</option>
+    <option value="plc" {% if log_category == 'plc' %}selected{% endif %}>PLC 底层读写</option>
+    <option value="all" {% if log_category == 'all' %}selected{% endif %}>全部原始日志</option>
   </select></label>
   <label>级别 <select name="log_level"><option value="">全部</option>
     <option value="INFO" {% if log_level == 'INFO' %}selected{% endif %}>消息</option>
@@ -19,15 +20,19 @@
   </select></label>
   <label>搜索 <input name="log_q" value="{{ log_q }}" maxlength="200" placeholder="输入料框码或关键字"></label>
   <button type="submit">查询</button>
-  <span style="display:inline-flex;gap:10px;white-space:nowrap">
-    <a href="?">返回实时日志</a>
-    {% if log_next %}<a href="{{ log_next }}">下一页</a>{% endif %}
-    {% if log_previous %}<a href="{{ log_previous }}">上一页</a>{% endif %}
+  <button type="button" class="inspection-log-toggle" data-log-pause aria-pressed="false">暂停刷新</button>
+  <span class="inspection-log-actions">
+    <a href="?" data-log-reset>返回实时日志</a>
+    <span class="inspection-log-pager" data-log-pager>
+      {% if log_previous %}<a href="{{ log_previous }}" data-log-page-link>上一页</a>{% endif %}
+      {% if log_next %}<a href="{{ log_next }}" data-log-page-link>下一页</a>{% endif %}
+    </span>
   </span>
 </form>
 </header>
-<ol class="inspection-log">
+<button type="button" class="inspection-log-new-banner" data-log-new hidden>有新日志到达，点击回到顶部查看</button>
+<ol class="inspection-log" data-log-list>
   {% for timestamp, level, source, message, trace_id, event_code in entries %}
-    <li><time>{{ timestamp|date:"Y-m-d H:i:s" }}</time> <b class="level-{{ level }}">{% if level == 'ERROR' %}异常{% elif level == 'WARN' %}提醒{% else %}消息{% endif %}</b> · {{ source }} · {{ message }}</li>
-  {% empty %}<li>暂无日志记录</li>{% endfor %}
+    <li class="log-row-{{ level }}"><time>{{ timestamp|date:"Y-m-d H:i:s" }}</time> <b class="level-{{ level }}">{% if level == 'ERROR' %}异常{% elif level == 'WARN' %}提醒{% else %}消息{% endif %}</b> · <span class="log-source">{{ source }}</span> · {{ message }}</li>
+  {% empty %}<li class="log-empty">暂无日志记录</li>{% endfor %}
 </ol>

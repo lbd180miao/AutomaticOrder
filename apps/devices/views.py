@@ -126,7 +126,7 @@ PLC_SCENES = (
     },
     {
         'key': 'product', 'number': 4, 'name': '泡棉视觉检测',
-        'subtitle': 'DB2.DBX68.4 上升沿录制 5 秒并检测，结果写 DBX96.1',
+        'subtitle': 'DB2.DBX68.4 上升沿按配方检测时间录制并检测，结果写 DBX96.1',
         'phases': ('WAIT_PRODUCT', 'WAIT_MARK_RESET', 'WAIT_FOAM', 'WAIT_FOAM_RESET'),
         'points': (('2D 触发', 'foam_trigger', 'DBX68.4', 'IN', 'trigger'), ('泡棉检测结果', 'foam_ok', 'DBX96.1', 'OUT', 'result'),),
     },
@@ -347,16 +347,22 @@ def status(request):
         rack_error = rack.error_message or rack.error_code
     if not rack_error and rack_task and rack_task.status == 'FAILED':
         rack_error = '本次定位失败，任务未记录具体原因，请检查检测日志。'
-    entries = []
     template = 'devices/status.html'
     if section in ('inspections', 'rack', 'foam'):
         template = 'devices/latest_inspections.html'
-    return render(request, template, {
+    context = {
         'section': section, 'rack': rack, 'rack_task': rack_task, 'rack_image': rack_image, 'rack_overlay': rack_overlay,
         'rack_error': rack_error,
-        'entries': sorted((entry for entry in entries if start <= entry[0] < end),
-                          key=lambda entry: entry[0], reverse=True),
-    })
+        'entries': [],
+    }
+    if not section or section == 'inspections':
+        from django.http import HttpResponseBadRequest
+        from .inspection_events import log_context
+        try:
+            context.update(log_context(request))
+        except ValueError as exc:
+            return HttpResponseBadRequest(str(exc))
+    return render(request, template, context)
 
 
 def alarm_records(request):
@@ -743,7 +749,7 @@ def api_plc_position_debug(request, mode="position"):
 
 @require_POST
 def api_plc_foam_debug(request):
-    return JsonResponse({'success': False, 'error': '旧版单张泡棉联调接口已停用；68.4 自动触发 5 秒录像，请在检测页查看结果'}, status=410)
+    return JsonResponse({'success': False, 'error': '旧版单张泡棉联调接口已停用；68.4 按配方检测时间自动触发录像，请在检测页查看结果'}, status=410)
 
 
 def api_plc_logs(request):

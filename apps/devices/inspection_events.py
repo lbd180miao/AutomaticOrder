@@ -8,11 +8,23 @@ from contextlib import closing
 from datetime import datetime, timezone as utc
 
 from django.conf import settings
+from django.db.models import Q
 from django.shortcuts import render
 from django.utils import timezone
 
 from .models import PLCListenerLog
 from .operator_logs import local_message, communication_message, ng_message
+
+# Low-level INFO PLC point chatter is excluded from the default operator key-log view
+# so real workflow/vision/MES/device events and all WARN/ERROR rows stay visible.
+LOW_LEVEL_PLC_NOISE = (
+    Q(level='INFO', category='plc')
+    & (
+        Q(event_code__in=('plc.input_changed', 'plc.axis_written', 'plc.write_started'))
+        | Q(cause='PLC 输入发生变化')
+        | Q(cause='业务流程要求更新输出', action__startswith='写入 layer_delta_')
+    )
+)
 
 _lock = threading.Lock()
 _remote = []
@@ -86,37 +98,36 @@ def communication_entries(events):
     return entries
 
 
-def log_response(request):
+def log_context(request):
     from datetime import timedelta
     from urllib.parse import urlencode
-    from django.http import HttpResponseBadRequest
     from django.utils.dateparse import parse_date
     from pathlib import Path
     from apps.mes.models import MesRecord
 
+    raw_day = request.GET.get('log_date', '')
+    day = parse_date(raw_day) if raw_day else timezone.localdate()
+    if day is None:
+        raise ValueError('日志日期或页码无效')
     try:
-        raw_day = request.GET.get('log_date', '')
-        day = parse_date(raw_day) if raw_day else timezone.localdate()
-        if day is None:
-            raise ValueError('日期无效')
         page = int(request.GET.get('log_page', '1'))
-        if not 1 <= page <= 10000:
-            raise ValueError('页码超出范围')
-    except (ValueError, TypeError):
-        return HttpResponseBadRequest('日志日期或页码无效')
+    except (ValueError, TypeError) as exc:
+        raise ValueError('日志日期或页码无效') from exc
+    if not 1 <= page <= 10000:
+        raise ValueError('日志日期或页码无效')
     start = timezone.make_aware(datetime.combine(day, datetime.min.time()))
     end = start + timedelta(days=1)
     query = request.GET.get('log_q', '').strip()[:200]
     category = request.GET.get('log_category', '')
     trace = request.GET.get('log_trace', '').strip()
     if trace and (len(trace) > 64 or not all(c.isalnum() or c in '-_' for c in trace)):
-        return HttpResponseBadRequest('任务编号无效')
+        raise ValueError('任务编号无效')
     if trace:
         category, query = '', ''  # A full process crosses dates and subsystem boundaries.
     order = '' if trace else '-'
     level_filter = request.GET.get('log_level', '')
     if level_filter not in ('', 'INFO', 'WARN', 'ERROR'):
-        return HttpResponseBadRequest('级别无效')
+        raise ValueError('级别无效')
     if trace:
         level_filter = ''
     names = {'2d': '2D 泡棉检测', '3d': '3D 料框定位', 'rack': 'AGV 料框码',
@@ -125,10 +136,15 @@ def log_response(request):
     entries = []
     _, warning = remote_events()
     display_messages = {}
-    rows = PLCListenerLog.objects.filter(trace_id=trace) if trace else PLCListenerLog.objects.filter(created_at__gte=start, created_at__lt=end)
+    if trace:
+        rows = PLCListenerLog.objects.filter(trace_id=trace)
+    elif not category:
+        rows = PLCListenerLog.objects.filter(~LOW_LEVEL_PLC_NOISE, created_at__gte=start, created_at__lt=end)
+    else:
+        rows = PLCListenerLog.objects.filter(created_at__gte=start, created_at__lt=end)
     if level_filter:
         rows = rows.filter(level=level_filter)
-    if category:
+    if category and category != 'all':
         rows = rows.filter(category=category)
     if query:
         rows = rows.filter(message__icontains=query)
@@ -155,9 +171,8 @@ def log_response(request):
             except (sqlite3.Error, ValueError) as exc:
                 warning += ' NG 历史暂时无法读取：' + str(exc)
 
-    if category in ('', 'mes'):
+    if category in ('', 'all', 'mes'):
         records = MesRecord.objects.filter(response_payload__trace_id=trace) if trace else MesRecord.objects.filter(created_at__gte=start, created_at__lt=end)
-        from django.db.models import Q
         pending_states = ('pending', 'accepted', 'running', 'waiting_manual', 'unknown')
         uncertain = Q(response_payload__gateway_state__in=pending_states)
         if level_filter in ('INFO', 'ERROR'):
@@ -165,7 +180,6 @@ def log_response(request):
         elif level_filter == 'WARN':
             records = records.filter(uncertain)
         if query:
-            from django.db.models import Q
             records = records.filter(Q(request_payload__icontains=query) | Q(response_payload__icontains=query) | Q(error_message__icontains=query))
         for row in records.order_by(order + 'created_at', order + 'pk')[:limit]:
             level = 'WARN' if (row.response_payload or {}).get('gateway_state') in pending_states else 'INFO' if row.success else 'ERROR'
@@ -174,7 +188,7 @@ def log_response(request):
             entries.append(entry)
             display_messages[entry] = communication_message('business_result', {'action': row.action, 'payload': row.request_payload, 'result': row.response_payload})
 
-    if category in ('', 'mes', 'communication'):
+    if category in ('', 'all', 'mes', 'communication'):
         events = []
         for filename in ('mes_outbox.sqlite3', 'gateway.sqlite3', 'remote_inspection_logs.sqlite3'):
             path = Path(settings.DATA_DIR) / filename
@@ -201,11 +215,24 @@ def log_response(request):
     entries = sorted(set(entries), key=lambda entry: (entry[0], entry[2], entry[3]), reverse=not bool(trace))
     def link(number):
         return '?' + urlencode(dict(log_date=day.isoformat(), log_q=query, log_category=category, log_page=number, log_trace=trace, log_level=level_filter))
-    response = render(request, 'devices/inspection_live_log.html', {
-        'entries': [(*entry[:3], display_messages.get(entry, entry[3]), *entry[4:]) for entry in entries[(page-1)*100:page*100]], 'log_warning': warning,
-        'log_trace': trace, 'log_level': level_filter, 'log_date': day.isoformat(), 'log_q': query, 'log_category': category, 'log_page': page,
+    today = timezone.localdate()
+    return {
+        'entries': [(*entry[:3], display_messages.get(entry, entry[3]), *entry[4:]) for entry in entries[(page-1)*100:page*100]],
+        'log_warning': warning,
+        'log_trace': trace, 'log_level': level_filter, 'log_date': day.isoformat(), 'log_today': today.isoformat(),
+        'log_q': query, 'log_category': category, 'log_page': page,
+        'log_is_live': (not trace) and (day == today) and (page == 1),
         'log_previous': link(page-1) if page > 1 else '',
         'log_next': link(page+1) if len(entries) > page*100 else '',
-    })
+    }
+
+
+def log_response(request):
+    from django.http import HttpResponseBadRequest
+    try:
+        context = log_context(request)
+    except ValueError as exc:
+        return HttpResponseBadRequest(str(exc))
+    response = render(request, 'devices/inspection_live_log.html', context)
     response['Cache-Control'] = 'no-store'
     return response

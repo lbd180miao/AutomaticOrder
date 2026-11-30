@@ -138,7 +138,13 @@ body:has(.inspection-page)>.topbar{flex-shrink:0}
 @media(max-width:1050px){.inspection-page .inspection-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:max-content max-content minmax(240px,1fr)}.inspection-status{grid-column:1/-1}}
 @media(max-width:650px){.page.inspection-page{padding:12px}.inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:max-content max-content max-content minmax(240px,1fr)}}
 
-.inspection-log-filter{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:0 0 10px}.inspection-log-filter label{display:flex;flex-direction:column;gap:4px}.inspection-log-filter input,.inspection-log-filter select{max-width:100%;padding:6px}.inspection-log li{overflow-wrap:anywhere}
+.inspection-log-filter{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:0 0 10px}.inspection-log-filter label{display:flex;flex-direction:column;gap:4px}.inspection-log-filter input,.inspection-log-filter select{max-width:100%;padding:6px}.inspection-log li{overflow-wrap:anywhere;padding:2px 4px;border-bottom:1px solid #e8eef4}.inspection-log li.log-row-ERROR{background:#fff1f2}.inspection-log li.log-row-WARN{background:#fffbeb}.inspection-log .log-source{color:#385674;font-weight:600}
+.inspection-log-actions,.inspection-log-pager{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
+.inspection-log-toggle{padding:6px 10px;border:1px solid #c5d1df;border-radius:6px;background:#f8fafc;color:#1f2f44;cursor:pointer;font:inherit}
+.inspection-log-toggle[aria-pressed="true"]{background:#fef3c7;border-color:#d97706;color:#92400e}
+.inspection-log-toggle:disabled{opacity:.65;cursor:default}
+.inspection-log-new-banner{display:block;width:100%;border:0;border-top:1px solid #bfdbfe;border-bottom:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;padding:6px 12px;text-align:center;font-weight:600;cursor:pointer;flex-shrink:0}
+.inspection-log-new-banner[hidden]{display:none}
 .inspection-card .inspection-log-heading{flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:12px 24px}
 .inspection-log-heading h2{flex-shrink:0}
 .inspection-log-heading .inspection-log-filter{flex:1;min-width:0;margin:0}

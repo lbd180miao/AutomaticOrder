@@ -1515,6 +1515,7 @@ def _serialize_3d_recipe(recipe):
     from .rack_rivet import recipe_summary
     payload['rivet_template'] = recipe_summary(recipe)
     payload['foam_color'] = recipe.foam_color
+    payload['foam_duration_seconds'] = recipe.foam_duration_seconds
     layer_index = int(recipe.layer_no or 0)
     locate_type = 'GLOBAL' if layer_index == 0 else 'LAYER'
     try:
@@ -1794,12 +1795,16 @@ def _validated_3d_limits(data):
 
 @require_http_methods(['GET', 'POST', 'PATCH', 'DELETE'])
 def api_vision_3d_recipes(request):
-    from .foam_selection import validate_color
+    from .foam_selection import (
+        DEFAULT_FOAM_DURATION_SECONDS,
+        validate_color,
+        validate_duration_seconds,
+    )
     if request.method == 'GET':
         qs = RackLocationRecipe.objects.all().order_by('rack_type', 'recipe_name', '-updated_at')
         if request.GET.get('summary') == '1':
             return _api3d_success({'recipes': list(qs.values(
-                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled', 'foam_color'))})
+                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled', 'foam_color', 'foam_duration_seconds'))})
         recipe_id = request.GET.get('id')
         layer_no = request.GET.get('layer_no')
         enabled = request.GET.get('enabled')
@@ -1830,6 +1835,8 @@ def api_vision_3d_recipes(request):
             
             if 'foam_color' in data:
                 recipe.foam_color = validate_color(data['foam_color'])
+            if 'foam_duration_seconds' in data:
+                recipe.foam_duration_seconds = validate_duration_seconds(data['foam_duration_seconds'])
             # 更新字段
             if 'recipe_name' in data:
                 recipe.recipe_name = data['recipe_name']
@@ -1917,6 +1924,9 @@ def api_vision_3d_recipes(request):
                 recipe.id = None
                 recipe._state.adding = True
                 recipe.foam_color = validate_color(data.get('foam_color', source.foam_color))
+                recipe.foam_duration_seconds = validate_duration_seconds(
+                    data.get('foam_duration_seconds', source.foam_duration_seconds)
+                )
                 recipe.recipe_name = recipe_name
                 recipe.rack_type = rack_no
                 recipe.layer_count = layer_count
@@ -1962,6 +1972,9 @@ def api_vision_3d_recipes(request):
         recipe = RackLocationRecipe.objects.create(
             **_validated_3d_limits(data),
             foam_color=validate_color(data.get('foam_color', 'gray')),
+            foam_duration_seconds=validate_duration_seconds(
+                data.get('foam_duration_seconds', DEFAULT_FOAM_DURATION_SECONDS)
+            ),
             recipe_name=data.get('recipe_name') or f"3D-L{data.get('layer_no', 1)}",
             rack_side=str(data.get('rack_side') or RackSide.BOTH).upper(),
             rack_type=data.get('rack_type') or '',
@@ -2108,7 +2121,7 @@ def api_rack_master_recipe_resolve(request, recipe_id):
 
 @require_http_methods(['GET', 'PUT'])
 def api_vision_3d_recipe_detail(request, recipe_id):
-    from .foam_selection import validate_color
+    from .foam_selection import validate_color, validate_duration_seconds
     recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
     if request.method == 'GET':
         return _api3d_success({'recipe': _serialize_3d_recipe(recipe)})
@@ -2116,6 +2129,8 @@ def api_vision_3d_recipe_detail(request, recipe_id):
         data = _request_data(request)
         if 'foam_color' in data:
             recipe.foam_color = validate_color(data['foam_color'])
+        if 'foam_duration_seconds' in data:
+            recipe.foam_duration_seconds = validate_duration_seconds(data['foam_duration_seconds'])
         for field in (
             'recipe_name', 'rack_side', 'rack_type', 'capture_pose_name',
             'standard_x', 'standard_y', 'standard_z', 'standard_rz',

@@ -22,7 +22,7 @@ def active(state):
 
 
 @contextmanager
-def ownership(mode=None, *, scan=False, stopping=False):
+def ownership(mode=None, *, scan=False, stopping=False, wait_timeout=0):
     # One byte remains locked even when the JSON payload is rewritten.
     path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / 'plc_debug_ownership.json'
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -30,15 +30,21 @@ def ownership(mode=None, *, scan=False, stopping=False):
         if initial.tell() == 0:
             initial.write(b' {}')
     with path.open('r+b') as handle:
-        try:
-            if os.name == 'nt':
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise DebugBusy('PLC 操作正在执行，请稍后重试') from exc
+        deadline = time.monotonic() + max(0.0, float(wait_timeout or 0.0))
+        while True:
+            try:
+                handle.seek(0)
+                if os.name == 'nt':
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise DebugBusy('PLC 操作正在执行，请稍后重试') from exc
+                time.sleep(0.01)
         try:
             handle.seek(1)
             state = json.loads(handle.read() or b'{}')

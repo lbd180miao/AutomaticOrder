@@ -142,6 +142,97 @@ class VisualRecipeTests(TestCase):
         self.assertEqual(recipe.standard_x, 12)
         self.assertEqual(self.client.get(url).json()['data']['recipe']['foam_color'], 'white')
 
+    def test_duration_default_create_copy_update_put_export_and_old_import(self):
+        from .foam_selection import debug_selection
+        # Creating without foam_duration_seconds defaults to 5s.
+        response = self.send({'recipe_name': 'dur-default', 'rack_type': 'D1'})
+        self.assertEqual(response.status_code, 200, response.content)
+        default_recipe = RackLocationRecipe.objects.get(recipe_name='dur-default')
+        self.assertEqual(default_recipe.foam_duration_seconds, 5)
+        self.assertEqual(response.json()['data']['recipe']['foam_duration_seconds'], 5)
+
+        # Create with explicit 10s, copy inherits 10s, copy can override to 15s.
+        response = self.send({'recipe_name': 'dur-10', 'rack_type': 'D2', 'foam_duration_seconds': 10})
+        self.assertEqual(response.status_code, 200, response.content)
+        recipe = RackLocationRecipe.objects.get(recipe_name='dur-10')
+        self.assertEqual(recipe.foam_duration_seconds, 10)
+
+        copy_inherit = self.send({'source_recipe_id': recipe.pk, 'recipe_name': 'dur-copy-10', 'rack_type': 'D3'})
+        self.assertEqual(copy_inherit.status_code, 200, copy_inherit.content)
+        self.assertEqual(RackLocationRecipe.objects.get(recipe_name='dur-copy-10').foam_duration_seconds, 10)
+
+        copy_override = self.send({
+            'source_recipe_id': recipe.pk, 'recipe_name': 'dur-copy-15',
+            'rack_type': 'D4', 'foam_duration_seconds': 15,
+        })
+        self.assertEqual(copy_override.status_code, 200, copy_override.content)
+        self.assertEqual(RackLocationRecipe.objects.get(recipe_name='dur-copy-15').foam_duration_seconds, 15)
+
+        # PATCH accepts 5/10/15 (int or numeric string) and rejects invalid values.
+        for valid, expected in [(15, 15), ('10', 10), (5, 5)]:
+            res = self.send({'id': recipe.pk, 'foam_duration_seconds': valid}, 'patch')
+            self.assertEqual(res.status_code, 200, res.content)
+            recipe.refresh_from_db()
+            self.assertEqual(recipe.foam_duration_seconds, expected)
+        for bad in (0, 7, 20, -5, True, 5.5, 'bad', None, ''):
+            res = self.send({'id': recipe.pk, 'foam_duration_seconds': bad}, 'patch')
+            self.assertEqual(res.status_code, 400, f'expected 400 for {bad!r}')
+        recipe.refresh_from_db()
+        self.assertEqual(recipe.foam_duration_seconds, 5)
+
+        # PUT detail validates duration and preserves 3D fields.
+        recipe.standard_x = 18
+        recipe.save()
+        detail_url = f'{self.url}{recipe.pk}/'
+        self.assertEqual(
+            self.client.put(detail_url, data=json.dumps({'foam_duration_seconds': 15}),
+                            content_type='application/json').status_code, 200)
+        self.assertEqual(
+            self.client.put(detail_url, data=json.dumps({'foam_duration_seconds': 12}),
+                            content_type='application/json').status_code, 400)
+        recipe.refresh_from_db()
+        self.assertEqual(recipe.foam_duration_seconds, 15)
+        self.assertEqual(recipe.standard_x, 18)
+        self.assertEqual(self.client.get(detail_url).json()['data']['recipe']['foam_duration_seconds'], 15)
+
+        # Summary list, selection helpers, stream config, and recipe management page expose duration.
+        summary = self.client.get(f'{self.url}?summary=1').json()['recipes']
+        self.assertEqual(next(r for r in summary if r['id'] == recipe.pk)['foam_duration_seconds'], 15)
+        PlcVisionDefaults.objects.update_or_create(pk=1, defaults={'rack_recipe': recipe})
+        self.assertEqual(current_selection()['foam_duration_seconds'], 15)
+        self.assertEqual(debug_selection(default_recipe.pk)['foam_duration_seconds'], 5)
+        stream_cfg = self.client.get('/vision/api/foam/stream/config/').json()
+        self.assertEqual(stream_cfg['foam_duration_seconds'], 15)
+        self.assertEqual(
+            next(r for r in stream_cfg['recipes'] if r['id'] == recipe.pk)['foam_duration_seconds'], 15)
+        page = self.client.get('/vision/recipes/')
+        self.assertContains(page, 'name="foam_duration_seconds"')
+        for opt in ('<option value="5">5 秒</option>', '<option value="10">10 秒</option>', '<option value="15">15 秒</option>'):
+            self.assertContains(page, opt)
+
+        # JSON export/import round-trip, invalid value rejection, and backward-compatible old JSON import.
+        exported = self.client.get(f'/vision/api/recipes/transfer/rack3d/{recipe.pk}/export/').json()
+        self.assertEqual(exported['recipe']['foam_duration_seconds'], 15)
+
+        def upload(payload):
+            return self.client.post('/vision/api/recipes/transfer/rack3d/import/', {
+                'file': SimpleUploadedFile('recipe.json', json.dumps(payload).encode(), 'application/json')})
+
+        exported['recipe']['foam_duration_seconds'] = 10
+        imported = upload(exported)
+        self.assertEqual(imported.status_code, 200, imported.content)
+        self.assertEqual(RackLocationRecipe.objects.get(pk=imported.json()['id']).foam_duration_seconds, 10)
+
+        for bad in (8, '10', True):
+            bad_payload = json.loads(json.dumps(exported))
+            bad_payload['recipe']['foam_duration_seconds'] = bad
+            self.assertEqual(upload(bad_payload).status_code, 400, f'expected 400 on import for {bad!r}')
+
+        del exported['recipe']['foam_duration_seconds']
+        old_import = upload(exported)
+        self.assertEqual(old_import.status_code, 200, old_import.content)
+        self.assertEqual(RackLocationRecipe.objects.get(pk=old_import.json()['id']).foam_duration_seconds, 5)
+
 
 class WhiteStreamTests(SimpleTestCase):
     def test_white_upright_folded_blackout_and_overexposure(self):
@@ -365,3 +456,53 @@ class RecoveryRegressionTests(TestCase):
             self.assertEqual(response.status_code,200)
             self.assertEqual(current_selection()['recipe_id'],recipe.pk)
             self.assertIn('camera unavailable',live.error)
+
+    def test_station_poll_once_slot_switch_never_triggers_reentrant_lock_error(self):
+        from .foam_live import LiveFoamRuntime
+        from apps.devices.adapters.plc import PLCAdapter, MemoryPLCTransport
+        from apps.workflow.station_service import StationWorkflowService
+        r1 = RackLocationRecipe.objects.create(recipe_name='slot-1', foam_color='gray', foam_duration_seconds=5)
+        r2 = RackLocationRecipe.objects.create(recipe_name='slot-2', foam_color='white', foam_duration_seconds=10)
+        PlcVisionDefaults.objects.create(pk=1, rack_recipe=r1, rack_recipe_2=r2, active_rack_slot=1)
+        live = LiveFoamRuntime()
+        live.automatic_requested = True
+        live.threads = [Mock(is_alive=Mock(return_value=True))]
+        live.processing_error = '检测初始化失败，正在重试：old'
+        plc = PLCAdapter(MemoryPLCTransport())
+        plc.write_point('rack_working', False)
+        plc.write_point('rack_working_2', True)
+        service = StationWorkflowService(plc=plc, mes_service=Mock(), vision_gateway=Mock(),
+                                         device_service=Mock(), alarm_service=Mock())
+        with tempfile.TemporaryDirectory() as folder, \
+             override_settings(DATA_DIR=folder, FOAM_STREAM_AUTO_START=True), \
+             patch('apps.vision.foam_live.runtime', live), \
+             patch('apps.vision.foam_live.FoamStreamInspector', return_value=Mock()), \
+             patch.object(live, '_audit'):
+            with self.captureOnCommitCallbacks(execute=True):
+                service.poll_once()
+        self.assertEqual(live.error, '')
+        self.assertEqual(live.processing_error, '')
+        self.assertEqual(live.configured_duration, 10)
+        self.assertEqual(PlcVisionDefaults.objects.get(pk=1).active_rack_slot, 2)
+
+    def test_running_runtime_refreshes_and_never_clobbers_error_on_debug_busy(self):
+        from .foam_live import LiveFoamRuntime, retry_automatic_after_recipe_change
+        from apps.devices.plc_position_debug import DebugBusy
+        recipe = RackLocationRecipe.objects.create(recipe_name='refresh-ok', foam_color='white', foam_duration_seconds=15)
+        live = LiveFoamRuntime()
+        live.automatic_requested = True
+        live.threads = [Mock(is_alive=Mock(return_value=True))]
+        live.processing_error = '检测初始化失败，正在重试：missing default'
+        live.error = '默认配方已保存；自动检测启动失败：stale'
+        with tempfile.TemporaryDirectory() as folder, \
+             override_settings(DATA_DIR=folder, FOAM_STREAM_AUTO_START=True), \
+             patch('apps.vision.foam_live.runtime', live), \
+             patch('apps.vision.foam_live.FoamStreamInspector', return_value=Mock()):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.post_default({'kind': 'rack', 'recipe_id': recipe.pk}).status_code, 200)
+            self.assertEqual(live.error, '')
+            self.assertEqual(live.processing_error, '')
+            self.assertEqual(live.configured_duration, 15)
+            with patch('apps.devices.plc_position_debug.ownership', side_effect=DebugBusy('PLC 操作正在执行，请稍后重试')):
+                retry_automatic_after_recipe_change()
+            self.assertEqual(live.error, '')

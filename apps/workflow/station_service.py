@@ -420,13 +420,16 @@ class StationWorkflowService:
 
     def _dispatch(self, cycle, snapshot):
         """Persist input snapshots before executing the routed actions."""
-        from .plc_inputs import collect_events
+        import json
+        from .plc_inputs import collect_events, valid_barcode
         state = cycle.io_state
+        before_state = json.dumps(state, sort_keys=True, default=str)
         observed = state.setdefault('listener_inputs', {})
         if 'vision_rack_slot' not in observed:
             from apps.vision.models import PlcVisionDefaults
             defaults = PlcVisionDefaults.objects.filter(pk=1).first()
             observed['vision_rack_slot'] = (defaults.active_rack_slot or 0) if defaults else 1
+        prev_vision_slot = observed.get('vision_rack_slot')
         queue = state.setdefault('listener_queue', [])
         # Retire queued jobs from older versions without camera or PLC I/O.
         queue[:] = [job for job in queue if job.get('trigger') != 'foam_trigger']
@@ -434,18 +437,43 @@ class StationWorkflowService:
             state.pop('pending', None)
         observed.pop('foam_trigger', None)
         samples = getattr(self, '_input_samples', [snapshot])
-        logged = dict(observed)
-        for sample in samples:
+        raw_inputs = getattr(self, '_raw_inputs', None)
+        if raw_inputs is None:
+            # Track raw PLC input changes independently from business-effective
+            # `observed` (which deliberately retains valid barcodes across empty/NoRead).
+            raw_inputs = {}
+            self._raw_inputs = raw_inputs
+            baseline = samples[0] if samples else {}
+            for name, value in baseline.items():
+                if name != 'foam_trigger' and name in POINTS_BY_NAME:
+                    raw_inputs[name] = value
+            change_samples = samples[1:]
+        else:
+            change_samples = samples
+        barcode_points = ('rack_barcode', 'rack_barcode_2', 'product_barcode')
+        for sample in change_samples:
             for name, value in sample.items():
-                if name != 'foam_trigger' and name in POINTS_BY_NAME and logged.get(name) != value:
-                    self._record_input(name, value, POINTS_BY_NAME[name].offset)
-                    logged[name] = value
+                if name == 'foam_trigger' or name not in POINTS_BY_NAME:
+                    continue
+                if name in raw_inputs and raw_inputs[name] == value:
+                    continue
+                previous = raw_inputs.get(name)
+                raw_inputs[name] = value
+                if (name in barcode_points
+                        and not valid_barcode(str(previous or '').strip())
+                        and not valid_barcode(str(value or '').strip())):
+                    continue
+                self._record_input(name, value, POINTS_BY_NAME[name].offset)
         events, messages = collect_events(
             observed, samples, initialize=not getattr(self, '_inputs_initialized', False))
         self._inputs_initialized = True
-        if 'vision_rack_slot' in observed:
+        if 'vision_rack_slot' in observed and (
+            not getattr(self, '_vision_slot_synced', False)
+            or observed['vision_rack_slot'] != prev_vision_slot
+        ):
             from apps.vision.plc_defaults import set_active_rack_slot
-            set_active_rack_slot(observed['vision_rack_slot'] or None)
+            set_active_rack_slot(observed['vision_rack_slot'] or None, ownership_held=True)
+            self._vision_slot_synced = True
         for accepted in events:
             ensure_trace(accepted)
         queue.extend(events)
@@ -453,7 +481,8 @@ class StationWorkflowService:
             record(category, message)
         # The new contract always requires real rising edges, including debug mode.
         queue[:] = [job for job in queue if not job.get('debug_repeat') or job.get('mes_started')]
-        self._save_io(cycle)
+        if json.dumps(state, sort_keys=True, default=str) != before_state:
+            self._save_io(cycle)
         for accepted in events:
             event(CATEGORIES.get(accepted['trigger'], 'mes'), 'PLC 上升沿或有效新条码',
                   '锁定输入并加入任务队列', '已受理，新任务编号已持久化',
@@ -574,30 +603,50 @@ class StationWorkflowService:
                 success=True, message=message,
             )
 
+    @staticmethod
+    def _format_point_value(value):
+        if value in ('', None):
+            return '空'
+        if isinstance(value, bool):
+            return '开(1)' if value else '关(0)'
+        if isinstance(value, float):
+            return f'{value:.3f}'
+        return str(value)
+
     def _record_input(self, name, value, offset):
-        event('plc', 'PLC 输入发生变化', f'读取 {name}', '已保存信号，后续按上升沿及业务条件分派',
-              point=name, value=value, db=DB_NUMBER, offset=POINTS_BY_NAME[name].offset, bit=POINTS_BY_NAME[name].bit)
+        point = POINTS_BY_NAME.get(name)
+        label = f'{point.description}（{name}）' if point else name
+        display = self._format_point_value(value)
+        point_offset = point.offset if point else offset
+        point_bit = point.bit if point else 0
+        event('plc', 'PLC 输入发生变化', f'读取 {label} = {display}', '已保存信号，后续按上升沿及业务条件分派',
+              event_code='plc.input_changed',
+              point=name, value=value, db=DB_NUMBER, offset=point_offset, bit=point_bit)
         self.devices.record_signal(
-            self.plc_device_code, name, value, raw_payload={'db': DB_NUMBER, 'offset': POINTS_BY_NAME[name].offset, 'bit': POINTS_BY_NAME[name].bit},
+            self.plc_device_code, name, value, raw_payload={'db': DB_NUMBER, 'offset': point_offset, 'bit': point_bit},
         )
 
     def _write(self, name, value, offset):
         # Only the eight outputs commissioned in the PLC participate in I/O.
         if name not in ACTIVE_OUTPUT_NAMES:
             return
+        point = POINTS_BY_NAME[name]
+        display = self._format_point_value(value)
+        label = f'{point.description}（{name}）'
         try:
             self.plc.write_point(name, value)
         except Exception as exc:
-            event('plc', '业务流程要求更新输出', f'写入 {name}', '写调用失败：' + str(exc),
-                  level='ERROR', value=value, db=DB_NUMBER, offset=offset)
+            event('plc', '业务流程要求更新输出', f'写入 {label} = {display}', '写调用失败：' + str(exc),
+                  level='ERROR', event_code='plc.write_failed', point=name, value=value, db=DB_NUMBER, offset=offset)
             raise
-        event('plc', '业务流程要求更新输出', f'写入 {name}', '写调用完成；回读确认以对应任务最终记录为准',
-              value=value, db=DB_NUMBER, offset=offset)
+        event_code = 'plc.axis_written' if name.startswith('layer_delta_') else 'plc.output_written'
+        event('plc', '业务流程要求更新输出', f'写入 {label} = {display}', '写调用完成；回读确认以对应任务最终记录为准',
+              event_code=event_code, point=name, value=value, db=DB_NUMBER, offset=offset)
         self.devices.record_signal(
             self.plc_device_code, name,
             int(bool(value)) if isinstance(value, bool) else value,
             direction='OUT',
-            raw_payload={'db': DB_NUMBER, 'offset': POINTS_BY_NAME[name].offset, 'bit': POINTS_BY_NAME[name].bit},
+            raw_payload={'db': DB_NUMBER, 'offset': point.offset, 'bit': point.bit},
         )
 
     def _write_failure_result(self, cycle):
