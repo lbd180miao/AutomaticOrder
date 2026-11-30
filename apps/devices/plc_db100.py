@@ -34,6 +34,7 @@ def _point(name, offset, data_type, direction, description, size, bit=0):
 
 DB100_POINTS = (
     _point('product_barcode', 0, 'STRING[20]', 'IN', '当前产品条码', 22, 0),
+    _point('scan_complete', 22, 'BOOL', 'IN', '扫码完成', 1, 0),
     _point('rack_barcode', 24, 'STRING[20]', 'IN', '料框码 1', 22),
     _point('rack_barcode_2', 46, 'STRING[20]', 'IN', '料框码 2', 22),
     _point('position_trigger', 68, 'BOOL', 'IN', '3D 定位触发', 1, 3),

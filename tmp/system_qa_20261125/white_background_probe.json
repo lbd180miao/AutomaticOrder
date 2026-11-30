@@ -1,0 +1,140 @@
+[
+  {
+    "view": "far",
+    "state": "NORMAL",
+    "registration": {
+      "inliers": 895,
+      "scale": 0.9999987150528796,
+      "angle": 2.1473717680889556e-05,
+      "status": "REGISTERED",
+      "view": "far"
+    },
+    "sides": {
+      "left": {
+        "observation": "NORMAL",
+        "state": "NORMAL",
+        "votes": 3,
+        "ng_latched": false,
+        "reason": "白色泡棉上下展开区域连续，未见倒伏特征",
+        "top_white_ratio": 1.0,
+        "lower_white_ratio": 1.0,
+        "top_dark_ratio": 0.0,
+        "polygon": [
+          [
+            0.0625003178914388,
+            0.5687499237060547
+          ],
+          [
+            0.3499999237060547,
+            0.5687500762939454
+          ],
+          [
+            0.3499998474121094,
+            0.8749996948242188
+          ],
+          [
+            0.06250024159749348,
+            0.8749994659423828
+          ]
+        ]
+      },
+      "right": {
+        "observation": "NORMAL",
+        "state": "NORMAL",
+        "votes": 3,
+        "ng_latched": false,
+        "reason": "白色泡棉上下展开区域连续，未见倒伏特征",
+        "top_white_ratio": 1.0,
+        "lower_white_ratio": 1.0,
+        "top_dark_ratio": 0.0,
+        "polygon": [
+          [
+            0.5999996439615886,
+            0.6000001907348633
+          ],
+          [
+            0.8249993387858073,
+            0.6000003051757813
+          ],
+          [
+            0.8249992879231771,
+            0.8499999237060547
+          ],
+          [
+            0.5999995930989583,
+            0.849999771118164
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "view": "near",
+    "state": "NORMAL",
+    "registration": {
+      "inliers": 583,
+      "scale": 1.0,
+      "angle": 0.0,
+      "status": "REGISTERED",
+      "view": "near"
+    },
+    "sides": {
+      "left": {
+        "observation": "NORMAL",
+        "state": "NORMAL",
+        "votes": 3,
+        "ng_latched": false,
+        "reason": "白色泡棉上下展开区域连续，未见倒伏特征",
+        "top_white_ratio": 1.0,
+        "lower_white_ratio": 1.0,
+        "top_dark_ratio": 0.0,
+        "polygon": [
+          [
+            0.016666666666666666,
+            0.53125
+          ],
+          [
+            0.25833333333333336,
+            0.53125
+          ],
+          [
+            0.25833333333333336,
+            0.9
+          ],
+          [
+            0.016666666666666666,
+            0.9
+          ]
+        ]
+      },
+      "right": {
+        "observation": "NORMAL",
+        "state": "NORMAL",
+        "votes": 3,
+        "ng_latched": false,
+        "reason": "白色泡棉上下展开区域连续，未见倒伏特征",
+        "top_white_ratio": 1.0,
+        "lower_white_ratio": 1.0,
+        "top_dark_ratio": 0.0,
+        "polygon": [
+          [
+            0.6333333333333333,
+            0.55
+          ],
+          [
+            0.9583333333333334,
+            0.55
+          ],
+          [
+            0.9583333333333334,
+            0.9125
+          ],
+          [
+            0.6333333333333333,
+            0.9125
+          ]
+        ]
+      }
+    }
+  }
+]

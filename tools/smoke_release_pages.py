@@ -24,7 +24,7 @@ def port():
 
 
 report = {}
-for role in ('AGVControl', 'ExternalControl'):
+for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
     data = scratch / role
     data.mkdir()
@@ -66,13 +66,25 @@ for role in ('AGVControl', 'ExternalControl'):
             else:
                 raise RuntimeError(f'{role} startup failed: {data}')
             assert 'device-foam-live' in response.text
+            assert 'data-point="scan_complete"' in response.text
+            settings_page = http.get(base + '/devices/settings/', timeout=5)
+            assert settings_page.status_code == 200 and 'DB2.DBX22.0' in settings_page.text
             live = http.get(base + '/vision/api/foam/stream/live/', timeout=5).json()
             assert live['success'] and not live['running'], live
-            assert http.get(base + '/vision/foam-inspector/', timeout=5).status_code == 200
+            foam_page = http.get(base + '/vision/foam-inspector/', timeout=5)
+            assert foam_page.status_code == 200 and 'id="fs-recipe"' in foam_page.text
+            recipes = http.get(base + '/vision/api/vision/3d/recipes/', timeout=5).json()
+            assert recipes['success'] and all(r['foam_color'] in ('gray','white') for r in recipes['recipes'])
+            config = http.get(base + '/vision/api/foam/stream/config/', timeout=5).json()
+            assert config['success'] and 'recipes' in config and not config['auto_start']
+            assert http.get(base + '/vision/recipes/', timeout=5).status_code == 200
+            invalid = http.get(base + '/vision/api/vision/3d/recipes/?layer_no=bad', timeout=5)
+            assert invalid.status_code == 400 and not invalid.json()['success']
             js = http.get(base + '/static/devices/foam_live_status.js', timeout=5)
             assert js.status_code == 200 and 'processing_error' in js.text
             assert http.get(base + '/devices/status/?section=log', timeout=5).status_code == 200
-            report[role] = {'page':200, 'live_api':True, 'camera_disabled':True, 'current_js':True}
+            report[role] = {'page':200, 'live_api':True, 'camera_disabled':True, 'current_js':True,
+                            'scan_complete_ui':True}
             print('PASS frozen pages:', role, flush=True)
         finally:
             proc.terminate()

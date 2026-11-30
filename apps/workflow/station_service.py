@@ -374,10 +374,15 @@ class StationWorkflowService:
         if (pending.get('response') or {}).get('success'):
             return pending['response']
         # Recover an already recorded MES response after a local save/worker failure.
-        mes_record = MesRecord.objects.filter(
+        records = MesRecord.objects.filter(
             action=action, rack_id=pending.get('rack_id', cycle.rack_id), product=product,
             created_at__gte=pending['accepted_at'],
-        ).order_by('-pk').first()
+        )
+        if pending.get('data', {}).get('product_scan_at'):
+            # Two identical scans may already be queued when the first response
+            # arrives. Recover only this scan's result, never the earlier upload.
+            records = records.filter(response_payload__trace_id=ensure_trace(pending))
+        mes_record = records.order_by('-pk').first()
         if mes_record is not None:
             response = mes_record.response_payload
         else:
@@ -391,7 +396,8 @@ class StationWorkflowService:
                 pending['request_logged'] = True
                 self._save_io(cycle)
             if remote:
-                self.mes.client.context_request = pending['accepted_at']
+                self.mes.client.context_request = (pending.get('data', {}).get('product_scan_id')
+                                                   or pending['accepted_at'])
             response = call()
             record('mes', f'{action} 返回：{response}')
         pending['response'] = response
@@ -413,7 +419,7 @@ class StationWorkflowService:
         return False
 
     def _dispatch(self, cycle, snapshot):
-        """Persist nine-input snapshots before executing the routed actions."""
+        """Persist input snapshots before executing the routed actions."""
         from .plc_inputs import collect_events
         state = cycle.io_state
         observed = state.setdefault('listener_inputs', {})
@@ -646,7 +652,8 @@ class StationWorkflowService:
                     product_code=pending['data']['product_barcode'], rack=rack
                 ).values_list('pk', flat=True).first()
             val = validate_product_barcode(pending['data']['product_barcode'], rack_code=rack.rack_code,
-                                           current_product_id=debug_product_id)
+                                           current_product_id=debug_product_id,
+                                           check_db_duplicate=not bool(pending['data'].get('product_scan_at')))
             if not val.is_valid:
                 raise StationStepError(val.error_message, AlarmSource.SCANNER)
             with transaction.atomic():

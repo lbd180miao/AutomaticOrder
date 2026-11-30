@@ -18,12 +18,57 @@ class RoutingTests(SimpleTestCase):
     def setUp(self):
         self.observed = {}
         collect_events(self.observed, [sample()], initialize=True)
+        self.events(scan_complete=True)
+        self.events()
 
     def events(self, **changes):
         return collect_events(self.observed, [sample(**changes)])[0]
 
     def test_barcode_change_alone_never_binds(self):
         self.assertEqual(self.events(product_barcode='PROD002'), [])
+
+    def test_changed_string_without_scan_does_not_rearm(self):
+        self.events(rack_working=True)
+        self.events(product_barcode='PROD002')
+        self.assertEqual(self.events(product_barcode='PROD002', rack_working=True), [])
+
+    def test_identical_scan_edges_rearm_but_high_level_does_not(self):
+        first, = self.events(rack_working=True)
+        self.events()
+        second, = self.events(scan_complete=True, rack_working_2=True)
+        self.assertEqual(first['data']['product_barcode'], second['data']['product_barcode'])
+        self.assertNotEqual(first['data']['product_scan_id'], second['data']['product_scan_id'])
+        self.events(scan_complete=True)
+        self.assertEqual(self.events(scan_complete=True, rack_working=True), [])
+
+    def test_invalid_scan_cancels_previous_pending_product(self):
+        for invalid in ('', '   ', 'NoRead', 'nOrEaD'):
+            with self.subTest(invalid=invalid):
+                self.events()
+                self.events(scan_complete=True, product_barcode=invalid)
+                self.assertEqual(self.events(rack_working=True), [])
+                self.assertFalse(self.observed['product_pending'])
+
+    def test_startup_high_cannot_create_pending_product(self):
+        observed = {'product_barcode': 'PROD001', 'product_pending': True}
+        collect_events(observed, [sample(scan_complete=True)], initialize=True)
+        jobs, _ = collect_events(observed, [sample(scan_complete=True, rack_working=True)])
+        self.assertEqual(jobs, [])
+        self.assertFalse(observed['product_pending'])
+
+    def test_pending_scan_survives_restart_and_locks_original_string(self):
+        import json
+        restored = json.loads(json.dumps(self.observed))
+        collect_events(restored, [sample(product_barcode='OVERWRITTEN')], initialize=True)
+        jobs, _ = collect_events(restored, [sample(product_barcode='OVERWRITTEN', rack_working=True)])
+        self.assertEqual(jobs[0]['data']['product_barcode'], 'PROD001')
+
+    def test_buffered_identical_scans_each_create_one_binding(self):
+        jobs, _ = collect_events(self.observed, [
+            sample(scan_complete=True, rack_working=True), sample(),
+            sample(scan_complete=True, rack_working=True),
+        ])
+        self.assertEqual([job['data']['product_barcode'] for job in jobs], ['PROD001', 'PROD001'])
 
     def test_second_working_rising_edge_locks_second_rack(self):
         job, = self.events(rack_working_2=True)
@@ -44,7 +89,8 @@ class RoutingTests(SimpleTestCase):
 
     def test_second_edge_while_first_still_high_is_unambiguous(self):
         self.events(rack_working=True)
-        job, = self.events(product_barcode='PROD002', rack_working=True, rack_working_2=True)
+        job, = self.events(product_barcode='PROD002', scan_complete=True,
+                           rack_working=True, rack_working_2=True)
         self.assertEqual(job['data']['rack_slot'], 2)
 
     def test_simultaneous_working_edges_reject_ambiguous_product(self):
@@ -96,15 +142,13 @@ class RoutingTests(SimpleTestCase):
         self.events(product_barcode='NoRead')
         self.assertEqual(self.events(rack_working_2=True), [])
         self.events()
-        job, = self.events(product_barcode='PROD002', rack_working_2=True)
+        job, = self.events(product_barcode='PROD002', scan_complete=True, rack_working_2=True)
         self.assertEqual(job['data']['product_barcode'], 'PROD002')
         self.assertEqual(job['data']['rack_slot'], 2)
 
-    def test_pending_new_product_survives_invalid_read(self):
-        self.events(product_barcode='PROD002')
-        self.assertEqual(self.events(product_barcode='', rack_working=True), [])
-        self.events(product_barcode='NoRead')
-        job, = self.events(product_barcode='PROD002', rack_working=True)
+    def test_scan_locks_product_even_if_live_string_changes_before_binding(self):
+        self.events(product_barcode='PROD002', scan_complete=True)
+        job, = self.events(product_barcode='', rack_working=True)
         self.assertEqual(job['data']['product_barcode'], 'PROD002')
 
     def test_restart_preserves_consumed_product(self):
@@ -115,7 +159,7 @@ class RoutingTests(SimpleTestCase):
         jobs, _ = collect_events(restored, [sample(rack_working_2=True)])
         self.assertEqual(jobs, [])
 
-    def test_nine_inputs_read_in_one_block(self):
+    def test_initial_nine_inputs_read_in_one_block(self):
         plc = PLCAdapter(MemoryPLCTransport())
         for name, value in sample(**dict.fromkeys(TRIGGERS, True)).items():
             plc.write_point(name, value)
@@ -129,6 +173,44 @@ class RoutingTests(SimpleTestCase):
         with patch.object(plc.transport, 'read', return_value=b'\0' * 69):
             with self.assertRaises(ConnectionError):
                 plc.read_listener_snapshot()
+
+    def test_scan_address_and_post_edge_read_get_actual_barcode(self):
+        from apps.devices.plc_db100 import encode_value
+        scan = POINTS_BY_NAME['scan_complete']
+        self.assertEqual((scan.offset, scan.bit, scan.data_type), (22, 0, 'BOOL'))
+        plc = PLCAdapter(MemoryPLCTransport())
+        plc.write_point('product_barcode', 'OLD')
+        plc.read_listener_snapshot()  # Establish low baseline.
+        plc.write_point('scan_complete', True)
+        original_read = plc.transport.read
+
+        def read(db, offset, size):
+            data = original_read(db, offset, size)
+            if (offset, size) == (0, 70):
+                plc.transport.write(db, 0, encode_value(POINTS_BY_NAME['product_barcode'], 'ACTUAL'))
+            return data
+
+        with patch.object(plc.transport, 'read', side_effect=read) as reads:
+            snapshot = plc.read_listener_snapshot()
+        self.assertEqual([call.args for call in reads.call_args_list], [(2, 0, 70), (2, 0, 22)])
+        self.assertEqual(snapshot['product_barcode'], 'ACTUAL')
+        self.assertTrue(snapshot['scan_complete'])
+        with patch.object(plc.transport, 'read', wraps=original_read) as reads:
+            plc.read_listener_snapshot()
+        reads.assert_called_once_with(2, 0, 70)
+
+    def test_failed_post_edge_read_is_retried(self):
+        plc = PLCAdapter(MemoryPLCTransport())
+        plc.read_listener_snapshot()
+        plc.write_point('product_barcode', 'PROD001')
+        plc.write_point('scan_complete', True)
+        block = bytes(plc.transport.buffer[:70])
+        with patch.object(plc.transport, 'read', side_effect=[block, b'']):
+            with self.assertRaises(ValueError):
+                plc.read_listener_snapshot()
+        with patch.object(plc.transport, 'read', wraps=plc.transport.read) as reads:
+            self.assertEqual(plc.read_listener_snapshot()['product_barcode'], 'PROD001')
+        self.assertEqual(reads.call_count, 2)
 
     def test_inactive_feedback_points_cannot_be_written(self):
         plc = PLCAdapter(MemoryPLCTransport())
@@ -228,12 +310,63 @@ class WorkflowTests(TestCase):
             self.plc.write_point(name, value)
         return self.service._poll_once_owned()[0]
 
+    def test_same_code_can_upload_again_to_same_and_different_rack(self):
+        self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        with patch.object(self.mes, 'upload_product_barcode', wraps=self.mes.upload_product_barcode) as upload:
+            for signal in ('rack_working', 'rack_working', 'rack_working_2'):
+                self.poll(scan_complete=False, rack_working=False, rack_working_2=False)
+                self.poll(scan_complete=True, **{signal: True})
+                self.poll()
+            self.assertEqual([call.args[:2] for call in upload.call_args_list],
+                             [('PROD001', 'RACK001'), ('PROD001', 'RACK001'), ('PROD001', 'RACK002')])
+        self.assertEqual(Product.objects.count(), 1)
+        self.assertEqual(Product.objects.get().rack.rack_code, 'RACK002')
+
+    def test_buffered_same_code_scans_do_not_reuse_previous_mes_response(self):
+        from apps.mes.models import MesRecord
+        from apps.core.constants import MesAction
+        self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        self.service._input_samples = [
+            sample(scan_complete=True, rack_working=True), sample(),
+            sample(scan_complete=True, rack_working=True),
+        ]
+        with patch.object(self.mes, 'upload_product_barcode', wraps=self.mes.upload_product_barcode) as upload:
+            self.service._dispatch(self.service.active_cycle(), self.service._input_samples[-1])
+        self.assertEqual(upload.call_count, 2)
+        responses = list(MesRecord.objects.filter(action=MesAction.UPLOAD_PRODUCT_BARCODE)
+                         .values_list('response_payload', flat=True))
+        self.assertEqual(len(responses), 2)
+        self.assertNotEqual(responses[0]['trace_id'], responses[1]['trace_id'])
+
+    def test_new_scan_retries_same_code_after_failed_mes_upload(self):
+        self.poll(rack_barcode='RACK001', product_barcode='PROD001')
+        client = self.mes.client
+        with patch.object(client, 'upload_product_barcode',
+                          side_effect=[{'success': False, 'error': 'test'}, {'success': True}]) as upload:
+            self.poll(scan_complete=True, rack_working=True)
+            self.poll(scan_complete=False, rack_working=False)
+            self.poll(scan_complete=True, rack_working=True)
+        self.assertEqual(upload.call_count, 2)
+
+    def test_pending_upload_and_second_identical_scan_remain_separate(self):
+        from apps.mes.remote_client import RemotePending
+        self.poll(rack_barcode='RACK001', product_barcode='PROD001')
+        with patch.object(self.service, '_product_trigger', side_effect=RemotePending):
+            self.poll(scan_complete=True, rack_working=True)
+            self.poll(scan_complete=False, rack_working=False)
+            cycle = self.poll(scan_complete=True, rack_working=True)
+        jobs = [job for job in cycle.io_state['listener_queue'] if job['trigger'] == 'mark_trigger']
+        self.assertEqual(len(jobs), 2)
+        self.assertNotEqual(jobs[0]['trace_id'], jobs[1]['trace_id'])
+
     def test_alternating_products_bind_to_the_correct_rack(self):
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
         self.assertFalse(Product.objects.exists())
+        self.poll(scan_complete=True)
         self.poll(rack_working=True)
         self.assertEqual(Product.objects.get(product_code='PROD001').rack.rack_code, 'RACK001')
-        self.poll(rack_working=False, product_barcode='PROD002')
+        self.poll(rack_working=False, scan_complete=False, product_barcode='PROD002')
+        self.poll(scan_complete=True)
         self.poll(rack_working_2=True)
         self.assertEqual(Product.objects.get(product_code='PROD002').rack.rack_code, 'RACK002')
         self.poll(rack_working_2=True)
@@ -249,6 +382,7 @@ class WorkflowTests(TestCase):
 
     def test_noread_never_creates_product_or_sends_binding(self):
         self.poll(rack_barcode='RACK001', rack_barcode_2='NoRead', product_barcode='PROD001')
+        self.poll(scan_complete=True)
         with patch.object(self.mes, 'upload_product_barcode') as upload:
             self.poll(rack_working_2=True)
             upload.assert_not_called()
@@ -266,13 +400,14 @@ class WorkflowTests(TestCase):
         self.service.vision.calculate_position_offsets.return_value = dict(zip(axes, (1, 2, 3, 4, 5, 6)))
         self.service.vision.inspect_foam.return_value = (True, None)
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        self.poll(scan_complete=True)
         with patch.object(self.plc, 'write_point', wraps=self.plc.write_point) as write:
             self.poll(position_trigger=True, foam_trigger=True, rack_working=True, boxing_trigger=True)
         writes = [call.args[0] for call in write.call_args_list if POINTS_BY_NAME[call.args[0]].direction == 'OUT']
         self.assertEqual(set(writes), {'layer_delta_' + axis for axis in axes})
         for axis, value in zip(axes, (1, 2, 3, 4, 5, 6)):
             self.assertEqual(self.plc.read_point('layer_delta_' + axis), value)
-        self.assertEqual(self.plc.read_listener_snapshot(), sample(position_trigger=True,
+        self.assertEqual(self.plc.read_listener_snapshot(), sample(position_trigger=True, scan_complete=True,
                                                                 rack_working=True, boxing_trigger=True))
 
     def test_invalid_rack_read_then_original_does_not_repeat_mes_query(self):
@@ -286,6 +421,7 @@ class WorkflowTests(TestCase):
 
     def test_repeated_edges_never_repeat_product_upload(self):
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        self.poll(scan_complete=True)
         with patch.object(self.mes, 'upload_product_barcode', wraps=self.mes.upload_product_barcode) as upload:
             self.poll(rack_working=True)
             self.poll(rack_working=False, product_barcode='NoRead')
@@ -293,7 +429,8 @@ class WorkflowTests(TestCase):
             self.poll(rack_working_2=False)
             self.poll(rack_working=True)
             self.assertEqual(upload.call_count, 1)
-            self.poll(rack_working=False, product_barcode='PROD002')
+            self.poll(rack_working=False, scan_complete=False, product_barcode='PROD002')
+            self.poll(scan_complete=True)
             self.poll(rack_working_2=True)
             self.assertEqual(upload.call_count, 2)
         self.assertEqual(Product.objects.get(product_code='PROD001').rack.rack_code, 'RACK001')
@@ -302,6 +439,7 @@ class WorkflowTests(TestCase):
     def test_waiting_upload_does_not_enqueue_duplicate_product(self):
         from apps.mes.remote_client import RemotePending
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        self.poll(scan_complete=True)
         with patch.object(self.service, '_product_trigger', side_effect=RemotePending):
             self.poll(rack_working=True)
             self.poll(rack_working=False)
@@ -312,6 +450,7 @@ class WorkflowTests(TestCase):
 
     def test_failed_upload_not_automatically_resubmitted_for_unchanged_code(self):
         self.poll(rack_barcode='RACK001', product_barcode='PROD001')
+        self.poll(scan_complete=True)
         with patch.object(self.mes, 'upload_product_barcode', return_value={'success': False, 'error': 'test failure'}) as upload:
             self.poll(rack_working=True)
             self.poll(rack_working=False)

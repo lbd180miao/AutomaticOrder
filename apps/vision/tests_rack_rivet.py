@@ -235,7 +235,7 @@ class RivetRecipeContractTests(TestCase):
             self.assertEqual(self.client.post(url).status_code,410)
         self.assertTrue(VisionRecipe.objects.filter(pk=original.pk).exists())
         page=self.client.get('/vision/recipes/')
-        self.assertContains(page,'3D 铆钉配方管理')
+        self.assertContains(page,'视觉配方管理')
         self.assertNotContains(page,'泡棉检测配方')
         self.assertNotContains(self.client.get('/vision/foam-inspector/?legacy=1'),'单图 / 原配方示教')
 

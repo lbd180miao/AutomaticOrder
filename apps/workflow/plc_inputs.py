@@ -1,7 +1,8 @@
 """Snapshot-based routing for two alternating racks; input bits are PLC-owned."""
 from django.utils import timezone
+from uuid import uuid4
 
-TRIGGERS = ('position_trigger', 'boxing_trigger',
+TRIGGERS = ('scan_complete', 'position_trigger', 'boxing_trigger',
             'boxing_trigger_2', 'rack_working', 'rack_working_2')
 
 
@@ -11,6 +12,11 @@ def valid_barcode(value):
 
 def collect_events(observed, samples, *, initialize=False):
     events, messages = [], []
+    if 'scan_complete' not in observed:
+        # A pending value from the old string-change contract is not a scan event.
+        observed['product_pending'] = False
+        observed.pop('product_scan_at', None)
+        observed.pop('product_scan_id', None)
     if initialize:
         for name in TRIGGERS:
             observed[name] = bool(samples[0].get(name))
@@ -26,16 +32,23 @@ def collect_events(observed, samples, *, initialize=False):
                                    'data': {'rack_barcode': code, 'rack_slot': slot,
                                             'rack_round': observed[field + '_round']}})
                 messages.append(('rack', f'AGV 从 PLC 读到料框{slot}码：{code or "空"}；有效新码进入 MES 查询队列'))
-        product = str(sample.get('product_barcode') or '').strip()
-        if valid_barcode(product) and product != observed.get('product_barcode'):
+        if sample.get('scan_complete') and observed.get('scan_complete') is False:
+            product = str(sample.get('product_barcode') or '').strip()
             observed['product_barcode'] = product
-            observed['product_pending'] = True
+            observed['product_scan_at'] = now
+            observed['product_scan_id'] = uuid4().hex
+            observed['product_pending'] = valid_barcode(product)
+            messages.append(('mes', f'扫码完成 22.0 0→1，读取本次产品条码：{product or "空"}'
+                             + ('；等待料箱工作信号' if valid_barcode(product) else '；无效条码，等待重新扫码')))
+        product = observed.get('product_barcode', '')
         simultaneous_work = all(sample.get(name) and observed.get(name) is False
                                 for name in ('rack_working', 'rack_working_2'))
         for name in TRIGGERS:
             value = bool(sample.get(name))
             rising = value and observed.get(name) is False
             observed[name] = value
+            if name == 'scan_complete':
+                continue
             if not rising:
                 continue
             data = {}
@@ -50,12 +63,14 @@ def collect_events(observed, samples, *, initialize=False):
                         messages.append(('mes', '[报警] 两个料箱工作信号同时上升，无法唯一确定产品归属；本次不绑定，请复位后重新触发'))
                         continue
                     if not valid_barcode(product) or not valid_barcode(data['rack_barcode']):
-                        messages.append(('mes', f'{name}：当前产品码或对应料框码无效，保留有效码记录，等待重触发'))
+                        messages.append(('mes', f'{name}：本次扫码产品码或对应料框码无效，等待有效扫码及工作信号重触发'))
                         continue
                     if not observed.get('product_pending', False):
-                        messages.append(('mes', f'{name}：产品条码未变化且已受理，跳过重复绑定：{product}'))
+                        messages.append(('mes', f'{name}：没有新的扫码完成上升沿或本次扫码已受理，跳过重复绑定：{product}'))
                         continue
                     data['product_barcode'] = product
+                    data['product_scan_at'] = observed['product_scan_at']
+                    data['product_scan_id'] = observed['product_scan_id']
                     # Consume at durable queue acceptance, not HTTP completion: a
                     # second edge must not enqueue the same pending/failed upload.
                     observed['product_pending'] = False

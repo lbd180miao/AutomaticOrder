@@ -126,11 +126,14 @@ class PLCAdapter(BaseDeviceAdapter):
     def __init__(self, transport=None, *, address='', rack=0, slot=1, tcp_port=102, heartbeat_interval=1):
         self.transport = transport or Snap7Transport(address, rack, slot, tcp_port)
         self.heartbeat_interval = 0.5  # Fixed half-period, including legacy DB settings.
+        self._scan_complete = None
 
     def connect(self):
+        self._scan_complete = None
         return self.transport.connect()
 
     def disconnect(self):
+        self._scan_complete = None
         self.transport.disconnect()
         return True
 
@@ -154,7 +157,7 @@ class PLCAdapter(BaseDeviceAdapter):
             self.connect()
 
     def read_point(self, name):
-        from apps.devices.plc_io import plc_io
+        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
         point = POINTS_BY_NAME[name]
         with plc_io(self.transport):
             self._ensure_connected()
@@ -162,7 +165,7 @@ class PLCAdapter(BaseDeviceAdapter):
         return decode_value(point, data)
 
     def write_point(self, name, value):
-        from apps.devices.plc_io import plc_io
+        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
         point = POINTS_BY_NAME[name]
         self._check_output_overlap(point)
         data = encode_value(point, value)
@@ -191,7 +194,7 @@ class PLCAdapter(BaseDeviceAdapter):
                     '请核对 PLC 地址后再写回，禁止覆盖其他点位')
 
     def read_snapshot(self):
-        from apps.devices.plc_io import plc_io
+        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
         with plc_io(self.transport):
             self._ensure_connected()
             raw = self.transport.read(DB_NUMBER, 0, DB_SIZE)
@@ -202,27 +205,37 @@ class PLCAdapter(BaseDeviceAdapter):
         }
 
     def read_listener_snapshot(self):
-        """One contiguous read captures all nine inputs from the same PLC scan."""
-        from apps.devices.plc_io import plc_io
+        """Sample input levels, then read the barcode after a scan-complete edge."""
+        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
         with plc_io(self.transport):
             self._ensure_connected()
             raw = self.transport.read(DB_NUMBER, 0, 70)
-        if len(raw) != 70:
-            raise ConnectionError('PLC 九项读取长度不完整：DB2.DBB0～69')
-        return {
-            name: decode_value(point, raw[point.offset:point.offset + point.size])
-            for name, point in POINTS_BY_NAME.items() if point.direction == 'IN'
-        }
+            if len(raw) != 70:
+                raise ConnectionError('PLC 输入读取长度不完整：DB2.DBB0～69')
+            scan = POINTS_BY_NAME['scan_complete']
+            complete = decode_value(scan, raw[scan.offset:scan.offset + scan.size])
+            if complete and self._scan_complete is False:
+                # Read the actual S7 STRING only after seeing DB2.DBX22.0 rise.
+                # Keep it in this sample so delayed MES work cannot read a later code.
+                product = POINTS_BY_NAME['product_barcode']
+                barcode = self.transport.read(DB_NUMBER, product.offset, product.size)
+                decode_value(product, barcode)  # Do not consume an edge on a failed read.
+                raw = barcode + raw[product.size:]
+            values = {
+                name: decode_value(point, raw[point.offset:point.offset + point.size])
+                for name, point in POINTS_BY_NAME.items() if point.direction == 'IN'
+            }
+            self._scan_complete = complete
+            return values
 
     def manual_debug(self, enabled=None):
-        from apps.devices.plc_io import plc_io
+        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
         point = POINTS_BY_NAME['heartbeat']
         with plc_io(self.transport) as handle:
             if handle is None:
                 paused = getattr(self.transport, '_heartbeat_paused', False)
             else:
-                handle.seek(1)
-                paused = handle.read() == b'paused'
+                paused = read_shared_state(handle) == b'paused'
             if enabled is None:
                 return paused
             if enabled:
@@ -234,14 +247,12 @@ class PLCAdapter(BaseDeviceAdapter):
             if handle is None:
                 self.transport._heartbeat_paused = enabled
             elif paused != enabled:
-                handle.seek(1)
-                handle.write(b'paused' if enabled else b'')
-                handle.truncate()
+                write_shared_state(handle, b'paused' if enabled else b'')
             return enabled
 
     def tick_heartbeat(self):
         """Toggle DB2.DBX70.0 every 0.5s, shared across local channels."""
-        from apps.devices.plc_io import plc_io
+        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
         if 'heartbeat' not in POINTS_BY_NAME:
             return False
         point = POINTS_BY_NAME['heartbeat']
@@ -254,11 +265,10 @@ class PLCAdapter(BaseDeviceAdapter):
                     return False
                 previous = getattr(self.transport, '_heartbeat_at', None)
             else:
-                handle.seek(1)
-                saved = handle.read().strip()
+                saved = read_shared_state(handle)
                 if saved == b'paused':
                     return False
-                previous = float(saved) if saved else None
+                previous = read_timestamp(saved)
             data = bytearray(self.transport.read(DB_NUMBER, point.offset, 1))
             if (previous is None or now < previous
                     or now - previous >= self.heartbeat_interval):
@@ -267,10 +277,7 @@ class PLCAdapter(BaseDeviceAdapter):
                 if handle is None:
                     self.transport._heartbeat_at = now
                 else:
-                    handle.seek(1)
-                    handle.write(str(now).encode('ascii'))
-                    handle.truncate()
-                    handle.flush()
+                    write_shared_state(handle, str(now).encode('ascii'))
             return decode_value(point, data)
 
     @contextmanager

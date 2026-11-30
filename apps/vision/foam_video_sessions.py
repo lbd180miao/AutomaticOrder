@@ -9,6 +9,7 @@ import cv2
 from django.conf import settings
 
 from .algorithms.foam_stream import FoamStreamInspector, annotate
+from .foam_selection import current_selection, debug_selection
 
 
 def profile_path():
@@ -34,7 +35,8 @@ def encode_preview(frame, result=None):
 
 
 class VideoSession:
-    def __init__(self, path, *, owned=False, owner=''):
+    def __init__(self, path, *, owned=False, owner='', recipe_id=None):
+        self.recipe_id = recipe_id
         self.path, self.owned, self.owner = Path(path), owned, owner
         self.lock = threading.Lock()
         self.capture = cv2.VideoCapture(str(path))
@@ -46,7 +48,8 @@ class VideoSession:
             width, height = self.capture.get(3), self.capture.get(4)
             if width*height > 40_000_000 or self.total/self.fps > 3600:
                 raise ValueError('调试视频限制为 4000 万像素、60 分钟以内')
-            self.detector = FoamStreamInspector(profile_path())
+            self.selection = debug_selection(recipe_id) if recipe_id not in (None, '') else current_selection()
+            self.detector = FoamStreamInspector(profile_path(), foam_color=self.selection['foam_color'])
         except Exception:
             self.capture.release()
             raise
@@ -56,13 +59,19 @@ class VideoSession:
 
     def metadata(self):
         return {'fps':self.fps,'frames':self.total,'duration':self.total/self.fps,
-                'filename':self.path.name,'plc_enabled':False}
+                'filename':self.path.name,'plc_enabled':False, **self.selection}
 
-    def next(self, seek=None):
+    def next(self, seek=None, **options):
         with self.lock:
             if self.closed:
                 raise ValueError('视频会话已关闭，请重新导入')
             self.touched = time.monotonic()
+            recipe_id = options.get('recipe_id', self.recipe_id)
+            selection = debug_selection(recipe_id) if recipe_id not in (None, '') else current_selection()
+            if selection != self.selection:
+                self.detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
+                self.selection = selection
+            self.recipe_id = recipe_id
             if seek is not None:
                 if isinstance(seek, bool) or not isinstance(seek, int):
                     raise ValueError('跳转帧号必须为整数')
@@ -79,6 +88,7 @@ class VideoSession:
                     raise ValueError(f'视频在第 {self.index} 帧解码失败')
                 return {'ended':True,'frame_id':self.index}
             result = self.detector.process(frame, timestamp=self.index/self.fps, frame_id=self.index)
+            result.update(self.selection)
             self.index += 1
             return {'ended':False,'result':result,'image':encode_preview(frame,result),
                     'progress':self.index/self.total,'plc_enabled':False}
@@ -95,14 +105,14 @@ _sessions = {}
 _lock = threading.Lock()
 
 
-def create(path, *, owned=False, owner=''):
+def create(path, *, owned=False, owner='', recipe_id=None):
     with _lock:
         expired = [key for key,s in _sessions.items() if time.monotonic()-s.touched > 900]
         for key in expired:
             _sessions.pop(key).close()
         if len(_sessions) >= 4:
             raise ValueError('同时最多打开 4 个视频，请先关闭其他视频')
-        session = VideoSession(path, owned=owned, owner=owner)
+        session = VideoSession(path, owned=owned, owner=owner, recipe_id=recipe_id)
         token = uuid.uuid4().hex
         _sessions[token] = session
         return token, session.metadata()

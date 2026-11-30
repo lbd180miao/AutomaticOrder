@@ -1,0 +1,214 @@
+
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>设备状态 - AutomaticBoxing</title>
+  <link rel="stylesheet" href="/static/css/app.css?v=20261115-settings">
+  <link rel="stylesheet" href="/static/devices/status.css?v=inspection-history-15">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">AutomaticBoxing</div>
+    <nav class="main-nav" aria-label="主导航">
+      
+      <a href="/devices/status/" class="">检测</a>
+      <a href="/vision/tasks/" class="">视觉</a>
+      <a href="/mes/records/" class="">MES</a>
+      <a href="/vision/history/" class="">视觉历史记录</a>
+      
+    </nav>
+    <div class="topbar-status" aria-label="系统状态">
+      <time class="topbar-clock" id="system-clock" aria-label="系统时间"></time>
+      <a href="/devices/settings/" class="settings-button" aria-label="设备设置" title="设备设置">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.5 3h5l.6 2.5 2 1.2 2.5-.7 2.5 4.3-1.9 1.7v2l1.9 1.7-2.5 4.3-2.5-.7-2 1.2-.6 2.5h-5l-.6-2.5-2-1.2-2.5.7L1.9 15.7 3.8 14v-2l-1.9-1.7L4.4 6l2.5.7 2-1.2L9.5 3Z" transform="translate(0 -1) scale(1 .96)"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </a>
+    </div>
+  </header>
+  <main class="page device-overview inspection-page">
+    
+    
+<input type="hidden" name="csrfmiddlewaretoken" value="test">
+<section aria-label="检测结果">
+  <div class="inspection-grid" id="latest-inspections">
+<article class="inspection-card" data-inspection="rack">
+  <header><h2>3D 料架定位</h2></header>
+  
+  <div class="inspection-picture rack-picture"><span>等待首次定位</span></div>
+  <footer><details class="inspection-details"><summary>查看详情</summary><p>暂无检测数据</p></details>
+  </footer>
+</article>
+
+
+<article class="inspection-card" data-inspection="foam" id="device-foam-live" data-url="/vision/api/foam/stream/live/" data-control="/vision/api/foam/stream/live/control/">
+  <header class="foam-live-heading"><h2>2D 泡棉连续检测</h2><strong class="inspection-verdict" data-foam="verdict" hidden></strong></header>
+  <div class="inspection-picture foam-live-picture">
+    <img data-foam="image" hidden alt="2D 相机实时泡棉检测画面">
+    <span data-foam="empty">暂无相机画面</span>
+  </div>
+  <footer>
+    <details class="inspection-details" data-foam="details">
+    <summary>查看详情</summary>
+    <p data-foam="no-data">暂无检测数据</p>
+    <p class="foam-live-state" data-foam="connection" role="status"></p>
+    <div class="foam-live-sides" data-foam="sides" hidden><span>左侧 <strong data-foam="left">未确认</strong></span><span>右侧 <strong data-foam="right">未确认</strong></span></div>
+    <p data-foam="detail">连续采集、实时检测，不等待 PLC 触发。</p>
+    <small data-foam="metrics">暂无有效帧</small>
+    <small>DB2.DBX68.4 已停用 · 泡棉结果不回写 PLC</small>
+    <div class="foam-live-actions">
+      <a href="/vision/foam-inspector/" class="btn btn-secondary">连续检测工作台</a>
+      <button type="button" class="btn btn-secondary" data-foam="reset">开始新一轮检测</button>
+    </div>
+    <p data-foam="error" class="foam-live-error" role="alert" hidden></p>
+    </details>
+  </footer>
+</article>
+
+
+
+<aside class="inspection-card inspection-status" id="inspection-status" aria-labelledby="status-panel-title" data-url="/devices/api/health/?view=inspection">
+  <header><h2 id="status-panel-title">状态</h2></header>
+  <div class="inspection-status-body">
+    <ul class="inspection-device-list">
+      <li data-device="plc"><span>PLC</span><strong class="connection-state" data-state="checking">检测中</strong></li>
+      <li data-device="rvc"><span>RVC 3D 相机</span><strong class="connection-state" data-state="checking">检测中</strong></li>
+      <li data-device="hik"><span>海康 2D 相机</span><strong class="connection-state" data-state="checking">检测中</strong></li>
+      <li data-device="external"><span>外部电脑</span><strong class="connection-state" data-state="checking">检测中</strong></li>
+    </ul>
+    <dl class="inspection-plc-values">
+      <div><dt>产品条码</dt><dd data-point="product_barcode">—</dd></div>
+      <div title="DB2.DBX22.0 · Bool；False → True 时读取本次产品条码"><dt>扫码完成（22.0）</dt><dd data-point="scan_complete">—</dd></div>
+      <div><dt>料框码 1</dt><dd data-point="rack_barcode">—</dd></div>
+      <div><dt>料框码 2</dt><dd data-point="rack_barcode_2">—</dd></div>
+      <div><dt>料箱 1 工作中</dt><dd data-point="rack_working">—</dd></div>
+      <div><dt>料箱 2 工作中</dt><dd data-point="rack_working_2">—</dd></div>
+    </dl>
+  </div>
+</aside>
+
+<section class="inspection-card inspection-combined-log" data-inspection="log">
+  <header class="inspection-log-heading"><h2>日志记录</h2>
+<form method="get" class="inspection-log-filter">
+  <label>日期 <input type="date" name="log_date" value=""></label>
+  <label>范围 <select name="log_category">
+    <option value="">全部过程</option>
+    <option value="2d" >2D 状态变化</option>
+    <option value="2d-ng" >2D 不合格记录</option>
+    <option value="3d" >3D 定位</option>
+    <option value="plc" >PLC 回写</option>
+    <option value="mes" >MES</option>
+    <option value="communication" >内外电脑通信</option>
+    <option value="connection" >设备连接</option>
+    <option value="rack" >料框码</option>
+  </select></label>
+  <label>级别 <select name="log_level"><option value="">全部</option>
+    <option value="INFO" >消息</option>
+    <option value="WARN" >提醒</option>
+    <option value="ERROR" >异常</option>
+  </select></label>
+  <label>搜索 <input name="log_q" value="" maxlength="200" placeholder="输入料框码或关键字"></label>
+  <button type="submit">查询</button>
+  <span style="display:inline-flex;gap:10px;white-space:nowrap">
+    <a href="?">返回实时日志</a>
+    
+    
+  </span>
+</form>
+</header>
+<ol class="inspection-log">
+  <li>暂无日志记录</li>
+</ol>
+
+</section>
+
+
+</div>
+</section>
+<script src="/static/devices/foam_live_status.js?v=5" defer></script>
+<script src="/static/vision/js/rack_result_tables.js?v=rivet-display-8"></script>
+<script src="/static/devices/inspection_status.js?v=scan-complete-4" defer></script>
+<script>
+(() => {
+  const grid = document.getElementById('latest-inspections');
+  function renderResults(root = grid) {
+    const rackData = root.querySelector('#device-rack-result');
+    if (rackData) {
+      const data = JSON.parse(rackData.textContent);
+      const reference = data.reference?.measurement || data.result?.reference;
+      const points = [...(reference?.points || []), ...(data.result?.points || [])];
+      const names = points.some(point => point.name === 'P2') ? ['P1', 'P2'] : ['P1'];
+      window.rackResultTables.render(root.querySelector('#device-rack-summary'), data, reference, names);
+    }
+  }
+  renderResults();
+  function imageUnavailable(img) {
+    const label = document.createElement('span');
+    label.textContent = '本次记录暂无图片';
+    img.parentElement?.querySelector('.rack-overlay')?.remove();
+    img.replaceWith(label);
+  }
+  grid.addEventListener('error', event => {
+    if (event.target instanceof HTMLImageElement && !event.target.closest('[data-inspection=foam]')) imageUnavailable(event.target);
+  }, true);
+  grid.querySelectorAll('[data-inspection=rack] img').forEach(img => {
+    if (img.complete && !img.naturalWidth) imageUnavailable(img);
+  });
+  const previous = {};
+  grid.querySelectorAll('[data-inspection]').forEach(card => {
+    previous[card.dataset.inspection] = card.outerHTML;
+  });
+  async function refresh(kind) {
+    try {
+      if (kind === 'log' && grid.querySelector('.inspection-log-filter')?.contains(document.activeElement)) return;
+      const params = new URLSearchParams(kind === 'log' ? location.search : '');
+      params.set('section', kind);
+      const response = await fetch('?' + params, {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const fragment = document.createElement('template');
+      fragment.innerHTML = await response.text();
+      {
+        const selector = '[data-inspection="' + kind + '"]';
+        const card = fragment.content.querySelector(selector);
+        if (!card || card.outerHTML === previous[kind]) return;
+        const html = card.outerHTML;
+        const current = grid.querySelector(selector);
+        const details = card.querySelector('.inspection-details');
+        if (details) details.open = Boolean(current.querySelector('.inspection-details')?.open);
+        const logScroll = current.querySelector('.inspection-log');
+        const scrollTop = logScroll?.scrollTop || 0;
+        const scrollHeight = logScroll?.scrollHeight || 0;
+        current.replaceWith(card);
+        const nextLog = card.querySelector('.inspection-log');
+        if (nextLog && scrollTop > 0) nextLog.scrollTop = scrollTop + nextLog.scrollHeight - scrollHeight;
+        renderResults(card);
+        card.querySelectorAll('img').forEach(img => {
+          if (img.complete && !img.naturalWidth) imageUnavailable(img);
+        });
+        previous[kind] = html;
+      }
+    } catch (error) {
+      console.warn("检测记录刷新失败", error);
+    }
+  }
+  async function poll(kind) {
+    try {
+      if (!document.hidden) {
+        await refresh(kind);
+      }
+    } finally {
+      window.setTimeout(() => poll(kind), kind === 'rack' ? 250 : 1000);
+    }
+  }
+  ['rack', 'log'].forEach(kind => poll(kind));
+})();
+</script>
+
+  </main>
+  <script src="/static/js/app.js"></script>
+  
+</body>
+</html>

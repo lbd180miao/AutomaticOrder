@@ -1,5 +1,7 @@
 """Serialize S7 byte updates and heartbeat scheduling across local workers."""
 import hashlib
+import math
+import logging
 import errno
 import os
 import threading
@@ -11,6 +13,33 @@ from django.conf import settings
 
 
 _lock = threading.RLock()
+
+
+def read_shared_state(handle):
+    """Read local coordination metadata, tolerating legacy NUL padding."""
+    handle.seek(1)
+    return handle.read().strip(b' \t\r\n\x00')
+
+
+def read_timestamp(saved):
+    if not saved:
+        return None
+    try:
+        value = float(saved)
+        if math.isfinite(value) and value >= 0:
+            return value
+    except (ValueError, OverflowError):
+        pass
+    logging.getLogger(__name__).warning('PLC local timestamp is invalid; resetting scheduling metadata: %r', saved[:80])
+    return None
+
+
+def write_shared_state(handle, value):
+    """Replace payload under the endpoint lock; keep byte zero for locking."""
+    handle.seek(1)
+    handle.write(value)
+    handle.truncate(1 + len(value))
+    handle.flush()
 
 
 def _lock_windows(handle, timeout=15):
@@ -66,9 +95,7 @@ def plc_read_interval(transport):
     """Share a completion-based read gap across connections and processes."""
     from .plc_db100 import PLC_SCAN_INTERVAL
     with plc_io(transport, purpose='read') as handle:
-        handle.seek(1)
-        saved = handle.read().strip()
-        previous = float(saved) if saved else None
+        previous = read_timestamp(read_shared_state(handle))
         if previous is not None:
             elapsed = time.perf_counter() - previous
             if 0 <= elapsed < PLC_SCAN_INTERVAL:
@@ -77,7 +104,4 @@ def plc_read_interval(transport):
             yield
         finally:
             # Failed reads also consume a slot; retries cannot form a busy loop.
-            handle.seek(1)
-            handle.write(str(time.perf_counter()).encode('ascii'))
-            handle.truncate()
-            handle.flush()
+            write_shared_state(handle, str(time.perf_counter()).encode('ascii'))

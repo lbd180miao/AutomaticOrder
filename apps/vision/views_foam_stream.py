@@ -8,6 +8,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
 from . import foam_video_sessions as videos
+from .foam_selection import current_selection
 
 
 def owner(request):
@@ -18,11 +19,22 @@ def owner(request):
 
 @require_GET
 def configuration(request):
+    from .models import RackLocationRecipe
+    default_error = ''
+    try:
+        selection = current_selection()
+    except ValueError as exc:
+        selection = {'recipe_id': None, 'recipe_name': '未选择有效默认配方', 'foam_color': None}
+        default_error = str(exc)
     path = videos.profile_path()
     profile = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
     return JsonResponse({'success':True,'ready':profile is not None,
-        'profile_name':profile['name'] if profile else '',
-        'scope':profile.get('scope','') if profile else '请先配置正常泡棉标准模板',
+        'profile_name': selection['recipe_name'],
+        'scope': '手动调试使用顶部所选配方；自动运行使用配方管理页的默认视觉配方。',
+        'default_error': default_error,
+        'recipes': list(RackLocationRecipe.objects.filter(enabled=True).order_by('recipe_name').values(
+            'id', 'recipe_name', 'foam_color')),
+        **selection,
         'max_upload_mb':256,
         'plc_enabled':False,
         'auto_start':getattr(settings,'FOAM_STREAM_AUTO_START',False)})
@@ -47,7 +59,7 @@ def open_video(request):
                     output.write(chunk)
         else:
             raise ValueError('请导入视频文件')
-        token, metadata = videos.create(path,owned=owned,owner=owner(request))
+        token, metadata = videos.create(path,owned=owned,owner=owner(request), recipe_id=request.POST.get('recipe_id') or None)
         if request.FILES.get('video'):
             metadata['filename'] = Path(request.FILES['video'].name).name
         return JsonResponse({'success':True,'session':token,**metadata})
@@ -63,7 +75,8 @@ def video_frame(request, token):
         data = json.loads(request.body or '{}')
         if not isinstance(data, dict):
             raise ValueError('请求内容必须是 JSON 对象')
-        result = videos.get(token,owner(request)).next(data.get('seek'))
+        options = {'recipe_id': data['recipe_id']} if 'recipe_id' in data else {}
+        result = videos.get(token,owner(request)).next(data.get('seek'), **options)
         return JsonResponse({'success':True,**result})
     except (ValueError,OSError,KeyError) as exc:
         return JsonResponse({'success':False,'error':str(exc)},status=400)
@@ -84,7 +97,12 @@ def live_control(request):
             raise ValueError('请求内容必须是 JSON 对象')
         action = data.get('action')
         if action in ('start', 'enter_manual'):
-            runtime.set_manual(True)
+            if 'recipe_id' in data:
+                runtime.set_manual(True, recipe_id=data['recipe_id'])
+            else:
+                runtime.set_manual(True)
+        elif action == 'select_recipe':
+            runtime.select_debug_recipe(data.get('recipe_id'))
         elif action in ('stop', 'resume_auto'):
             runtime.set_manual(False)
         elif action == 'reset':

@@ -116,6 +116,8 @@ htmlcov/
 # This vendor file is the production detector, despite its upstream name.
 !apps/vision/algorithms/rivet_vendor/rivet_test.py
 !apps/vision/tests_foam_stream.py
+!apps/vision/tests_visual_recipe_color.py
+/backups/before-visual-color-*.sqlite3
 !apps/vision/tests_audit_regressions.py
 !apps/production/tests_audit_fixes.py
 /foam_ng.sqlite3*

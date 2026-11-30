@@ -1,0 +1,121 @@
+[
+  {
+    "case": "missing_recipe_id",
+    "http": 200,
+    "saved_default": null
+  },
+  {
+    "case": "select_after_startup_failure",
+    "threads": 0,
+    "running": false,
+    "error": "连续泡棉检测启动失败：未选择有效的默认视觉配方，请在配方管理页选择后再自动运行"
+  },
+  {
+    "case": "exit_manual_while_camera_unavailable",
+    "manual_after": true,
+    "error": "camera unavailable"
+  },
+  {
+    "case": "exit_stopped_manual_without_default",
+    "manual_after": true,
+    "error": "未选择有效的默认视觉配方，请在配方管理页选择后再自动运行"
+  },
+  {
+    "case": "malformed_debug_recipe",
+    "http": 400
+  },
+  {
+    "case": "malformed_debug_recipe",
+    "http": 400
+  },
+  {
+    "case": "page",
+    "url": "/",
+    "http": 302
+  },
+  {
+    "case": "page",
+    "url": "/devices/status/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/settings/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/plc-config/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/plc-debug/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/plc-mappings/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/alarm-records/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/tasks/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/recipes/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/foam-inspector/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/rack-locator/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/hand-eye/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/history/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/mes/communication/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/mes/records/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/mes/recipe-check/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/production/products/",
+    "http": 302
+  },
+  {
+    "case": "page",
+    "url": "/production/racks/",
+    "http": 302
+  }
+]

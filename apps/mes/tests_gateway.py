@@ -87,11 +87,13 @@ class OutboxTests(TestCase):
         plc = Mock()
         plc.read_point.return_value = False
         plc.tick_heartbeat.return_value = True
-        sample = {'rack_working': False, 'product_barcode': 'PROD001', 'rack_barcode': 'RACK001'}
+        sample = {'scan_complete': False, 'rack_working': False,
+                  'product_barcode': 'PROD001', 'rack_barcode': 'RACK001'}
         plc.read_listener_snapshot.side_effect = lambda: dict(sample)
         service = StationWorkflowService(plc=plc, mes_service=MesService(remote_client.RemoteMesClient()),
                                          device_service=Mock())
         service._poll_once_owned()  # establish the low baseline
+        sample['scan_complete'] = True
         sample['rack_working'] = True
         for _ in range(2):
             _, changed = service._poll_once_owned()
@@ -112,3 +114,11 @@ class OutboxTests(TestCase):
         sample['rack_working'] = True
         service._poll_once_owned()
         self.assertEqual(len(remote_client.rows()), 1)
+        sample.update(scan_complete=False, rack_working=False)
+        service._poll_once_owned()
+        sample.update(scan_complete=True, rack_working=True)
+        service._poll_once_owned()
+        tasks = remote_client.rows()
+        self.assertEqual(len(tasks), 2)
+        self.assertEqual({json.loads(task['payload'])['product_code'] for task in tasks}, {'PROD001'})
+        self.assertEqual(len({json.loads(task['payload'])['_input_request'] for task in tasks}), 2)

@@ -28,7 +28,7 @@
         point?.status||m?.status||'未示教'];
     });
     const relative=names.filter(n=>n!=='P3').map((name,i)=>[`${name} − P3`,xyz(summary.relative_vectors?.[i]),i===0?'A':'B']);
-    return `<p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'标准模板已就绪':esc((summary.issues||['待示教']).join('；'))}</p>
+    return `<h3>2D 泡棉倒伏检测</h3><p>泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 视频流连续检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'标准模板已就绪':esc((summary.issues||['待示教']).join('；'))}</p>
       <h3>铆钉标准模板 · 相机坐标系</h3>${table(['铆钉','ROI x / y / 宽 / 高（px）','标准 X / Y / Z（mm）','检测分（非概率）','有效点 / 采样点','状态'],rows)}
       <h3>相机坐标系标准相对向量</h3>${table(['参照关系','相对 X / Y / Z（mm）','PLC 机器人补偿组'],relative)}
       <p class="rp-note">算法：${esc(summary.version||'待建立铆钉模板')} · 图像尺寸：${esc(summary.image_size?.join(' × ')||'—')} · 保存时间：${esc(summary.taught_at||'—')}<br>模板拍照姿态：${summary.robot_transform_context?'已保存':'未保存，发送 PLC 前需有效手眼标定与拍照姿态'}<br>补偿限值：X ±${num(recipe.max_offset_x)} / Y ±${num(recipe.max_offset_y)} / Z ±${num(recipe.max_offset_z)} mm</p>`;
@@ -37,7 +37,7 @@
     const query=$('search').value.trim().toLowerCase(),open=new Set([...$('list').querySelectorAll('details[open]')].map(e=>e.dataset.id));
     const shown=recipes.filter(r=>`${r.recipe_name} ${r.rack_type}`.toLowerCase().includes(query));
     $('list').innerHTML=shown.map(r=>`<details class="rp-card ${r.enabled?'':'rp-disabled'}" data-id="${r.id}" ${open.has(String(r.id))?'open':''}>
-      <summary><strong class="rp-name">${esc(r.recipe_name)}</strong><span class="rp-layer">${r.layer_count} 层料架配方</span><span class="rp-badge">料架号：${esc(r.rack_type||'未设置')}</span>
+      <summary><strong class="rp-name">${esc(r.recipe_name)}</strong><span class="rp-layer">${r.layer_count} 层料架配方</span><span class="rp-badge">泡棉：${r.foam_color==='white'?'白色':'灰色'}</span><span class="rp-badge">料架号：${esc(r.rack_type||'未设置')}</span>
       <span class="rp-status ${r.enabled?'enabled':''}">${r.enabled?'✔ 已启用':'✕ 已禁用'}</span><span class="rp-template ${r.rivet_template?.ready?'rp-ready':'rp-missing'}">${r.rivet_template?.ready?'模板就绪':'需示教'}</span>
       <div class="rp-actions rp-row-actions"><button type="button" data-action="edit" data-id="${r.id}">编辑配方 / 限值</button><button type="button" data-action="copy" data-id="${r.id}">增加（复制）</button><button type="button" data-action="export" data-id="${r.id}">导出 JSON</button><button type="button" data-action="delete" data-id="${r.id}">删除</button></div></summary>
       <div class="rp-body">${details(r)}<div class="rp-actions"><a class="btn btn-primary" href="${root.dataset.workbench}?recipe_id=${r.id}">进入 3D 工作台 · 示教 / 检测</a></div></div></details>`).join('')||'<div class="rp-empty">暂无匹配配方，请新增配方。</div>';
@@ -51,10 +51,10 @@
   }
   function edit(recipe=null,copy=false){
     editId=copy?null:recipe?.id;copyId=copy?recipe.id:null;$('form').reset();
-    const values={recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,...recipe};
+    const values={foam_color:'gray',recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,...recipe};
     if(copy)values.recipe_name+=' - 副本';
     for(const el of $('form').elements)if(el.name&&values[el.name]!==undefined)el.value=String(values[el.name]);
-    $('title').textContent=copy?'复制铆钉配方':recipe?'编辑铆钉配方':'新增铆钉配方';$('dialog').showModal();
+    $('title').textContent=copy?'复制视觉配方':recipe?'编辑视觉配方':'新增视觉配方';$('dialog').showModal();
   }
   $('create').onclick=()=>edit();$('cancel').onclick=()=>$('dialog').close();$('search').oninput=render;
   $('form').onsubmit=async e=>{
@@ -63,10 +63,10 @@
     if(body.layer_no>body.layer_count){note('检测层号不能超过料架层数',true);return;}
     body.enabled=body.enabled==='true';if(editId)body.id=editId;if(copyId)body.source_recipe_id=copyId;
     $('save').disabled=true;
-    try{await request(api,body,editId?'PATCH':'POST');$('dialog').close();await load();note('配方已保存。修改层数或 ROI 后请重新示教标准模板。');
+    try{await request(api,body,editId?'PATCH':'POST');$('dialog').close();await load();note('配方已保存。修改 3D 层数或 ROI 后请重新示教 3D 标准模板。');
     }catch(error){note(error.message,true);}finally{$('save').disabled=false;}
   };
-  $('default').onchange=async()=>{try{await request(defaults,{kind:'rack',recipe_id:Number($('default').value)},'POST');note('PLC 默认 3D 配方已更新');}catch(e){note(e.message,true);await load();}};
+  $('default').onchange=async()=>{try{await request(defaults,{kind:'rack',recipe_id:$('default').value?Number($('default').value):null},'POST');note($('default').value?'默认视觉配方已更新，2D 视频流将自动切换并重新确认':'默认视觉配方已清空，自动视觉检测等待选择有效配方');}catch(e){note(e.message,true);await load();}};
   $('list').onclick=async event=>{
     const button=event.target.closest('[data-action]');if(!button)return;
     event.preventDefault();

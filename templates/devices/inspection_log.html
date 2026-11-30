@@ -18,12 +18,14 @@
     <option value="ERROR" {% if log_level == 'ERROR' %}selected{% endif %}>异常</option>
   </select></label>
   <label>搜索 <input name="log_q" value="{{ log_q }}" maxlength="200" placeholder="输入料框码或关键字"></label>
-  <button type="submit">查询</button> <a href="?">返回实时日志</a>
+  <button type="submit">查询</button>
+  <span style="display:inline-flex;gap:10px;white-space:nowrap">
+    <a href="?">返回实时日志</a>
+    {% if log_next %}<a href="{{ log_next }}">下一页</a>{% endif %}
+    {% if log_previous %}<a href="{{ log_previous }}">上一页</a>{% endif %}
+  </span>
 </form>
 </header>
-{% if log_previous or log_next %}<p>
-{% if log_previous %}<a href="{{ log_previous }}">上一页</a>{% endif %}
-{% if log_next %}<a href="{{ log_next }}">下一页</a>{% endif %}</p>{% endif %}
 <ol class="inspection-log">
   {% for timestamp, level, source, message, trace_id, event_code in entries %}
     <li><time>{{ timestamp|date:"Y-m-d H:i:s" }}</time> <b class="level-{{ level }}">{% if level == 'ERROR' %}异常{% elif level == 'WARN' %}提醒{% else %}消息{% endif %}</b> · {{ source }} · {{ message }}</li>

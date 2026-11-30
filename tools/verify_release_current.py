@@ -15,17 +15,23 @@ def signature(code):
 
 
 report = {}
-for role in ('AGVControl', 'ExternalControl'):
+for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
     archive = CArchiveReader(str(folder / (role + '.exe'))).open_embedded_archive('PYZ.pyz')
-    modules = ('apps.vision.foam_live', 'apps.vision.foam_ng_log', 'apps.vision.algorithms.foam_stream',
+    modules = ('apps.vision.foam_selection', 'apps.vision.plc_defaults', 'apps.vision.views_foam_stream',
+               'apps.vision.foam_video_sessions', 'apps.vision.views', 'apps.vision.models', 'apps.vision.foam_live', 'apps.vision.foam_ng_log', 'apps.vision.algorithms.foam_stream',
                'apps.workflow.station_service', 'apps.workflow.plc_inputs', 'apps.devices.views',
+               'apps.devices.adapters.plc', 'apps.devices.plc_db100', 'apps.devices.plc_io',
                'apps.devices.inspection_events', 'apps.devices.plc_position_debug', 'deployment')
     for module in modules:
         code = archive.extract(module)
         source = ROOT / (module.replace('.', '/') + '.py')
         assert signature(code) == signature(compile(source.read_text(encoding='utf-8'), code.co_filename, 'exec')), module
     for relative in ('static/devices/foam_live_status.js', 'static/vision/js/foam_stream.js',
+                     'static/devices/inspection_status.js', 'staticfiles/devices/inspection_status.js',
+                     'static/vision/js/rivet_recipes.js', 'static/vision/foam_stream.css',
+                     'templates/vision/recipe_management.html', 'templates/vision/foam_stream_workbench.html',
+                     'templates/devices/settings.html', 'templates/devices/inspection_status.html', 'templates/devices/inspection_log.html',
                      'templates/devices/latest_inspections.html', 'templates/devices/status.html'):
         assert (folder / relative).read_bytes() == (ROOT / relative).read_bytes(), relative
     profile = folder / 'media/vision/foam_stream_templates/pic2/profile.json'

@@ -56,22 +56,8 @@ def copy_resources(destination):
     for relative in required:
         if not (source_root / relative).is_file():
             raise FileNotFoundError(f'Required continuous foam template missing: {relative}')
-    with closing(sqlite3.connect(destination / 'db.sqlite3')) as db:
-        for row in db.execute('SELECT standard_template_config, threshold_config FROM vision_visionrecipe'):
-            for field in row:
-                for value in strings(json.loads(field or '{}')):
-                    normalized = value.replace('\\', '/')
-                    if 'standard_masks/' not in normalized:
-                        continue
-                    relative = Path('standard_masks/' + normalized.split('standard_masks/', 1)[1])
-                    source = (source_root / relative).resolve()
-                    if not source.is_relative_to(source_root / 'standard_masks'):
-                        raise ValueError(f'Invalid template path: {relative}')
-                    if source.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.bmp', '.json'}:
-                        raise ValueError(f'Unsupported template resource: {relative}')
-                    if not source.is_file():
-                        raise FileNotFoundError(f'Required standard template missing: {relative}')
-                    required.add(relative)
+    # Retired single-image foam recipes remain in the database for preservation,
+    # but their historical masks and source captures are not runtime resources.
     media = destination / 'media'
     # Do not silently leave captures from a previous release in the output.
     if media.exists() and any(p.is_file() for p in media.rglob('*')):
@@ -92,7 +78,7 @@ def copy_resources(destination):
         shutil.copy2(source_root / relative, target)
         manifest.append({'path': 'media/' + relative.as_posix(), 'bytes': target.stat().st_size})
     (destination / 'resource-manifest.json').write_text(json.dumps({
-        'policy': 'Only fixed UI icons and recipe-referenced standard templates; no history, captures, or point clouds.',
+        'policy': 'Only fixed UI icons and current continuous-foam/rivet standard templates; no retired templates, history, captures, or point clouds.',
         'files': manifest,
     }, ensure_ascii=False, indent=2), encoding='utf-8')
     print(f'Included {len(required)} standard template assets and {len(UI_ASSET_PATHS)} UI icons; no historical captures.')

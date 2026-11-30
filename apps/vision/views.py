@@ -1514,6 +1514,7 @@ def _serialize_3d_recipe(recipe):
     payload = _serialize_rack_location_recipe(recipe)
     from .rack_rivet import recipe_summary
     payload['rivet_template'] = recipe_summary(recipe)
+    payload['foam_color'] = recipe.foam_color
     layer_index = int(recipe.layer_no or 0)
     locate_type = 'GLOBAL' if layer_index == 0 else 'LAYER'
     try:
@@ -1793,18 +1794,26 @@ def _validated_3d_limits(data):
 
 @require_http_methods(['GET', 'POST', 'PATCH', 'DELETE'])
 def api_vision_3d_recipes(request):
+    from .foam_selection import validate_color
     if request.method == 'GET':
         qs = RackLocationRecipe.objects.all().order_by('rack_type', 'recipe_name', '-updated_at')
         if request.GET.get('summary') == '1':
             return _api3d_success({'recipes': list(qs.values(
-                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled'))})
+                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled', 'foam_color'))})
         recipe_id = request.GET.get('id')
         layer_no = request.GET.get('layer_no')
         enabled = request.GET.get('enabled')
-        if recipe_id:
-            qs = qs.filter(id=recipe_id)
-        if layer_no not in (None, ''):
-            qs = qs.filter(layer_no=int(layer_no))
+        try:
+            if recipe_id:
+                if not recipe_id.isdecimal() or not 0 < int(recipe_id) <= 9223372036854775807:
+                    raise ValueError('配方编号必须为有效正整数')
+                qs = qs.filter(id=int(recipe_id))
+            if layer_no not in (None, ''):
+                if not layer_no.isdecimal() or not 0 <= int(layer_no) <= 3:
+                    raise ValueError('检测层号必须为 0 至 3 的整数')
+                qs = qs.filter(layer_no=int(layer_no))
+        except ValueError as exc:
+            return _api3d_error(exc)
         if enabled not in (None, ''):
             qs = qs.filter(enabled=_as_bool(enabled))
         return _api3d_success({
@@ -1819,6 +1828,8 @@ def api_vision_3d_recipes(request):
                 return _api3d_error('缺少配方ID')
             recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
             
+            if 'foam_color' in data:
+                recipe.foam_color = validate_color(data['foam_color'])
             # 更新字段
             if 'recipe_name' in data:
                 recipe.recipe_name = data['recipe_name']
@@ -1905,6 +1916,7 @@ def api_vision_3d_recipes(request):
                 recipe.pk = None
                 recipe.id = None
                 recipe._state.adding = True
+                recipe.foam_color = validate_color(data.get('foam_color', source.foam_color))
                 recipe.recipe_name = recipe_name
                 recipe.rack_type = rack_no
                 recipe.layer_count = layer_count
@@ -1949,6 +1961,7 @@ def api_vision_3d_recipes(request):
         reference = None
         recipe = RackLocationRecipe.objects.create(
             **_validated_3d_limits(data),
+            foam_color=validate_color(data.get('foam_color', 'gray')),
             recipe_name=data.get('recipe_name') or f"3D-L{data.get('layer_no', 1)}",
             rack_side=str(data.get('rack_side') or RackSide.BOTH).upper(),
             rack_type=data.get('rack_type') or '',
@@ -2095,11 +2108,14 @@ def api_rack_master_recipe_resolve(request, recipe_id):
 
 @require_http_methods(['GET', 'PUT'])
 def api_vision_3d_recipe_detail(request, recipe_id):
+    from .foam_selection import validate_color
     recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
     if request.method == 'GET':
         return _api3d_success({'recipe': _serialize_3d_recipe(recipe)})
     try:
         data = _request_data(request)
+        if 'foam_color' in data:
+            recipe.foam_color = validate_color(data['foam_color'])
         for field in (
             'recipe_name', 'rack_side', 'rack_type', 'capture_pose_name',
             'standard_x', 'standard_y', 'standard_z', 'standard_rz',
@@ -2127,6 +2143,8 @@ def api_vision_3d_recipe_detail(request, recipe_id):
                         layer_index=value,
                     )
                 setattr(recipe, field, value)
+        for field, value in _validated_3d_limits(data).items():
+            setattr(recipe, field, value)
         from .rack_rivet import sync_recipe_layers
         sync_recipe_layers(recipe)
         recipe.save()

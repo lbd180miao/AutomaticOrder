@@ -5,7 +5,16 @@
   const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
   let mode='video', token=null, metadata=null, playing=false, busy=false, generation=0, timer=null, liveTimer=null;
   let config={}, events={}, previousFrameAt=0;
-  let opening=false, liveBusy=false, lastLiveResponse=0;
+  let opening=false, liveBusy=false, lastLiveResponse=0, manual=false, recipeBusy=false;
+  let selectedRecipe='';
+  const recipeId=()=>selectedRecipe?Number(selectedRecipe):null;
+  const recipeLabel=r=>`${r.recipe_name} · ${r.foam_color==='white'?'白色':'灰色'}泡棉`;
+  function updateRecipeHint(){
+    $('recipe').disabled=recipeBusy||opening;
+    $('recipe-hint').textContent=mode==='live'&&!manual
+      ? '当前为自动监控，检测使用默认配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
+      : '此处选择仅用于调试；退出相机调试后，自动恢复使用默认视觉配方。';
+  }
   const waitForFrame=async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,20));};
   const labels={NORMAL:'正常展开',FALLEN:'倒伏 NG',UNKNOWN:'未确认'};
   const clock=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}`;
@@ -30,6 +39,13 @@
   }
   function render(data) {
     const r=data.result;
+    const selection=data.selection||r;
+    if(selection?.foam_color){
+      $('profile-name').textContent=`${selection.recipe_name} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉`;
+      const key=`${selection.recipe_id}:${selection.foam_color}`;
+      if(config.selectionKey&&config.selectionKey!==key)resetDisplay();
+      config.selectionKey=key;
+    }
     if(data.image){$('image').src=data.image;$('image').hidden=false;$('empty').hidden=true;}
     if(!r)return;
     $('verdict').className=`fs-verdict ${r.state==='NORMAL'?'normal':r.state==='FALLEN'?'fallen':'unknown'}`;
@@ -53,18 +69,19 @@
   }
   async function closeCurrent(){if(token){const old=token;token=null;try{await request(`video/${old}/close/`);}catch{}}}
   async function openVideo(body){
-    if(opening)return;opening=true;
+    if(opening)return;opening=true;updateRecipeHint();
+    body.set('recipe_id', selectedRecipe);
     pause();generation++;const gen=generation;error();$('import').disabled=true;
     try{await waitForFrame();await closeCurrent();const data=await request('video/',body);if(gen!==generation){await request(`video/${data.session}/close/`);return;}
       token=data.session;metadata=data;resetDisplay();$('source').textContent=data.filename;$('connection').textContent=`${data.fps.toFixed(2)} fps · 视频调试`;
       $('seek').max=data.frames-1;$('seek').disabled=false;for(const b of ['play','step','restart'])$(b).disabled=false;
       playing=true;$('play').textContent='暂停';$('overlay').hidden=true;await nextFrame();
-    }catch(e){error(e.message);}finally{$('import').disabled=false;opening=false;}
+    }catch(e){error(e.message);}finally{$('import').disabled=false;opening=false;updateRecipeHint();}
   }
   async function nextFrame(seek){
     if(!token||busy)return;
     busy=true;const gen=generation,start=performance.now();
-    try{const data=await request(`video/${token}/frame/`,seek===undefined?{}:{seek});
+    try{const data=await request(`video/${token}/frame/`,{recipe_id:recipeId(),...(seek===undefined?{}:{seek})});
       if(gen!==generation)return;
       if(data.ended){pause();$('overlay').textContent='播放结束';$('connection').textContent='回放完成';return;}
       $('connection').textContent=playing?`${metadata.fps.toFixed(2)} fps · 视频调试`:'已暂停 · 视频调试';
@@ -74,7 +91,7 @@
   }
   async function setMode(next){
     if(next===mode)return;
-    pause();clearTimeout(liveTimer);generation++;mode=next;
+    pause();clearTimeout(liveTimer);generation++;mode=next;updateRecipeHint();
     for(const name of ['video','live']){$(`${name}-tab`).classList.toggle('active',name===next);$(`${name}-tab`).setAttribute('aria-selected',String(name===next));$(`${name}-controls`).hidden=name!==next;}
     $('mode-label').textContent=next==='video'?'调试模式 · 不回写 PLC':'海康相机 · 服务器连续检测';
     $('plc').textContent=next==='video'?'视频调试，不回写 PLC':'自动检测写 DB2.DBX96.1';
@@ -89,6 +106,7 @@
     $('view').textContent=$('fps').textContent=$('latency').textContent='—';
   }
   function renderLive(data) {
+    manual=Boolean(data.manual);updateRecipeHint();
     $('source').textContent='海康 2D 相机';
     $('connection').textContent=data.error?'相机异常 / 正在重连':data.running?'持续采集中':'等待相机启动';
     $('mode-label').textContent=data.manual?'手动连续调试 · 自动工序已暂停':'自动监控 · 持续采集与检测';
@@ -123,12 +141,46 @@
   $('seek').onchange=async()=>{const target=Number($('seek').value);pause();await waitForFrame();resetDisplay();nextFrame(target);};
   $('video-tab').onclick=()=>setMode('video');$('live-tab').onclick=()=>setMode('live');
   for(const [id,action] of [['start-live','enter_manual'],['stop-live','resume_auto'],['reset-live','reset']])$(id).onclick=async()=>{
-    if(liveBusy)return;liveBusy=true;for(const key of ['start-live','stop-live','reset-live'])$(key).disabled=true;
-    try{const data=await request('live/control/',{action});if(mode==='live')renderLive(data);error();}
+    if(liveBusy||recipeBusy)return;liveBusy=true;for(const key of ['start-live','stop-live','reset-live'])$(key).disabled=true;
+    try{const data=await request('live/control/',{action,...(action==='enter_manual'?{recipe_id:recipeId()}: {})});if(mode==='live')renderLive(data);else error();}
     catch(e){error(e.message);}finally{liveBusy=false;$('reset-live').disabled=false;}
   };
   window.addEventListener('pagehide',()=>{pause();if(token){const body=new FormData();body.append('csrfmiddlewaretoken',csrf);navigator.sendBeacon(api+`video/${token}/close/`,body);}});
-  request('config/',null,'GET').then(data=>{config=data;$('profile-name').textContent=data.profile_name||'未配置标准模板';$('profile-scope').textContent=data.scope;
-    if(!data.ready)error('请先配置正常泡棉模板，再开始连续检测。');
-  }).catch(e=>error(e.message));
+  $('recipe').onchange=async()=>{
+    if(recipeBusy)return;
+    const previous=selectedRecipe;
+    selectedRecipe=$('recipe').value;recipeBusy=true;updateRecipeHint();error();
+    try{
+      if(mode==='video'){
+        pause();generation++;await waitForFrame();resetDisplay();
+        $('image').hidden=true;$('empty').hidden=false;
+        const chosen=(config.recipes||[]).find(r=>String(r.id)===selectedRecipe);
+        $('profile-name').textContent=chosen?recipeLabel(chosen):config.profile_name||'跟随默认配方';
+        if(token)await nextFrame();
+      }else if(manual){
+        const data=await request('live/control/',{action:'select_recipe',recipe_id:recipeId()});
+        resetDisplay();renderLive(data);
+      }
+    }catch(e){selectedRecipe=previous;$('recipe').value=previous;error(e.message);}
+    finally{recipeBusy=false;updateRecipeHint();}
+  };
+  async function loadRecipes(initial=false){
+    const data=await request('config/',null,'GET');
+    Object.assign(config,data);
+    $('recipe').replaceChildren(new Option('跟随自动默认配方',''));
+    for(const r of data.recipes||[])$('recipe').add(new Option(recipeLabel(r),String(r.id)));
+    if(initial&&data.recipe_id)selectedRecipe=String(data.recipe_id);
+    // Keep an invalid prior choice visible; never silently substitute a recipe.
+    if(selectedRecipe&&!(data.recipes||[]).some(r=>String(r.id)===selectedRecipe)){
+      $('recipe').add(new Option('原调试配方已禁用或删除，请重新选择',selectedRecipe));
+    }
+    $('recipe').value=selectedRecipe;
+    $('default-recipe').textContent=`自动运行默认配方：${data.default_error||data.profile_name||'未选择有效默认配方'}${data.foam_color?' · '+(data.foam_color==='white'?'白色':'灰色')+'泡棉':''}`;
+    if(initial)$('profile-name').textContent=data.profile_name||'未选择有效默认配方';
+    $('profile-scope').textContent=data.scope;
+    updateRecipeHint();
+    if(!data.ready)error('检测配置未就绪，请检查服务配置。');
+  }
+  window.addEventListener('focus',()=>loadRecipes().catch(e=>error(e.message)));
+  loadRecipes(true).catch(e=>error(e.message));
 })();

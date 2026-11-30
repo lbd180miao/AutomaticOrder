@@ -59,6 +59,12 @@ class SegmentationTests(SimpleTestCase):
 
 
 class VideoAPITests(SimpleTestCase):
+    def setUp(self):
+        patcher = patch('apps.vision.foam_video_sessions.current_selection', return_value={
+            'recipe_id': None, 'recipe_name': '默认灰色检测', 'foam_color': 'gray'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_workbench_and_post_only_endpoints(self):
         response=self.client.get('/vision/foam-inspector/')
         self.assertContains(response,'导入视频')
@@ -88,7 +94,12 @@ class VideoAPITests(SimpleTestCase):
                     self.assertFalse(session.next()['plc_enabled'])
                     self.assertEqual(session.next(seek=3)['result']['frame_id'],3)
                     fake.reset.assert_called_once()
-                    session.next()
+                    with patch('apps.vision.foam_video_sessions.current_selection', return_value={
+                        'recipe_id': 8, 'recipe_name': 'white', 'foam_color': 'white'}), \
+                         patch('apps.vision.foam_video_sessions.FoamStreamInspector', return_value=fake) as factory:
+                        frame = session.next()
+                        self.assertEqual(frame['result']['foam_color'], 'white')
+                        self.assertEqual(factory.call_args.kwargs['foam_color'], 'white')
                     self.assertTrue(session.next()['ended'])
                 finally:session.close()
 
@@ -128,6 +139,10 @@ class VideoAPITests(SimpleTestCase):
 class LiveRuntimeTestCase(SimpleTestCase):
     def setUp(self):
         super().setUp()
+        patcher = patch('apps.vision.foam_live.current_selection', return_value={
+            'recipe_id': None, 'recipe_name': '默认灰色检测', 'foam_color': 'gray'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         settings = override_settings(DATA_DIR=directory.name)
@@ -144,6 +159,44 @@ class LiveRuntimeTestCase(SimpleTestCase):
 
 
 class LiveIntegrationTests(LiveRuntimeTestCase):
+    def test_recipe_switch_rebuilds_stream_and_discards_old_confirmation(self):
+        import time
+        from .foam_live import LiveFoamRuntime
+        from apps.devices.adapters.camera import CameraAdapter
+        selection = {'recipe_id': 1, 'recipe_name': 'gray', 'foam_color': 'gray'}
+        gray, white = Mock(), Mock()
+        def result(state):
+            return lambda frame, timestamp, frame_id: dict(
+                state=state, sides={}, timestamp=timestamp, frame_id=frame_id, elapsed_ms=1)
+        gray.process.side_effect = result(NORMAL)
+        white.process.side_effect = result(UNKNOWN)
+        def capture(*args, **kwargs):
+            time.sleep(.02)
+            return np.full((48, 64), 100, np.uint8)
+        def wait_for(check):
+            deadline = time.monotonic() + 3
+            while not check() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertTrue(check())
+        live = LiveFoamRuntime()
+        with patch('apps.vision.foam_live.current_selection', side_effect=lambda: dict(selection)), \
+             patch('apps.vision.foam_live.FoamStreamInspector', side_effect=[gray, white]) as factory, \
+             patch.object(CameraAdapter, 'acquire_frame', side_effect=capture), \
+             patch.object(CameraAdapter, 'decode_frame', side_effect=lambda x: x), \
+             patch.object(CameraAdapter, 'close_worker'):
+            try:
+                live.start()
+                wait_for(lambda: (live.status()['result'] or {}).get('state') == NORMAL)
+                before = live.generation
+                selection.update(recipe_id=2, recipe_name='white', foam_color='white')
+                wait_for(lambda: (live.status()['result'] or {}).get('foam_color') == 'white')
+                self.assertGreater(live.generation, before)
+                self.assertEqual(live.status()['result']['state'], UNKNOWN)
+                self.assertEqual(factory.call_args.kwargs['foam_color'], 'white')
+                white.reset.assert_called_once()
+            finally:
+                live.stop()
+
     def test_status_card_is_empty_and_details_collapsed_without_camera(self):
         from django.template.loader import render_to_string
         html=render_to_string('devices/foam_live_card.html')

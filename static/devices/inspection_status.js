@@ -15,10 +15,13 @@
     panel.querySelectorAll('[data-point]').forEach(cell => {
       const value = inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
       const isWorking = cell.dataset.point.startsWith('rack_working');
+      const isScanComplete = cell.dataset.point === 'scan_complete';
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';
       const inactive = value === false || value === 0 || value === '0' || value === 'False' || value === 'false';
-      cell.textContent = value == null || value === '' ? '—' : isWorking ? (active ? '是' : inactive ? '否' : '未知') : String(value);
-      cell.classList.toggle('is-working', isWorking && active);
+      cell.textContent = value == null || value === '' ? '—'
+        : isScanComplete ? (active ? 'TRUE · 高电平' : inactive ? 'FALSE · 等待上升沿' : '未知')
+        : isWorking ? (active ? '是' : inactive ? '否' : '未知') : String(value);
+      cell.classList.toggle('is-working', (isWorking || isScanComplete) && active);
     });
   }
   async function poll() {

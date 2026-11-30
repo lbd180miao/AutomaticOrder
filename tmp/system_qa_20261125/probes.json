@@ -1,0 +1,116 @@
+[
+  {
+    "case": "deleted_default",
+    "2d": {
+      "recipe_id": null,
+      "recipe_name": "默认灰色检测",
+      "foam_color": "gray"
+    },
+    "3d": "rejected"
+  },
+  {
+    "case": "detail_put_limit",
+    "http": 200,
+    "requested": 25,
+    "saved": 10.0
+  },
+  {
+    "case": "invalid_layer_filter",
+    "http": 500
+  },
+  {
+    "case": "clear_default",
+    "http": 404,
+    "type": "text/html; charset=utf-8"
+  },
+  {
+    "case": "page",
+    "url": "/",
+    "http": 302
+  },
+  {
+    "case": "page",
+    "url": "/devices/status/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/settings/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/plc-config/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/plc-debug/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/plc-mappings/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/devices/alarm-records/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/tasks/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/recipes/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/foam-inspector/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/rack-locator/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/hand-eye/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/vision/history/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/mes/communication/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/mes/records/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/mes/recipe-check/",
+    "http": 200
+  },
+  {
+    "case": "page",
+    "url": "/production/products/",
+    "http": 302
+  },
+  {
+    "case": "page",
+    "url": "/production/racks/",
+    "http": 302
+  }
+]
