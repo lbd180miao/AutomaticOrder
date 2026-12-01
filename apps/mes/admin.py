@@ -1,9 +1,16 @@
 from django.contrib import admin
 
-from .models import MesRecord, PkgTypeMapping
+from .models import LocalBinding, MesRecord, PkgTypeMapping
 
 
 admin.site.register(MesRecord)
+
+
+@admin.register(LocalBinding)
+class LocalBindingAdmin(admin.ModelAdmin):
+    list_display = ('rack_code', 'seal_status', 'expected_quantity', 'mes_hu_qty', 'bin_code', 'updated_at')
+    list_filter = ('seal_status',)
+    search_fields = ('rack_code', 'bin_code')
 
 
 @admin.register(PkgTypeMapping)

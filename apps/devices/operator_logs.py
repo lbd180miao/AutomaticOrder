@@ -113,7 +113,10 @@ def local_message(row):
     elif code.startswith('foam.capture.') and row.level == 'ERROR' and not code.endswith('.ended'):
         message = f'2D 相机图像获取失败：{cause} 系统正在尝试重新连接。'
     elif code.startswith('plc.connection.') and row.level == 'ERROR' and not code.endswith('.ended'):
-        message = f'PLC 暂时连接不上：{cause} 系统会自动重试。'
+        if any(token in row.cause for token in ('S7 STRING', '数据不足', '地址冲突', '不支持的数据类型')):
+            message = f'PLC 数据格式异常：{cause} 系统会自动重试。'
+        else:
+            message = f'PLC 暂时连接不上：{cause} 系统会自动重试。'
     elif code == 'plc.input_changed' or (row.cause == 'PLC 输入发生变化' and 'value' in context):
         label = _plc_point_label(context.get('point'), action)
         message = f'PLC 输入变化：{label} = {_plc_value_text(context.get("value"))}'

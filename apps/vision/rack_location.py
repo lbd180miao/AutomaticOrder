@@ -133,7 +133,8 @@ class RVCCameraRackFrameProvider:
                 # 自动补连（IP/SN 取自 settings RVC_CAMERA），失败保留原始错误。
                 service.ensure_connected()
             # RVC 为单次触发采集，无需 start_stream
-            frame = service.capture_frame_data(frame_type='POINTCLOUD', save_record=False)
+            # 定位读取完整 NPY；PLY 仅供导出，不参与计算。
+            frame = service.capture_frame_data(frame_type='POINTCLOUD', save_record=False, save_ply=False)
 
             # ── key 映射：服务层 'data' -> 算法层 'organized_pointcloud' ──
             result = {
@@ -326,7 +327,7 @@ class RackLocationService:
             return qs.get(pk=recipe_id)
         return qs.get(layer_no=layer_no)
 
-    def _persist_workbench_frame(self, pointcloud, image_2d=None, capture_metadata=None, *, generate_preview=True) -> tuple[str, str, int, int]:
+    def _persist_workbench_frame(self, pointcloud, image_2d=None, capture_metadata=None, *, generate_preview=True, original_2d_path=None) -> tuple[str, str, int, int]:
         """把组织化点云持久化为 .npy，并渲染像素一一对应的伪彩预览图。
         
         如果提供了 image_2d，也会保存为 image2d.png。
@@ -365,7 +366,14 @@ class RackLocationService:
                 
                 image_2d_name = npy_name.replace('.npy', '_image2d.png')
                 image_2d_path = os.path.join(abs_dir, image_2d_name)
-                image_2d.save(image_2d_path, format='PNG')
+                if original_2d_path:
+                    import shutil
+                    try:
+                        os.link(original_2d_path, image_2d_path)
+                    except OSError:
+                        shutil.copyfile(original_2d_path, image_2d_path)
+                else:
+                    image_2d.save(image_2d_path, format='PNG')
                 logger.info('Saved 2D image: %s', image_2d_path)
             except Exception as exc:
                 logger.warning('Failed to save 2D image: %s', exc)
@@ -423,17 +431,24 @@ class RackLocationService:
         image = frame.get('image_2d')
         if image is None:
             image = frame.get('image')
-        metadata = {**(frame.get('metadata') or {}), 'source': frame['source']}
+        metadata = {**(frame.get('metadata') or {}), 'source': frame['source'], 'capture_timings_ms': frame.get('timings', {})}
         # Own SDK buffers before allowing the next exposure.
         return {'cloud': np.array(cloud, copy=True),
                 'image': np.array(image, copy=True) if image is not None else None,
                 'metadata': metadata, 'frame': {'source': frame['source'],
-                                              'preview_url': frame.get('preview_url', '')}}
+                                              'preview_url': frame.get('preview_url', ''),
+                                              'image_path': frame.get('result_image_path', '')}}
 
     def persist_workbench(self, acquired):
-        cloud, image = acquired['cloud'], acquired['image']
+        cloud, image = np.asarray(acquired['cloud'], dtype=np.float32), acquired['image']
+        acquired['cloud'] = cloud
         metadata, frame = acquired['metadata'], acquired['frame']
-        token, preview, width, height = self._persist_workbench_frame(cloud, image, capture_metadata=metadata)
+        from pathlib import Path
+        media = Path(settings.MEDIA_ROOT).resolve()
+        source = (media / frame.get('image_path', '')).resolve()
+        source = source if source.is_relative_to(media) and source.is_file() else None
+        token, preview, width, height = self._persist_workbench_frame(
+            cloud, image, capture_metadata=metadata, original_2d_path=source)
         raw = frame.get('preview_url', '')
         if image is not None:
             raw = settings.MEDIA_URL + token.replace('.npy', '_image2d.png')
@@ -463,12 +478,14 @@ class RackLocationService:
             recipe = RackLocationRecipe.objects.get(pk=recipe_id, enabled=True)
         else:
             recipe = self._select_recipe(layer_no=layer_no)
-        cloud = self._load_workbench_pointcloud(token)
-        metadata = self._frame_metadata(token, cloud)
+        acquired = kwargs.get('acquired')
+        cloud = acquired['cloud'] if acquired is not None else self._load_workbench_pointcloud(token)
+        metadata = dict(acquired['metadata']) if acquired is not None else self._frame_metadata(token, cloud)
         # Persisted captures are normalized to mm by the frame loader.
         metadata['camera'] = {**metadata.get('camera', {}), 'pointcloud_unit': 'mm'}
         return evaluate_cloud(recipe, cloud, metadata, layer_no=layer_no, token=token,
-                              save_record=save_record, task=kwargs.get('task'))
+                              save_record=save_record, task=kwargs.get('task'),
+                              camera_image=(acquired['image'][..., ::-1].copy() if acquired is not None and acquired['image'] is not None and acquired['image'].ndim == 3 else acquired['image'] if acquired is not None else None))
 
     def trigger(self, *, layer_no, position_no=1, recipe_id=None, rack_side=RackSide.BOTH,
                 write_plc=False, product=None, rack=None, workflow=None):

@@ -67,6 +67,9 @@ def api_plc_defaults(request):
                 recipe = RackLocationRecipe.objects.filter(pk=int(raw_id), enabled=True).first()
                 if recipe is None:
                     return JsonResponse({'success': False, 'error': '配方不存在或已禁用，请重新选择'}, status=404)
+            if recipe is not None:
+                from .recipe_readiness import validate_automatic_recipe
+                validate_automatic_recipe(recipe)
             PlcVisionDefaults.objects.update_or_create(pk=1, defaults={'rack_recipe' if slot == 1 else 'rack_recipe_2': recipe})
             if recipe is not None:
                 from .foam_live import retry_automatic_after_recipe_change

@@ -37,11 +37,16 @@ def set_debug_enabled(enabled):
 
 
 
-def publish_inputs(sample=None, error=''):
+def publish_inputs(sample=None, error='', warnings=None):
     from django.utils import timezone
     global _input_status
-    _input_status = {'values': dict(sample or {}), 'error': error,
-                     'checked_at': timezone.now().isoformat(), 'sampled_at': time.monotonic()}
+    _input_status = {
+        'values': dict(sample or {}),
+        'error': error,
+        'warnings': dict(warnings or {}),
+        'checked_at': timezone.now().isoformat(),
+        'sampled_at': time.monotonic(),
+    }
 
 
 def input_status():
@@ -59,7 +64,8 @@ class PLCInputSampler:
         self.changed = threading.Event()
         plc.tick_heartbeat()
         self.latest = plc.read_listener_snapshot()
-        publish_inputs(self.latest)
+        self.warnings = dict(getattr(plc, 'last_decode_warnings', None) or {})
+        publish_inputs(self.latest, warnings=self.warnings)
         self.samples = deque([self.latest])
         self.error = None
         self.thread = threading.Thread(target=self._run, name='plc-inputs', daemon=True)
@@ -69,11 +75,17 @@ class PLCInputSampler:
         self.thread.start()
 
     def _heartbeat(self):
-        while not self.stop.wait(0.5):
+        # Add 20ms margin so Windows timer/time.time() granularity never wakes
+        # slightly before heartbeat_interval and causes tick_heartbeat() to skip.
+        interval = max(0.1, float(getattr(self.plc, 'heartbeat_interval', 0.5) or 0.5))
+        while not self.stop.wait(interval + 0.02):
             try:
                 self.plc.tick_heartbeat()
             except Exception as exc:
-                publish_inputs(error=str(exc))
+                if not self.stop.is_set():
+                    publish_inputs(error=str(exc))
+                    from apps.devices.heartbeat_status import publish_error
+                    publish_error(exc)
                 with self.lock:
                     self.error = exc
                 return
@@ -82,17 +94,26 @@ class PLCInputSampler:
         while not self.stop.wait(self.interval):
             try:
                 sample = self.plc.read_listener_snapshot()
-                publish_inputs(sample)
+                warnings = dict(getattr(self.plc, 'last_decode_warnings', None) or {})
+                if not self.stop.is_set():
+                    publish_inputs(sample, warnings=warnings)
                 with self.lock:
-                    if sample != self.latest:
-                        self.samples.append(sample)
+                    if sample != self.latest or warnings != self.warnings:
+                        if sample != self.latest:
+                            self.samples.append(sample)
                         self.changed.set()
                     self.latest = sample
+                    self.warnings = warnings
             except Exception as exc:
-                publish_inputs(error=str(exc))
+                if not self.stop.is_set():
+                    publish_inputs(error=str(exc))
                 with self.lock:
                     self.error = exc
                 return
+
+    def latest_warnings(self):
+        with self.lock:
+            return dict(self.warnings)
 
     def drain(self):
         with self.lock:
@@ -111,6 +132,39 @@ class PLCInputSampler:
         self.heartbeat_thread.join()
 
 
+def sync_decode_warnings(incidents, warned_points, warnings):
+    """Record throttled single-point barcode decode warnings without disconnecting PLC."""
+    warnings = dict(warnings) if isinstance(warnings, dict) else {}
+    if not warnings and not warned_points:
+        return set()
+    for name, msg in warnings.items():
+        incidents.observe(
+            f'plc.decode.{name}',
+            'invalid',
+            'plc',
+            msg,
+            '忽略该异常条码并保持 PLC 连接，其他点位继续监听',
+            '请检查 PLC 中该条码点位的写入格式',
+            level='WARN',
+            point=name,
+        )
+        if name not in warned_points:
+            logger.warning('PLC 单点解码异常（已忽略，不断开连接）：%s', msg)
+    for name in list(warned_points - set(warnings)):
+        incidents.observe(
+            f'plc.decode.{name}',
+            'ok',
+            'plc',
+            f'{name} 条码格式恢复正常',
+            '恢复该点位条码解析',
+            '监听运行中',
+            level='INFO',
+            point=name,
+        )
+        logger.info('PLC 单点解码恢复正常：%s', name)
+    return set(warnings)
+
+
 def poll_loop(stop, interval, retry_interval, factory=None):
     if factory is None:
         from .station_service import StationWorkflowService
@@ -118,6 +172,7 @@ def poll_loop(stop, interval, retry_interval, factory=None):
     from apps.devices.listener_logs import record, cleanup
     from apps.devices.repeated_events import RepeatedEvents
     incidents = RepeatedEvents()
+    warned_points = set()
     service = None
     previous_phase = None
     connection_reported = False
@@ -133,12 +188,20 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                 if service is None:
                     service = factory()
                     transport = service.plc.transport
-                    logger.debug('PLC 监听目标 %s:%s Rack=%s Slot=%s DB=2',
+                    logger.debug('PLC 监听目标 %s:%s Rack=%s Slot=%s DB=%s',
                                 getattr(transport, 'address', 'memory'),
                                 getattr(transport, 'tcp_port', 102),
-                                getattr(transport, 'rack', 0), getattr(transport, 'slot', 1))
+                                getattr(transport, 'rack', 0), getattr(transport, 'slot', 1),
+                                getattr(service.plc, 'db_number', 2))
                     service.input_sampler = PLCInputSampler(service.plc)
                 cycle, changed = service.poll_once()
+                sampler_ref = getattr(service, 'input_sampler', None)
+                if sampler_ref is not None:
+                    warned_points = sync_decode_warnings(
+                        incidents,
+                        warned_points,
+                        sampler_ref.latest_warnings(),
+                    )
                 if not connection_reported and getattr(service, 'last_scan_succeeded', False):
                     incidents.observe('plc.connection', 'online', 'connection', 'PLC 扫描成功',
                                       '恢复输入扫描和业务分派', '监听运行中')
@@ -151,7 +214,11 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                     logger.info('PLC 工位状态 %s changed=%s', phase, changed)
                     previous_phase = phase
             except Exception as exc:
+                if stop.is_set():
+                    break
                 publish_inputs(error=str(exc))
+                from apps.devices.heartbeat_status import publish_error
+                publish_error(exc)
                 failure_count += 1
                 incidents.observe('plc.connection', 'offline', 'connection', str(exc),
                                   '暂停扫描并安排重连', f'{retry_interval} 秒后重试，其他服务继续', level='ERROR')
@@ -203,28 +270,32 @@ def listener_stopping():
     return _thread is not None and _thread.is_alive() and _stop.is_set()
 
 
-def start_listener(*, manual=False):
+def _start_thread_locked():
     global _thread
+    log_path = Path(settings.DATA_DIR) / 'logs' / 'plc-listener.log'
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    if not logger.handlers:
+        handler = RotatingFileHandler(log_path, maxBytes=5_000_000, backupCount=3, encoding='utf-8')
+        handler.setFormatter(logging.Formatter('[%(asctime)s] %(levelname)s %(message)s'))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    set_debug_enabled(False)
+    _stop.clear()
+    publish_inputs()
+    _thread = threading.Thread(target=poll_loop, args=(_stop, PLC_SCAN_INTERVAL, 5.0),
+                               name='plc-listener', daemon=True)
+    _thread.start()
+    atexit.register(stop_listener)
+    logger.info('后台 PLC 监听已启动；扫描间隔 0.02 秒（输入变化立即唤醒分派），失败重连间隔 5 秒')
+
+
+def start_listener(*, manual=False):
     if not manual and not getattr(settings, 'PLC_LISTENER_AUTO_START', False):
         return
     with _lock:
         if _thread is not None and _thread.is_alive():
             return
-        log_path = Path(settings.DATA_DIR) / 'logs' / 'plc-listener.log'
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        if not logger.handlers:
-            handler = RotatingFileHandler(log_path, maxBytes=5_000_000, backupCount=3, encoding='utf-8')
-            handler.setFormatter(logging.Formatter('[%(asctime)s] %(levelname)s %(message)s'))
-            logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-        set_debug_enabled(False)
-        _stop.clear()
-        publish_inputs()
-        _thread = threading.Thread(target=poll_loop, args=(_stop, PLC_SCAN_INTERVAL, 5.0),
-                                   name='plc-listener', daemon=True)
-        _thread.start()
-        atexit.register(stop_listener)
-        logger.info('后台 PLC 监听已启动；扫描间隔 0.02 秒（输入变化立即唤醒分派），失败重连间隔 5 秒')
+        _start_thread_locked()
 
 
 def stop_listener(*, wait=True):
@@ -234,3 +305,24 @@ def stop_listener(*, wait=True):
         thread = _thread
     if wait and thread is not None:
         thread.join(timeout=3)
+
+
+def switch_listener_mode(*, start_after=False, manual=True, wait_timeout=3.0):
+    """Detach any existing listener cleanly (even if a slow S7 connect is exiting)
+    and optionally start a fresh listener bound to the new PLC mode."""
+    global _thread, _stop
+    with _lock:
+        set_debug_enabled(False)
+        old_stop = _stop
+        old_thread = _thread
+        old_stop.set()
+        _stop = threading.Event()
+        _thread = None
+    if old_thread is not None and old_thread.is_alive():
+        old_thread.join(timeout=wait_timeout)
+    with _lock:
+        publish_inputs()
+        if start_after:
+            if not manual and not getattr(settings, 'PLC_LISTENER_AUTO_START', False):
+                return
+            _start_thread_locked()

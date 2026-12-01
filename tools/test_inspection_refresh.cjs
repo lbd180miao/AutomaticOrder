@@ -1,43 +1,66 @@
+// Unit test for the inline refresh script in templates/devices/status.html.
+// Covers: 3D card polling preserves <details> state; log polling only in live
+// view; filters/page are kept in log requests; historical view does not poll.
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync('templates/devices/status.html', 'utf8').split('<script>')[1].split('</script>')[0];
-const cards = {};
-const replaced = [];
-function card(kind, value) {
-  const details = kind === 'log' ? null : {open: false};
-  return {dataset: {inspection: kind}, outerHTML: value, querySelector: s => s === '.inspection-details' ? details : null,
-    querySelectorAll: () => [], replaceWith(next) {cards[kind] = next; replaced.push(kind);}};
+
+function setup(search, dateValue, today) {
+  const replaced = [], pending = [], timers = [];
+  const listeners = {};
+  const on = key => (type, fn) => { listeners[key + ':' + type] = fn; };
+  function rackCard(html) {
+    const details = {open: false};
+    return {dataset: {inspection: 'rack'}, outerHTML: html, querySelector: s => s === '.inspection-details' ? details : null,
+      querySelectorAll: () => [], replaceWith(next) { cards.rack = next; replaced.push(next.outerHTML); }};
+  }
+  const list = {innerHTML: '<li>a</li>', children: [], scrollTop: 0, addEventListener: on('list'),
+    replaceChildren(...items) { this.innerHTML = items.map(i => i.outerHTML).join(''); this.children = items; }};
+  const pager = {innerHTML: 'p1', addEventListener: on('pager')};
+  const form = {dataset: {today}, addEventListener: on('form'), elements: {
+    log_date: {value: dateValue, addEventListener: on('date')}, log_category: {value: '3d', addEventListener: on('cat')},
+    log_level: {value: '', addEventListener: on('level')}, log_q: {value: '123'}}};
+  const pause = {disabled: false, textContent: '', setAttribute() {}, addEventListener: on('pause')};
+  const logCard = {dataset: {inspection: 'log'}, outerHTML: 'log', querySelectorAll: () => [], querySelector: s => ({
+    '[data-log-form]': form, '[data-log-list]': list, '[data-log-pager]': pager, '[data-log-pause]': pause})[s] || null};
+  const cards = {rack: rackCard('rack-initial'), log: logCard};
+  const grid = {addEventListener() {}, querySelector: s => s.includes('"rack"') ? cards.rack : s.includes('"log"') ? cards.log : null,
+    querySelectorAll: s => s === '[data-inspection]' ? Object.values(cards) : []};
+  let timerId = 0;
+  const context = {console: {warn() {}}, URL, URLSearchParams, AbortController, AbortSignal: {timeout: () => undefined},
+    HTMLImageElement: class {}, location: {search, pathname: '/devices/status/', href: 'http://x/devices/status/' + search},
+    document: {hidden: false, addEventListener() {}, getElementById: id => id === 'latest-inspections' ? grid : null,
+      createElement: () => ({set innerHTML(text) { const html = text; this.content = {querySelector: s =>
+        s.includes('rack') ? rackCard(html) : s === '[data-log-list]' ? {innerHTML: html, children: [{outerHTML: html}]} : null}; }})},
+    window: {setTimeout: (fn, ms) => { timers.push({fn, ms, id: ++timerId}); return timerId; }, clearTimeout(id) {
+      const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); }, history: {replaceState() {}}, getSelection: () => null},
+    fetch: url => new Promise(resolve => pending.push({url, resolve}))};
+  vm.runInNewContext(source, context);
+  return {cards, replaced, pending, timers, list, form};
 }
-for (const kind of ['rack', 'foam', 'log']) cards[kind] = card(kind, kind + '-initial');
-const kindOf = selector => selector.match(/data-inspection="(\w+)"/)[1];
-const grid = {querySelector: s => s.startsWith('#') || s === '.inspection-log-filter' ? null : cards[kindOf(s)],
- querySelectorAll: s => s === '[data-inspection]' ? Object.values(cards) : [], addEventListener() {}};
-const pending = [], timers = [];
-const context = {console, URL, URLSearchParams, AbortSignal, HTMLImageElement: class {}, location: {search: '?log_date=2026-11-20&log_category=3d&log_q=123&log_page=2'},
- document: {hidden: false, getElementById: id => id === 'latest-inspections' ? grid : null,
- createElement: () => ({set innerHTML(text) {const data = JSON.parse(text); this.content = {querySelector: s => card(kindOf(s), data[kindOf(s)])};}})},
- window: {setTimeout: fn => timers.push(fn)}, fetch: (url) => new Promise(resolve => pending.push({url, resolve}))};
-vm.runInNewContext(source, context);
-async function finish(index, rack, foam) {
- pending[index].resolve({ok:true, text: async () => JSON.stringify({rack, foam, log: 'latest-log'})});
- await new Promise(resolve => setImmediate(resolve));
-}
+const tick = () => new Promise(r => setImmediate(r));
+const reply = (p, body) => p.resolve({ok: true, text: async () => body});
+
 (async () => {
- cards.rack.querySelector('.inspection-details').open = true;
- const logUrl = '?log_date=2026-11-20&log_category=3d&log_q=123&log_page=2&section=log';
- assert.deepEqual(pending.map(p => p.url), ['?section=rack', logUrl]);
- // Keep 3D pending: neither foam nor logs may wait for its response.
- await finish(1, 'rack-ignored', 'foam-ignored');
- assert.deepEqual(replaced, ['log']);
- assert.equal(cards.rack.outerHTML, 'rack-initial');
- await finish(0, 'rack-new', 'foam-ignored');
- assert.equal(cards.rack.querySelector('.inspection-details').open, true);
- assert.equal(cards.foam.outerHTML, 'foam-initial');
- const again = timers.shift()();
- assert.equal(pending[2].url, logUrl);
- await finish(2, 'rack-ignored', 'foam-ignored');
- await again;
- assert.deepEqual(replaced, ['log', 'rack']);
- console.log('PASS: logs refresh while 3D is pending; date, category, query, page and details are preserved');
-})().catch(error => {console.error(error); process.exitCode = 1;});
+  // Live view (today): rack polled immediately; log poll scheduled at 1.5 s.
+  const live = setup('?log_category=3d&log_q=123', '2026-12-01', '2026-12-01');
+  assert.deepEqual(live.pending.map(p => p.url), ['?section=rack']);
+  live.cards.rack.querySelector('.inspection-details').open = true;
+  reply(live.pending[0], 'rack-new'); await tick(); await tick();
+  assert.deepEqual(live.replaced, ['rack-new']);
+  assert.equal(live.cards.rack.querySelector('.inspection-details').open, true, 'details state preserved');
+  const logTimer = live.timers.find(t => t.ms === 1500);
+  assert(logTimer, 'live log poll scheduled');
+  logTimer.fn(); await tick();
+  const logReq = live.pending.find(p => p.url.includes('section=log'));
+  assert.equal(logReq.url, '?log_category=3d&log_q=123&section=log', 'filters kept, today omitted');
+  reply(logReq, '<li>b</li>'); await tick(); await tick();
+  assert.equal(live.list.innerHTML, '<li>b</li>');
+
+  // Historical view (date/page): no automatic log polling.
+  const hist = setup('?log_date=2026-11-20&log_page=2', '2026-11-20', '2026-12-01');
+  assert(!hist.timers.some(t => t.ms === 1500), 'history view must not auto-poll logs');
+  assert.deepEqual(hist.pending.map(p => p.url), ['?section=rack']);
+  console.log('PASS: 3D refresh keeps details; live logs poll with filters; historical date/page does not auto-poll');
+})().catch(error => { console.error(error); process.exitCode = 1; });

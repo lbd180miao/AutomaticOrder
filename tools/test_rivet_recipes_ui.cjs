@@ -14,14 +14,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'D:/Scripts/FrciblyK12/.
  if(u.pathname.startsWith('/static/')&&fs.existsSync(u.pathname.slice(1)))return route.fulfill({path:u.pathname.slice(1)});
  return route.fulfill({body:''});});
  await page.goto('http://rivet.test/vision/recipes/');await page.locator('.rp-card summary').click();
- assert.match(await page.locator('.rp-body').innerText(),/24 \/ 30/);assert.match(await page.locator('.rp-body').innerText(),/P1 − P3/);assert.match(await page.locator('.rp-body').innerText(),/100 \/ 30 \/ 40 \/ 50/);
+ assert.match(await page.locator('.rp-body').innerText(),/24 \/ 30/);assert.match(await page.locator('.rp-body').innerText(),/3D 历史记录路径[\s\S]*3d_SDK\/pic1/);assert.match(await page.locator('.rp-body').innerText(),/2D 视频保存路径[\s\S]*2d_SDK\/pic/);assert.match(await page.locator('.rp-body').innerText(),/100 \/ 30 \/ 40 \/ 50/);
  await page.locator('[data-action="edit"]').click();assert.equal(await page.locator('[name="recipe_name"]').inputValue(),recipe.recipe_name);await page.locator('#rp-cancel').click();
  await page.locator('#rp-create').click();assert.equal(await page.locator('[name="recipe_name"]').inputValue(),'');await page.locator('#rp-cancel').click();
  recipe.layer_count=2;
  await page.reload();await page.locator('.rp-card summary').click();
- assert.equal(await page.locator('.rp-table').first().locator('tbody tr').count(),2);
- assert.equal(await page.locator('.rp-table').nth(1).locator('tbody tr').count(),1);
- assert.doesNotMatch(await page.locator('.rp-body').innerText(),/铆钉 2|P2 − P3/);
+ // Rivets = layers - 1: a 2-layer rack has only P1; no relative-vector table is shown.
+ assert.equal(await page.locator('.rp-table').first().locator('tbody tr').count(),1);
+ assert.equal(await page.locator('.rp-table').count(),1);
+ assert.doesNotMatch(await page.locator('.rp-body').innerText(),/铆钉 2/);
  assert(!requests.some(u=>u.includes('foam-2d')));assert.deepEqual(errors,[]);
  await page.screenshot({path:'tmp/rivet-recipes-review.png',fullPage:true});
  await page.addScriptTag({path:'static/vision/js/rack_result_tables.js'});

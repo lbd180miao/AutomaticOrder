@@ -159,6 +159,8 @@ class RvcCameraController:
     def __init__(self, config_path: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
         self._inited = False
+        self._discovery_cache = None
+        self._discovery_checked = 0.0
         self._dev: Optional[_Device] = None
         self._connection_target = None
         self._monitor_stop = threading.Event()
@@ -235,6 +237,7 @@ class RvcCameraController:
                     f"PyRVC SystemInit 失败: {RVC.GetLastErrorMessage()}"
                 )
             self._inited = True
+            self._discovery_cache = None
 
     def system_shutdown(self) -> None:
         self._monitor_stop.set()
@@ -319,10 +322,13 @@ class RvcCameraController:
             "workingdist_far_mm": getattr(info, "workingdist_far_mm", None),
         }
 
-    def list_devices(self) -> List[Dict[str, Any]]:
+    def list_devices(self, *, max_age: float = 0) -> List[Dict[str, Any]]:
         """枚举所有 GigE/USB 设备（只读，不打开相机）。"""
         self.system_init()
         with self._lock:
+            if (max_age > 0 and self._discovery_cache is not None
+                    and time.monotonic() - self._discovery_checked < min(max_age, 5)):
+                return [dict(item) for item in self._discovery_cache]
             # SDK 示例：ret, devices = RVC.SystemListDevices(opt)
             # devices 是 list，len(devices) 即实际设备数
             scan_result = RVC.SystemListDevices(RVC.SystemListDeviceTypeEnum.All)
@@ -331,6 +337,8 @@ class RvcCameraController:
             for dev in devices:
                 ip = self._device_ip(dev)
                 result.append(self._info_dict(dev, ip))
+            self._discovery_cache = [dict(item) for item in result]
+            self._discovery_checked = time.monotonic()
             return result
 
 
@@ -646,7 +654,18 @@ class RvcCameraController:
             "projector_brightness": projector_brightness,
             "save_2d": save_2d,
         }
+        started = time.perf_counter()
+        timings = {}
+        checkpoint = started
+
+        def mark(stage):
+            nonlocal checkpoint
+            now = time.perf_counter()
+            timings[stage] = round((now - checkpoint) * 1000, 2)
+            checkpoint = now
+
         with self._lock:
+            mark("lock_wait_ms")
             self._ensure_connected_locked()
 
             self._reload_config()
@@ -663,6 +682,7 @@ class RvcCameraController:
             token = f"{stamp}_{self.capture_count + 1:06d}"
 
             options, native_mode = self._build_options(self._dev.family, overrides)
+            mark("prepare_ms")
             # IsOpen can remain true on a stale SDK handle. Rebuild it on a
             # failed acquisition, then retry only once (before saving any output).
             for attempt in range(2):
@@ -679,6 +699,7 @@ class RvcCameraController:
                     self._ensure_connected_locked()
                     options, native_mode = self._build_options(self._dev.family, overrides)
 
+            mark("sdk_capture_ms")
             scale = (
                 float(pointcloud_scale)
                 if pointcloud_scale is not None
@@ -711,7 +732,9 @@ class RvcCameraController:
                 # 兜底：保留展平格式
                 cloud = pm_flat
             if scale != 1.0:
-                cloud = cloud * scale
+                # pm_flat already owns a float64 copy; do not allocate another
+                # full cloud, and never modify the SDK-owned PointMap buffer.
+                cloud *= scale
             result["width"] = width
             result["height"] = height
             if cloud.ndim == 3:
@@ -719,9 +742,11 @@ class RvcCameraController:
             else:
                 result["point_count"] = int(np.isfinite(cloud).all(axis=1).sum())
 
+            mark("pointcloud_convert_ms")
             npy_path = output_dir / f"pointcloud_{token}.npy"
             np.save(npy_path, cloud)
             result["pointcloud_npy"] = str(npy_path)
+            mark("save_npy_ms")
 
             if save_ply:
                 ply_path = output_dir / f"pointcloud_{token}.ply"
@@ -744,6 +769,7 @@ class RvcCameraController:
                 if saved:
                     result["pointcloud_ply"] = str(ply_path)
 
+            mark("save_ply_ms")
             # ── 2D 图像：X2 需传 camera_id（SDK 示例：img = x2.GetImage(camera_id)）──
             if save_2d:
                 try:
@@ -778,6 +804,10 @@ class RvcCameraController:
             self.capture_count += 1
             self.state.mode = native_mode
             self.last_error = ""
+            mark("save_2d_ms")
+            timings["total_ms"] = round((time.perf_counter() - started) * 1000, 2)
+            result["timings"] = timings
+            logger.info("3D 采集耗时 frame=%s mode=%s timings=%s", self.capture_count, native_mode, timings)
             return result
 
 

@@ -36,12 +36,28 @@ from .services import MesService, describe_mes_runtime
 def record_list(request):
     from .models import LocalBinding
     keyword = request.GET.get('keyword', '').strip()
+    seal_status = request.GET.get('seal_status', '').strip().upper()
+    valid_statuses = {choice[0] for choice in LocalBinding.SealStatus.choices}
+    if seal_status not in valid_statuses:
+        seal_status = ''
     rows = LocalBinding.objects.order_by('-updated_at', '-pk')
     if keyword:
         rows = rows.filter(Q(rack_code__icontains=keyword) | Q(bin_code__icontains=keyword) | Q(product_codes__icontains=keyword))
+    if seal_status:
+        rows = rows.filter(seal_status=seal_status)
     page = Paginator(rows, 10).get_page(request.GET.get('page'))
-    return render(request, 'mes/record_list.html', {'binding_rows': page, 'binding_page': page,
-        'keyword': keyword, 'mes_runtime': describe_mes_runtime()})
+    if request.GET.get('mes_parameters') == '1':
+        ids = [int(value) for value in request.GET.get('ids', '').split(',') if value.isdigit()][:100]
+        fields = ('id', 'mes_part_no', 'mes_hu_max_qty', 'mes_hu_qty', 'mes_pkg_type_code')
+        return JsonResponse({'rows': list(LocalBinding.objects.filter(pk__in=ids).values(*fields))})
+    return render(request, 'mes/record_list.html', {
+        'binding_rows': page,
+        'binding_page': page,
+        'keyword': keyword,
+        'seal_status': seal_status,
+        'seal_status_choices': LocalBinding.SealStatus.choices,
+        'mes_runtime': describe_mes_runtime(),
+    })
 
 
 @require_http_methods(['POST'])
@@ -61,22 +77,87 @@ def local_binding_save(request):
             record.delete()
             messages.success(request, '本地记录已删除。')
         else:
-            code = request.POST.get('rack_code', '').strip()
-            products = list(dict.fromkeys(x.strip() for x in request.POST.get('product_codes', '').splitlines() if x.strip()))
-            bin_code = request.POST.get('bin_code', '').strip()
-            if not code or len(code) > 64 or len(bin_code) > 128 or any(len(x) > 128 for x in products):
-                error = '料框码必填且不超过64字；产品条码和区位号不超过128字。'
-            elif LocalBinding.objects.filter(rack_code=code).exclude(pk=record.pk).exists():
-                error = '该料框码已有记录，请编辑现有记录。'
+            if record.pk and record.seal_status == LocalBinding.SealStatus.OK:
+                error = '该料框已封箱（OK），不可修改绑定数据。'
             else:
-                record.rack_code, record.product_codes, record.bin_code = code, products, bin_code
-                record.save()
-                messages.success(request, '本地绑定已保存。')
+                code = request.POST.get('rack_code', '').strip()
+                bound_codes = list(record.bound_product_codes or []) if record.pk else []
+                if 'pending_product_codes' in request.POST:
+                    pending_input = [x.strip() for x in request.POST.get('pending_product_codes', '').splitlines() if x.strip()]
+                    products = list(dict.fromkeys(bound_codes + pending_input))
+                else:
+                    products = list(dict.fromkeys(x.strip() for x in request.POST.get('product_codes', '').splitlines() if x.strip()))
+                bin_code = request.POST.get('bin_code', '').strip()
+                expected_qty = record.expected_quantity if record.pk else 0
+                if 'expected_quantity' in request.POST:
+                    raw_expected = request.POST.get('expected_quantity', '').strip()
+                    if raw_expected == '':
+                        expected_qty = 0
+                    elif raw_expected.isascii() and raw_expected.isdigit() and int(raw_expected) <= 10000:
+                        expected_qty = int(raw_expected)
+                    else:
+                        error = '期望数量必须为 0 至 10000 的整数，或留空。'
+
+                if error is None:
+                    missing_bound = [item for item in bound_codes if item not in products]
+                    if not code or len(code) > 64 or len(bin_code) > 128 or any(len(x) > 128 for x in products):
+                        error = '料框码必填且不超过64字；产品条码和区位号不超过128字。'
+                    elif record.pk and bound_codes and code != record.rack_code:
+                        error = '已有产品条码成功绑定 MES，不可修改料框码。'
+                    elif missing_bound:
+                        preview = '、'.join(missing_bound[:3]) + (' 等' if len(missing_bound) > 3 else '')
+                        error = f'以下产品条码已成功绑定 MES，不可在本地修改或删除（MES 无解绑接口）：{preview}'
+                    elif (
+                        LocalBinding.objects.filter(rack_code=code)
+                        .exclude(seal_status=LocalBinding.SealStatus.OK)
+                        .exclude(pk=record.pk)
+                        .exists()
+                    ):
+                        error = '该料框码已有未封箱或封箱异常记录，请直接编辑现有记录。'
+                    else:
+                        record.rack_code = code
+                        record.product_codes = products
+                        record.bin_code = bin_code
+                        record.expected_quantity = expected_qty
+                        record.save()
+                        messages.success(request, '本地绑定已保存。')
     if wants_json:
         return JsonResponse({'success': not bool(error), 'error': error}, status=400 if error else 200)
     if error:
         messages.error(request, error)
     return redirect('mes:record_list')
+
+
+@require_http_methods(['POST'])
+def local_binding_seal(request, binding_id):
+    """POST /mes/api/local-binding/<id>/seal/ — 依次绑定新增条码并自动封箱。"""
+    from .binding_service import manual_seal_binding
+
+    force_partial = False
+    partial_reason = ''
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            body = json.loads(request.body or b'{}')
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({'success': False, 'error': '请求体不是有效的 JSON'}, status=400)
+        if not isinstance(body, dict):
+            return JsonResponse({'success': False, 'error': '请求体必须是 JSON 对象'}, status=400)
+        force_partial = bool(body.get('force_partial', False))
+        partial_reason = str(body.get('partial_reason', '') or '').strip()
+    else:
+        force_partial = str(request.POST.get('force_partial', '')).lower() in ('1', 'true', 'yes', 'on')
+        partial_reason = str(request.POST.get('partial_reason', '') or '').strip()
+
+    result = manual_seal_binding(
+        binding_id,
+        force_partial=force_partial,
+        partial_reason=partial_reason,
+        mes_service=MesService(),
+    )
+    status_code = result.pop('status_code', 200)
+    response = JsonResponse(result, status=status_code)
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 # YFPO SOAP 返回字段 -> 中文短标签（用于接口记录的友好摘要）

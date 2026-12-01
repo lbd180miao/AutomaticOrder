@@ -25,35 +25,39 @@ class CaptureCompletionTests(TestCase):
         plc = PLCAdapter(MemoryPLCTransport())
         plc.write_point('position_trigger', True)
         state = {'phase': 'WAIT_TRIGGER', 'recipe_id': 1, 'layer_no': 1}
+        original_write = plc.write_point
+        plc.write_point = Mock(wraps=original_write)
 
         def capture(*_, on_captured):
             self.assertTrue(plc.read_point('position_trigger'))
             on_captured()
-            self.assertFalse(plc.read_point('position_done'))
-            plc.write_point('position_done', False)  # PLC proceeds while calculating.
+            plc.write_point.assert_not_called()  # Capture completion has no PLC handshake.
             return {'is_success': True, 'compensation_x': 1,
                     'compensation_y': 2, 'compensation_z': 3}
 
         step(state, plc, capture)
-        self.assertFalse(plc.read_point('position_done'))
-        self.assertFalse(plc.read_point('position_success'))
+        self.assertEqual([c.args[0] for c in plc.write_point.call_args_list],
+                         ['layer_delta_' + axis for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')])
+        self.assertTrue(plc.read_point('position_trigger'))
         self.assertEqual(plc.read_point('layer_delta_z2'), 0)
         step(state, plc, Mock(side_effect=AssertionError('duplicate capture')))
         self.assertEqual(state['phase'], 'WAIT_ACK')
         plc.write_point('position_trigger', False)
         step(state, plc, Mock(side_effect=AssertionError('duplicate capture')))
         plc.write_point('position_trigger', True)
+        plc.write_point.reset_mock()
         step(state, plc, capture)
         self.assertEqual(state['count'], 2)
 
     def test_capture_failure_does_not_signal_photo_complete(self):
         plc = PLCAdapter(MemoryPLCTransport())
         plc.write_point('position_trigger', True)
-        step({'phase': 'WAIT_TRIGGER', 'recipe_id': 1, 'layer_no': 1}, plc,
-             Mock(side_effect=RuntimeError('camera disconnected')))
+        with patch.object(plc, 'write_point', wraps=plc.write_point) as write:
+            step({'phase': 'WAIT_TRIGGER', 'recipe_id': 1, 'layer_no': 1}, plc,
+                 Mock(side_effect=RuntimeError('camera disconnected')))
+        self.assertEqual([c.args for c in write.call_args_list],
+                         [('layer_delta_' + axis, 0) for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')])
         self.assertTrue(plc.read_point('position_trigger'))
-        self.assertFalse(plc.read_point('position_done'))
-        self.assertFalse(plc.read_point('position_success'))
 
     def test_real_capture_boundary_precedes_calculation(self):
         recipe = SimpleNamespace(roi_config={'cloud_center_reference': True}, layer_count=1,

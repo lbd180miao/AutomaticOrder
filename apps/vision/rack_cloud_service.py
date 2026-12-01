@@ -110,20 +110,29 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
         original = record.vision_task.images.filter(image_type='ORIGINAL').last()
         archive_history(record.vision_task, recipe, layer_no, cloud, metadata, payload,
                         original.file.path if original else None)
-        timings['archive_ms'] = round((perf_counter() - archiving) * 1000, 1)
+        timings['archive_dispatch_ms'] = round((perf_counter() - archiving) * 1000, 1)
         timings['total_ms'] = round((perf_counter() - started) * 1000, 1)
         RackLocationResult.objects.filter(pk=record.pk).update(result_data=payload)
         from apps.devices.listener_logs import record as log_event
-        log_event('3d', f'任务 #{record.vision_task_id} 耗时：配准 {timings["registration_ms"]} ms，投影及校验 {timings["projection_validation_ms"]} ms，结果及图像保存 {timings["result_images_ms"]} ms，点云归档 {timings["archive_ms"]} ms')
+        log_event('3d', f'任务 #{record.vision_task_id} 耗时：配准 {timings["registration_ms"]} ms，投影及校验 {timings["projection_validation_ms"]} ms，结果及图像保存 {timings["result_images_ms"]} ms，归档提交 {timings["archive_dispatch_ms"]} ms')
     return payload
 
 
 def archive_history(task, recipe, layer_no, cloud, metadata, result, image_path):
-    from django.conf import settings
+    if task.job_id:
+        from .archive_queue import enqueue
+        enqueue(task, result)
+        return
     from .offline_data_service import OfflineDataPackageService
     from .offline_data_views import _hand_eye_matrix, _robot_pose_matrix
+    from .recipe_paths import resolve_history_3d_dir
 
-    service = OfflineDataPackageService(base_dir=settings.VISION_HISTORY_PACKAGE_DIR)
+    history_dir = resolve_history_3d_dir(recipe, create=True)
+    service = OfflineDataPackageService(
+        base_dir=history_dir,
+        history=True,
+        recipe_id=getattr(recipe, 'pk', None),
+    )
     return service.create_package(
         cloud, _hand_eye_matrix(recipe), _robot_pose_matrix(recipe), recipe.roi_config,
         recipe, layer_no, {**metadata.get('camera', {}), 'source': metadata.get('source', 'unknown')},
@@ -143,6 +152,10 @@ def save_result(recipe, payload, *, layer_no, token='', product=None, rack=None,
         )
         if task is None:
             task = VisionTask.objects.create(**task_values)
+        elif task.job_id:
+            from .task_lifecycle import active, TaskExpired
+            if not active(task).update(updated_at=timezone.now()):
+                raise TaskExpired('任务已结束，拒绝保存迟到结果')
         else:
             for name in ('status', 'finished_at', 'error_message'):
                 setattr(task, name, task_values[name])

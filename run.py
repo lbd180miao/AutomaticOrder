@@ -55,6 +55,9 @@ def main(argv=None):
     import whitenoise.middleware  # Ensure PyInstaller includes this module.
     import django
     django.setup()
+    # Existing field databases must match the new code before any query runs.
+    from startup_migrations import apply_pending_migrations
+    apply_pending_migrations()
     import logging
     logging.getLogger('apps.rvc_camera').setLevel(logging.INFO)
     from waitress import create_server
@@ -70,6 +73,8 @@ def main(argv=None):
     server = create_server(application, host=args.host, port=args.port, threads=args.threads)
     from apps.vision.history_cycle import start_history_timer
     start_history_timer()
+    from apps.vision.archive_queue import start_worker
+    start_worker()
     gateway_server = None
     try:
         if deployment.get('role') == 'external':
@@ -77,6 +82,8 @@ def main(argv=None):
         if settings.MES_GATEWAY_ENABLED:
             from apps.mes.remote_client import start_worker
             start_worker()
+        from apps.devices.plc_io import clear_stale_heartbeat_pause
+        clear_stale_heartbeat_pause()
         start_listener()
         from apps.vision.foam_live import start_automatic
         start_automatic()
@@ -89,6 +96,10 @@ def main(argv=None):
         print(f'Serving on http://{server.effective_host}:{server.effective_port}', flush=True)
         server.run()
     finally:
+        from apps.vision.archive_queue import stop_worker as stop_archive_worker
+        stop_archive_worker()
+        from apps.vision.history_cycle import stop_history_timer
+        stop_history_timer()
         from apps.devices.health import stop_monitor
         stop_monitor()
         stop_listener()

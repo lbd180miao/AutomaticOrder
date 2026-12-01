@@ -36,6 +36,8 @@ def cleanup_history(today=None):
     ], default=str, ensure_ascii=False).replace('\\', '/')
     removed = 0
     for task in expired.iterator():
+        if hasattr(task, 'archive_job') and task.archive_job.status != 'DONE':
+            continue
         paths = set()
         for name in task.images.values_list('file', flat=True):
             paths.add(str(name))

@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}设备设置 - AutomaticBoxing{% endblock %}
 {% block page_class %}device-overview{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=inspection-overview-3">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261130-plc-sim">{% endblock %}
 {% block content %}
 {% csrf_token %}
 <p><a href="{% url 'devices:status' %}">← 返回设备页面</a></p>
@@ -27,6 +27,28 @@
   <div><h2 id="device-alarm-title">报警记录</h2><p>查看设备异常报警，支持按日期查询记录和查看详情。</p></div>
   <a class="detail-label" href="{% url 'devices:alarm_records' %}">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
 </section>
+<section class="mapping-library mapping-heading plc-sim-clickable-card" id="plc-manual-sim-card" aria-labelledby="plc-manual-sim-title">
+  <div>
+    <div class="plc-sim-card-title">
+      <h2 id="plc-manual-sim-title">PLC手动模拟</h2>
+      <span id="plc-sim-mode-badge" class="plc-sim-badge" data-active="{% if manual_simulation %}true{% else %}false{% endif %}" data-mode="{% if real_plc_auto %}real_plc_auto{% elif manual_simulation %}manual_simulation{% else %}auto{% endif %}">{% if real_plc_auto %}真实PLC调试中{% elif manual_simulation %}手动模拟中{% else %}自动模式{% endif %}</span>
+    </div>
+    <p>手动修改 DB 配置表并翻转布尔触发位，暂停真实 PLC 自动模式以调试本机业务流程。</p>
+  </div>
+  <a class="detail-label" id="plc-manual-sim-entry" href="{% url 'devices:plc_simulation' %}"><span id="plc-manual-sim-entry-label">{% if manual_simulation %}进入调试台{% else %}进入模拟{% endif %}</span><img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
+</section>
+<dialog id="plc-sim-confirm-dialog" class="plc-sim-dialog" aria-labelledby="plc-sim-confirm-title">
+  <div class="plc-sim-dialog-box">
+    <h3 id="plc-sim-confirm-title">切换至 PLC 手动模拟模式</h3>
+    <p class="plc-sim-dialog-question">是否进行手动模拟PLC模式，停止自动模式？</p>
+    <p class="plc-sim-dialog-note">确认后将停止真实 PLC 自动监听，切换为本机内存模拟 DB 配置表；您可以在调试页面直接修改条码、点击按钮翻转布尔值驱动业务流程，调试结束后可随时恢复自动模式。</p>
+    <p id="plc-sim-dialog-error" class="plc-sim-dialog-error" role="alert"></p>
+    <div class="plc-sim-dialog-actions">
+      <button type="button" id="plc-sim-cancel-btn" class="plc-sim-btn-secondary">取消</button>
+      <button type="button" id="plc-sim-confirm-btn" class="plc-sim-btn-primary">确认进入手动模拟</button>
+    </div>
+  </div>
+</dialog>
 <script>
 (function () {
   const healthGrid = document.getElementById('device-health-grid');
@@ -97,6 +119,99 @@
   let debugEnabled = false;
   let debugChanging = false;
   let debugRevision = 0;
+  let manualSimulationEnabled = {{ manual_simulation|yesno:"true,false" }};
+  let realPlcAutoEnabled = {{ real_plc_auto|yesno:"true,false" }};
+  const simBadge = document.getElementById('plc-sim-mode-badge');
+  const simEntry = document.getElementById('plc-manual-sim-entry');
+  const simEntryLabel = document.getElementById('plc-manual-sim-entry-label');
+  const simDialog = document.getElementById('plc-sim-confirm-dialog');
+  const simConfirmBtn = document.getElementById('plc-sim-confirm-btn');
+  const simCancelBtn = document.getElementById('plc-sim-cancel-btn');
+  const simDialogError = document.getElementById('plc-sim-dialog-error');
+  function syncManualSimUI(active, realPlcAuto) {
+    manualSimulationEnabled = !!active;
+    if (typeof realPlcAuto === 'boolean') realPlcAutoEnabled = realPlcAuto;
+    if (simBadge) {
+      simBadge.dataset.active = String(manualSimulationEnabled);
+      simBadge.dataset.mode = realPlcAutoEnabled ? 'real_plc_auto' : (manualSimulationEnabled ? 'manual_simulation' : 'auto');
+      simBadge.textContent = realPlcAutoEnabled ? '真实PLC调试中' : (manualSimulationEnabled ? '手动模拟中' : '自动模式');
+    }
+    if (simEntryLabel) {
+      simEntryLabel.textContent = manualSimulationEnabled ? '进入调试台' : '进入模拟';
+    }
+  }
+  function openSimDialog() {
+    if (!simDialog) return;
+    simDialogError.textContent = '';
+    simConfirmBtn.disabled = false;
+    simCancelBtn.disabled = false;
+    simConfirmBtn.textContent = '确认进入手动模拟';
+    if (typeof simDialog.showModal === 'function') {
+      if (!simDialog.open) simDialog.showModal();
+    } else {
+      simDialog.setAttribute('open', 'open');
+    }
+  }
+  function closeSimDialog() {
+    if (!simDialog) return;
+    if (typeof simDialog.close === 'function') {
+      if (simDialog.open) simDialog.close();
+    } else {
+      simDialog.removeAttribute('open');
+    }
+  }
+  if (simEntry) {
+    simEntry.addEventListener('click', event => {
+      if (manualSimulationEnabled) return;
+      event.preventDefault();
+      openSimDialog();
+    });
+  }
+  const simCard = document.getElementById('plc-manual-sim-card');
+  if (simCard && simEntry) {
+    simCard.addEventListener('click', event => {
+      if (event.target.closest('a, button')) return;
+      simEntry.click();
+    });
+  }
+  if (simCancelBtn) {
+    simCancelBtn.addEventListener('click', closeSimDialog);
+  }
+  if (simDialog) {
+    simDialog.addEventListener('click', event => {
+      if (event.target === simDialog) closeSimDialog();
+    });
+  }
+  if (simConfirmBtn) {
+    simConfirmBtn.addEventListener('click', async () => {
+      simDialogError.textContent = '';
+      simConfirmBtn.disabled = true;
+      simCancelBtn.disabled = true;
+      simConfirmBtn.textContent = '正在切换…';
+      try {
+        const response = await fetch('{% url "devices:api_plc_simulation" %}', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+          },
+          body: JSON.stringify({action: 'enable'})
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || '切换手动模拟模式失败');
+        }
+        syncManualSimUI(true, Boolean(data.real_plc_auto));
+        closeSimDialog();
+        window.location.href = simEntry.href;
+      } catch (error) {
+        simDialogError.textContent = error.message || '切换失败，请重试';
+        simConfirmBtn.disabled = false;
+        simCancelBtn.disabled = false;
+        simConfirmBtn.textContent = '确认进入手动模拟';
+      }
+    });
+  }
   function updateDebugButton(state) {
     if (debugChanging) return;
     debugEnabled = !!state.enabled;
@@ -131,9 +246,26 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '查询失败');
       if (revision === debugRevision && data.debug) updateDebugButton(data.debug);
-      const names = {'2d':'2D', '3d':'3D', mes:'MES', rack:'料框码', connection:'连接'};
+      if (typeof data.manual_simulation === 'boolean') syncManualSimUI(data.manual_simulation, Boolean(data.real_plc_auto));
+      const names = {'2d':'2D', '3d':'3D', mes:'MES', rack:'料框码', connection:'连接', plc:'PLC'};
       const waiting = data.auto_start ? '正在启动自动监听' : '外部电脑手动模式';
-      document.querySelector('.plc-log-state').textContent = (data.running ? (data.inputs && data.inputs.error ? '连接异常 · 正在重连' : '监听中') : waiting);
+      const sample = data.inputs || {};
+      const warnings = sample.warnings || {};
+      const hasWarnings = Object.keys(warnings).length > 0;
+      const simRange = data.sim_input_range || 'DB2.DBB102～171';
+      let stateText = waiting;
+      if (data.real_plc_auto) {
+        stateText = sample.error
+          ? `真实 PLC 调试读取异常（${simRange}）· 正在重连`
+          : (hasWarnings
+            ? `真实 PLC 调试读取运行中（${simRange}，部分条码格式异常已忽略）`
+            : `真实 PLC 调试读取运行中（监听 ${simRange}，与外边 DB2.DBB0～69 隔离）`);
+      } else if (data.manual_simulation) {
+        stateText = '手动模拟模式运行中（已停止真实 PLC 自动模式）';
+      } else if (data.running) {
+        stateText = sample.error ? '连接异常 · 正在重连' : (hasWarnings ? '监听中（部分条码格式异常已忽略）' : '监听中');
+      }
+      document.querySelector('.plc-log-state').textContent = stateText;
       const inputs = [
         ['product_barcode', '当前产品条码', 'DB2.DBB0 · String[20]'],
         ['scan_complete', '扫码完成', 'DB2.DBX22.0 · Bool'],
@@ -146,18 +278,20 @@
         ['rack_working', '料箱 1 工作中', 'DB2.DBX68.7 · Bool'],
         ['rack_working_2', '料箱 2 工作中', 'DB2.DBX69.0 · Bool']
       ];
+      const liveAddresses = data.point_addresses || {};
       const panel = document.getElementById('plc-input-status');
       panel.replaceChildren();
-      const sample = data.inputs || {};
       const stale = !sample.checked_at || Date.now() - Date.parse(sample.checked_at) > 15000;
       inputs.forEach(([key, title, address]) => {
         const row = document.createElement('p');
         row.dataset.point = key;
         const value = (sample.values || {})[key];
+        const warnMsg = warnings[key];
         const state = !data.running ? waiting : sample.error ? '等待连接'
-          : stale ? '正在连接，等待读取' : value == null ? '等待读取'
+          : stale ? '正在连接，等待读取' : warnMsg ? '格式异常（已忽略）'
+          : value == null ? '等待读取'
           : typeof value === 'boolean' ? (value ? 'TRUE · 高电平' : 'FALSE · 等待上升沿') : '已读到：' + (value || '空');
-        [title, address, state].forEach(text => { const cell = document.createElement('span'); cell.textContent = text; row.appendChild(cell); });
+        [title, liveAddresses[key] || address, state].forEach(text => { const cell = document.createElement('span'); cell.textContent = text; row.appendChild(cell); });
         panel.appendChild(row);
       });
       output.replaceChildren();

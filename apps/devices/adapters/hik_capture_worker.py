@@ -304,15 +304,17 @@ def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
         while True:
             # Continuous clients keep acquisition running between requests.
             image_path = output_dir / f'preview_{uuid.uuid4().hex}.{extension}'
-            if not grabbing:
+            starting = not grabbing
+            if starting:
                 ret = cam.MV_CC_StartGrabbing()
                 if ret != 0:
                     raise RuntimeError(f'MVS start grabbing failed: 0x{ret & 0xffffffff:08x}')
                 grabbing = True
             # MVS permits clearing buffers only after StartGrabbing.
-            ret = cam.MV_CC_ClearImageBuffer()
-            if ret != 0:
-                raise RuntimeError(f'MVS clear image buffer failed: 0x{ret & 0xffffffff:08x}')
+            if starting or not payload.get('continuous'):
+                ret = cam.MV_CC_ClearImageBuffer()
+                if ret != 0:
+                    raise RuntimeError(f'MVS clear image buffer failed: 0x{ret & 0xffffffff:08x}')
 
             frame = mvs.MV_FRAME_OUT()
             memset(byref(frame), 0, sizeof(frame))
@@ -343,7 +345,8 @@ def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
                     memory.buf[:] = string_at(frame.pBufAddr, int(image.nImageLen))
                     descriptor = {'shared_memory': memory.name, 'size': int(image.nImageLen),
                                   'width': int(image.nWidth), 'height': int(image.nHeight),
-                                  'pixel_type': int(image.enPixelType)}
+                                  'pixel_type': int(image.enPixelType),
+                                  'frame_number': int(frame.stFrameInfo.nFrameNum)}
                     cam.MV_CC_FreeImageBuffer(frame)
                     frame = None
                     if not payload.get('continuous'):

@@ -89,7 +89,7 @@
 }
 </style><section class="vision-history" aria-labelledby="vision-history-title">
   <div class="vision-history-heading">
-    <p>自动保存检测数据与图片；启动时保留当天和上一个有记录的生产日。显示符合条件的最近 200 条记录。</p>
+    <p>2D 录像按次记录，支持回放与下载，录像保留 48 小时。录像与图片任务各显示符合条件的最近 200 条记录。</p>
   </div>
   <form method="get" class="vision-history-filters">
     <label for="vision-type">视觉类型
@@ -104,6 +104,21 @@
     <a href="{% url 'vision:task_history' %}" class="btn btn-secondary">重置</a>
   </form>
   {% if filter_error %}<p class="vision-filter-error" role="alert">{{ filter_error }}</p>{% endif %}
+  {% if vision_type != '3d' %}
+  <h2>2D 视频记录</h2>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>录制时间</th><th>来源</th><th>配方</th><th>时长</th><th>检测结果</th><th>操作</th></tr></thead>
+    <tbody>{% for video in video_records %}<tr>
+      <td>{{ video.time|date:"Y-m-d H:i:s" }}</td><td>{{ video.source }}</td><td>{{ video.recipe }}</td>
+      <td>{{ video.duration|default_if_none:"—" }} 秒</td>
+      <td>{{ video.result }}{% if video.error %}<details><summary>失败原因</summary>{{ video.error }}</details>{% endif %}</td>
+      <td>{% if video.available %}<a class="btn btn-sm btn-primary" href="{% url 'vision:video_history_player' video.token %}">播放视频</a>
+      <a class="btn btn-sm" href="{% url 'vision:video_history_download' video.token %}">下载原始视频</a>
+      {% else %}<span class="muted">视频未生成或已清理</span>{% endif %}</td>
+    </tr>{% empty %}<tr><td colspan="6">暂无符合条件的 2D 视频记录</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  <h2>图片任务记录（含旧版 2D）</h2>
 <form id="bulk-delete" method="post" action="{% url 'vision:delete_selected_tasks' %}?vision_type={{ vision_type|urlencode }}&amp;date_from={{ date_from|urlencode }}">
   {% csrf_token %}
   <button type="submit" class="btn btn-danger" disabled>删除所选记录</button>
@@ -140,6 +155,10 @@
           {% if t.status == 'SUCCESS' %}<span class="badge badge-ok">{{ t.get_status_display }}</span>
           {% elif t.status == 'FAILED' %}<span class="badge badge-fail">{{ t.get_status_display }}</span>
           {% else %}<span class="badge badge-running">{{ t.get_status_display }}</span>{% endif %}
+          {% if t.stage %}<div>阶段：{{ t.stage_label }} · 耗时 {{ t.elapsed_seconds }} 秒</div>{% endif %}
+          {% if t.plc_status %}<div>PLC：{% if t.plc_status == 'VERIFIED' %}补偿已回读确认{% elif t.plc_status == 'CLEARED' %}失败清零已回读确认{% elif t.plc_status == 'CLEAR_FAILED' %}失败清零未确认{% else %}正在回写{% endif %}{% if t.plc_error %} · {{ t.plc_error }}{% endif %}</div>{% endif %}
+          {% if t.archive_job %}<div {% if t.archive_job.status == 'WAITING' or t.archive_job.status == 'PENDING' or t.archive_job.status == 'RUNNING' %}data-archive-active="true"{% endif %}>归档：{{ t.archive_job.status_label }}{% if t.archive_job.elapsed_ms != None %} · {{ t.archive_job.elapsed_ms }} ms{% endif %}</div>
+          {% if t.archive_job.error_message %}<div>归档错误：{{ t.archive_job.error_message }}</div>{% endif %}{% endif %}
           {% if t.error_message %}<details><summary>失败原因</summary><p style="white-space:pre-wrap;max-width:420px;">{{ t.error_message }}</p></details>{% endif %}
         </td>
         <td>
@@ -200,6 +219,12 @@
       event.preventDefault();
     }
   });
+  // Do not interrupt record selection or an open failure explanation.
+  const hasRunning = {% if tasks %}[{% for t in tasks %}'{{ t.status }}'{% if not forloop.last %},{% endif %}{% endfor %}].includes('RUNNING'){% else %}false{% endif %};
+  if (hasRunning || document.querySelector('[data-archive-active]')) setInterval(() => {
+    if (!document.hidden && !count() && !document.querySelector('details[open]') &&
+        !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) window.location.reload();
+  }, 5000);
   window.addEventListener('pageshow', update);
   update();
 })();

@@ -18,7 +18,9 @@ report = {}
 for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
     archive = CArchiveReader(str(folder / (role + '.exe'))).open_embedded_archive('PYZ.pyz')
-    modules = ('rvc_service.camera_controller', 'rvc_service.server',
+    modules = ('apps.mes.binding_service', 'apps.vision.recipe_utils',
+               'apps.vision.history_cycle', 'apps.vision.rack_rivet_detection',
+               'rvc_service.camera_controller', 'rvc_service.server',
                'apps.vision.rack_rivet', 'apps.vision.rack_cloud_roi', 'apps.vision.rack_robot_points',
                'apps.vision.rack_cloud_service', 'apps.vision.rack_location', 'apps.vision.rack_dual_point_views',
                'apps.vision.migrations.0031_dual_rack_vision_defaults', 'apps.vision.foam_selection', 'apps.vision.plc_defaults', 'apps.vision.views_foam_stream',
@@ -30,7 +32,9 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
         code = archive.extract(module)
         source = ROOT / (module.replace('.', '/') + '.py')
         assert signature(code) == signature(compile(source.read_text(encoding='utf-8'), code.co_filename, 'exec')), module
-    for relative in ('static/vision/js/rack_dual_point.js', 'static/vision/js/rack_result_tables.js',
+    for relative in ('static/vision/js/rack_locator_workbench.js',
+                     'staticfiles/vision/js/rack_locator_workbench.js', 'templates/vision/rack_locator_panel.html',
+                     'static/vision/js/rack_dual_point.js', 'static/vision/js/rack_result_tables.js',
                      'staticfiles/vision/js/rivet_recipes.js', 'staticfiles/vision/js/rack_result_tables.js',
                      'staticfiles/vision/js/rack_dual_point.js', 'templates/vision/rack_dual_point_panel.html',
                      'static/vision/css/rivet_recipes.css', 'static/devices/foam_live_status.js', 'static/vision/js/foam_stream.js',

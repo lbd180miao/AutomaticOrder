@@ -37,6 +37,8 @@ def validate(model, data, **relations):
             raise ValueError(f'{name} 必须是布尔值')
         if isinstance(field, models.IntegerField) and not (value is None and field.null) and type(value) is not int:
             raise ValueError(f'{name} 必须是整数')
+        if isinstance(field, models.CharField) and not (value is None and field.null) and not isinstance(value, str):
+            raise ValueError(f'{name} 必须是字符串')
     obj.full_clean()
     return obj
 

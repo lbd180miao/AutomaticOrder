@@ -69,6 +69,40 @@ class RivetTests(TestCase):
         offsets = robot_point_difference(reference['measurement'], reference, self.context)['offsets']
         np.testing.assert_allclose(offsets, [[0, 0, 0]])
 
+    def test_preview_rejects_ambiguous_candidates_without_measuring(self):
+        hits = [dict(u=10., v=10., ranking_score=90.),
+                dict(u=16., v=10., ranking_score=89.)]
+        with patch.object(rack_rivet, 'detect_image', return_value=(hits, {})), patch.object(
+                rack_rivet, 'measure_with_fallback') as measure:
+            preview = rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, 'P1_rivet')
+        self.assertFalse(preview['success'])
+        self.assertEqual(preview['rivets'], [])
+        self.assertIn('多个', preview['errorMessage'])
+        measure.assert_not_called()
+
+    def test_preview_returns_only_unique_winner(self):
+        hits = [dict(u=16., v=10., ranking_score=30.),
+                dict(u=10., v=10., ranking_score=90.)]
+        with patch.object(rack_rivet, 'detect_image', return_value=(hits, {})), patch.object(
+                rack_rivet, 'measure_with_fallback', return_value={'xyz_mm': [1, 2, 3]}) as measure:
+            preview = rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, 'P1_rivet')
+        self.assertEqual(preview['pixels'], [[10., 10.]])
+        measure.assert_called_once()
+
+    def test_large_bright_head_uses_boundary_despite_texture_proposal(self):
+        import cv2
+        from .rack_rivet_detection import detect_image
+        for center, radius in [((40, 45), 15), ((65, 55), 18)]:
+            image = np.full((100, 120), 30, np.uint8)
+            cv2.circle(image, center, radius, 230, -1)
+            with patch('apps.vision.rack_rivet_detection.appearance_detect') as appearance:
+                hits, counts = detect_image(image, (0, 0, 120, 100))
+            appearance.assert_not_called()
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]['center_method'], 'boundary_circle_fit')
+            np.testing.assert_allclose([hits[0]['u'], hits[0]['v']], center, atol=1.)
+            self.assertAlmostEqual(hits[0]['radius_px'], radius, delta=1.)
+
     def test_displacement_includes_whole_rack_translation(self):
         reference = {'measurement': self.measurement(self.xyz)}
         moved = self.xyz + [100, 200, 300]

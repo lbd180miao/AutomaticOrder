@@ -336,7 +336,7 @@ class RealDepthCameraProvider(DepthCameraProvider):
     ) -> Dict[str, Any]:
         try:
             service = self._acquire_service()
-            frame = service.capture_frame_data(frame_type='POINTCLOUD', save_record=True)
+            frame = service.capture_frame_data(frame_type='POINTCLOUD', save_record=True, save_ply=False)
             width = int(frame.get('width') or frame.get('image_width') or 0)
             height = int(frame.get('height') or frame.get('image_height') or 0)
             data = self._normalize_pointcloud(frame.get('data'), width, height)

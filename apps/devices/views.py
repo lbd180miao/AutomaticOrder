@@ -13,7 +13,14 @@ from django.views.decorators.http import require_POST, require_http_methods
 from .models import Device, DeviceSignalRecord
 from apps.core.constants import DeviceType, DeviceStatus
 from .log_context import traced
-from .plc_db100 import DB100_POINTS, DB_NUMBER, ACTIVE_OUTPUT_NAMES
+from .plc_db100 import (
+    DB100_POINTS,
+    DB_NUMBER,
+    ACTIVE_OUTPUT_NAMES,
+    get_db_number,
+    get_points,
+    get_points_by_name,
+)
 
 
 PLC_POINT_DEFINITIONS = DB100_POINTS
@@ -26,9 +33,28 @@ def api_device_health(request):
     if request.GET.get('view') == 'inspection':
         import time
         from .health import STALE_AFTER
+        from .heartbeat_status import snapshot as heartbeat_snapshot
+        from . import plc_simulation
         from apps.workflow.listener import input_status, listener_running
         sample = input_status()
         running = listener_running()
+        plc_row = next((item for item in data.get('devices', []) if item.get('kind') == 'plc'), None)
+        plc_state = plc_row.get('state') if plc_row else None
+        profile = plc_simulation.get_sim_db_profile() if (
+            plc_simulation.is_enabled() or plc_simulation.is_real_plc_auto()
+        ) else None
+        hb_point = profile.points_by_name.get('heartbeat') if profile else None
+        default_addr = (
+            f'DB{profile.db_number}.DBX{hb_point.offset}.{hb_point.bit}'
+            if profile and hb_point else 'DB2.DBX70.0'
+        )
+        default_short = f'{hb_point.offset}.{hb_point.bit}' if hb_point else '70.0'
+        data['heartbeat'] = heartbeat_snapshot(
+            listener_running=running,
+            plc_state=plc_state,
+            default_address=default_addr,
+            default_short_address=default_short,
+        )
         fresh = bool(running and sample.get('sampled_at') and
                      time.monotonic() - sample['sampled_at'] <= STALE_AFTER and
                      not sample.get('error'))
@@ -52,11 +78,15 @@ def api_manual_debug(request):
         if value not in ('true', 'false'):
             return JsonResponse({'error': '请选择是否手动调试'}, status=400)
         enabled = value == 'true'
+    adapter = None
     try:
-        return JsonResponse({'enabled': get_plc_adapter().manual_debug(enabled)})
+        adapter = get_plc_adapter()
+        return JsonResponse({'enabled': adapter.manual_debug(enabled)})
     except Exception as exc:
         logger.exception('读取或更新 PLC 手动调试状态失败')
         return JsonResponse({'error': str(exc)}, status=503)
+    finally:
+        _close_debug_plc(adapter)
 
 
 @require_POST
@@ -418,14 +448,14 @@ def plc_config(request):
                 'rack': rack,
                 'slot': slot,
                 'heartbeat_interval': max(1, min(10, heartbeat_interval)),
-                'db_number': DB_NUMBER,
+                'db_number': get_db_number(),
                 'tcp_port': 102,
                 'model': 'S7-1200',
             }
             plc.save(update_fields=['address', 'protocol', 'configuration', 'updated_at'])
     return render(request, 'devices/plc_config.html', {
         'plc': plc,
-        'plc_points': PLC_POINT_DEFINITIONS,
+        'plc_points': get_points(),
     })
 
 
@@ -479,8 +509,8 @@ def plc_debug(request):
     plc = _get_plc_device()
     return render(request, 'devices/plc_debug.html', {
         'plc': plc,
-        'plc_points': PLC_POINT_DEFINITIONS,
-        'db_number': DB_NUMBER,
+        'plc_points': get_points(),
+        'db_number': get_db_number(),
         'foam_recipes': VisionRecipe.objects.filter(recipe_type='FOAM_2D', is_active=True).order_by('name'),
         'position_recipes': RackLocationRecipe.objects.filter(enabled=True).order_by('recipe_name'),
         'simulated': getattr(settings, 'AUTOMATIC_ORDER', {}).get('USE_SIMULATED_DEVICES', False),
@@ -521,7 +551,7 @@ def api_plc_read(request):
                 'direction': point.direction,
                 'offset': point.offset,
                 'bit': point.bit,
-                'db_number': DB_NUMBER,
+                'db_number': get_db_number(),
                 'value': value,
                 'timestamp': timezone.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3],
             })
@@ -608,14 +638,15 @@ def _api_plc_write(request):
 
             # 写入点位
             from .listener_logs import event
-            event('plc', '人工调试请求', f'写入 {point_name}', '开始写入及回读', value=value, db=DB_NUMBER, offset=point.offset, bit=point.bit)
+            db_number = get_db_number()
+            event('plc', '人工调试请求', f'写入 {point_name}', '开始写入及回读', value=value, db=db_number, offset=point.offset, bit=point.bit)
             adapter.write_point(point_name, value)
 
             # 回读验证
             read_back = adapter.read_point(point_name)
             verified = read_back == value
             event('plc', '人工写入已发送', f'回读 {point_name}', '回读一致' if verified else '回读不一致，未确认成功',
-                  level='INFO' if verified else 'ERROR', expected=value, actual=read_back, db=DB_NUMBER, offset=point.offset)
+                  level='INFO' if verified else 'ERROR', expected=value, actual=read_back, db=db_number, offset=point.offset)
 
             return JsonResponse({
                 'success': verified,
@@ -627,7 +658,7 @@ def _api_plc_write(request):
                 'direction': point.direction,
                 'offset': point.offset,
                 'bit': point.bit,
-                'db_number': DB_NUMBER,
+                'db_number': db_number,
                 'written_value': value,
                 'read_back_value': read_back,
                 'timestamp': timezone.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3],
@@ -777,13 +808,191 @@ def api_plc_logs(request):
     except ValueError as exc:
         return JsonResponse({'error': str(exc)}, status=400)
     window = PLCLogWindow.objects.get(pk=1)
-    from datetime import timedelta
+    from . import plc_simulation
+    from .plc_db100 import DEFAULT_OUTER_PROFILE, format_db_address, get_sim_db_profile
+    active_profile = get_sim_db_profile() if plc_simulation.is_enabled() else DEFAULT_OUTER_PROFILE
+    point_addresses = {
+        pt.name: f'{format_db_address(pt.data_type, pt.offset, pt.bit, db_number=active_profile.db_number)} · '
+                 f'{"Bool" if pt.data_type == "BOOL" else "String[20]" if pt.data_type == "STRING[20]" else pt.data_type}'
+        for pt in active_profile.points if pt.direction == 'IN'
+    }
     response = JsonResponse({'records': list(rows.order_by('-pk').values(
         'id', 'created_at', 'category', 'message', 'level', 'event_code', 'trace_id', 'cause', 'action', 'outcome', 'context')[:200]),
         'alarms': list(alarms.order_by('-pk').values(
             'id', 'created_at', 'category', 'message', 'level', 'event_code', 'trace_id')[:50]),
         'debug': debug_status(),
+        'manual_simulation': plc_simulation.is_enabled(),
+        'real_plc_auto': plc_simulation.is_real_plc_auto(),
+        'sim_input_range': plc_simulation.input_range_summary(),
+        'point_addresses': point_addresses,
         'inputs': input_status(), 'auto_start': settings.PLC_LISTENER_AUTO_START, 'running': listener_running(), 'next_clear_at': None})
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+def settings_page(request):
+    from . import plc_simulation
+    return render(request, 'devices/settings.html', {
+        'manual_simulation': plc_simulation.is_enabled(),
+        'real_plc_auto': plc_simulation.is_real_plc_auto(),
+        'sim_input_range': plc_simulation.input_range_summary(),
+    })
+
+
+def plc_simulation_page(request):
+    from . import plc_simulation
+    return render(request, 'devices/plc_simulation.html', {
+        'snapshot': plc_simulation.get_snapshot(),
+    })
+
+
+def _recent_simulation_logs():
+    from .listener_logs import cleanup
+    from .models import PLCListenerLog
+    try:
+        cleanup()
+    except Exception:
+        pass
+    return list(
+        PLCListenerLog.objects
+        .exclude(category='connection')
+        .order_by('-pk')
+        .values('id', 'created_at', 'category', 'level', 'message', 'event_code')[:25]
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def api_plc_simulation(request):
+    from . import plc_simulation
+
+    if request.method == 'GET':
+        response = JsonResponse({
+            'success': True,
+            **plc_simulation.get_snapshot(),
+            'logs': _recent_simulation_logs(),
+        })
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode('utf-8') or '{}')
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse({'success': False, 'error': '无效的 JSON 请求数据'}, status=400)
+        if not isinstance(payload, dict):
+            return JsonResponse({'success': False, 'error': '请求体必须为 JSON 对象'}, status=400)
+    else:
+        payload = request.POST
+
+    action = str(payload.get('action') or '').strip()
+    try:
+        if action == 'enable':
+            snapshot = plc_simulation.enable_simulation(reset=True)
+            msg = (
+                f'当前已在「自动读取真实 PLC」模式（{snapshot["input_range"]}），已保留真实 PLC 调试监听'
+                if snapshot.get('real_plc_auto') else
+                '已停止外边 PLC 自动模式，进入本页手动模拟模式'
+            )
+            data = {'success': True, 'message': msg, **snapshot}
+        elif action == 'enable_real_plc':
+            snapshot = plc_simulation.enable_real_plc_auto()
+            data = {
+                'success': True,
+                'message': f'已开启「自动读取真实 PLC」，正在监听本页 DB 输入点位 {snapshot["input_range"]}（与外边 {snapshot["outer_db_range"]} 隔离）',
+                **snapshot,
+            }
+        elif action == 'disable_real_plc':
+            snapshot = plc_simulation.disable_real_plc_auto()
+            data = {
+                'success': True,
+                'message': '已取消「自动读取真实 PLC」，退回本页手动模拟模式；如需恢复外边正式自动模式，请点击「停止手动模拟，恢复自动模式」',
+                **snapshot,
+            }
+        elif action == 'disable':
+            snapshot = plc_simulation.disable_simulation()
+            data = {'success': True, 'message': '已停止本页模式，恢复外边正式 PLC 自动模式（DB2.DBB0～69）', **snapshot}
+        elif action == 'reset':
+            snapshot = plc_simulation.reset_inputs()
+            data = {'success': True, 'message': '已清空所有条码并将全部布尔位复位为 false', **snapshot}
+        elif action == 'set':
+            key = str(payload.get('key') or '').strip()
+            result = plc_simulation.set_input_value(key, payload.get('value', ''))
+            snapshot = result.pop('snapshot')
+            data = {
+                'success': True,
+                'message': f'已写入 {result["label"]}（{result["db2_address"]}）= {result["value"] if result["value"] != "" else "空"}',
+                'changed': result,
+                **snapshot,
+            }
+        elif action == 'toggle':
+            key = str(payload.get('key') or '').strip()
+            result = plc_simulation.toggle_input_value(key)
+            snapshot = result.pop('snapshot')
+            prev_text = 'true' if result['previous'] else 'false'
+            curr_text = 'true' if result['value'] else 'false'
+            data = {
+                'success': True,
+                'message': f'已翻转 {result["label"]}（{result["db2_address"]}）：{prev_text} → {curr_text}',
+                'changed': result,
+                **snapshot,
+            }
+        elif action == 'pulse':
+            key = str(payload.get('key') or '').strip()
+            duration_ms = payload.get('duration_ms', 350)
+            result = plc_simulation.pulse_input_value(key, duration_ms=duration_ms)
+            snapshot = result.pop('snapshot')
+            data = {
+                'success': True,
+                'message': f'已发送脉冲 {result["label"]}（{result["db2_address"]}）：false → true → false（约 {result["duration_ms"]}ms 后自动复位）',
+                'changed': result,
+                **snapshot,
+            }
+        elif action == 'update_addresses':
+            result = plc_simulation.update_db_addresses(
+                db_number=payload.get('db_number'),
+                inputs=payload.get('inputs'),
+                outputs=payload.get('outputs'),
+            )
+            snapshot = result.pop('snapshot')
+            data = {
+                'success': True,
+                'message': f'已保存 DB{result["db_number"]} 地址配置（缓冲区 {result["db_size"]} 字节），已立即生效',
+                'changed': result,
+                **snapshot,
+            }
+        elif action == 'shift_addresses':
+            result = plc_simulation.shift_db_addresses(
+                base_offset=payload.get('base_offset'),
+                db_number=payload.get('db_number'),
+            )
+            snapshot = result.pop('snapshot')
+            data = {
+                'success': True,
+                'message': f'已按起始字节 +{result["base_offset"]} 平移 DB{result["db_number"]} 全部点位地址并保存',
+                'changed': result,
+                **snapshot,
+            }
+        elif action == 'reset_addresses':
+            result = plc_simulation.reset_db_addresses()
+            snapshot = result.pop('snapshot')
+            data = {
+                'success': True,
+                'message': '已恢复本页默认 DB2 调试地址（输入 DB2.DBB102～171，输出 DB2.DBX70.0～DBW100）',
+                'changed': result,
+                **snapshot,
+            }
+        else:
+            return JsonResponse({'success': False, 'error': f'不支持的操作：{action or "空"}'}, status=400)
+    except ValueError as exc:
+        return JsonResponse({'success': False, 'error': str(exc)}, status=400)
+    except RuntimeError as exc:
+        return JsonResponse({'success': False, 'error': str(exc)}, status=409)
+    except Exception as exc:
+        logger.exception('PLC 手动模拟接口操作失败')
+        return JsonResponse({'success': False, 'error': f'操作失败：{exc}'}, status=500)
+
+    data['logs'] = _recent_simulation_logs()
+    response = JsonResponse(data)
     response['Cache-Control'] = 'no-store'
     return response
 

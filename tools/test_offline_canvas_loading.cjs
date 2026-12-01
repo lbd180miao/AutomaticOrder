@@ -14,10 +14,11 @@ class Element {
   appendChild(node) { this.children.push(node); }
   replaceChildren() { this.children = []; }
   before() {} after() {} setAttribute() {}
-  getBoundingClientRect() { return {width: 20, height: 10}; }
+  getBoundingClientRect() { return {left: 0, top: 0, width: 20, height: 10}; }
+  setPointerCapture() {}
   getContext() { return new Proxy({}, {get: () => () => {}}); }
 }
-function setup({previewComplete = false, fail = false, decodeFail = false, rivetEvaluation = false} = {}) {
+function setup({previewComplete = false, fail = false, decodeFail = false, rivetEvaluation = false, decodeGate} = {}) {
   const nodes = {}, get = id => nodes[id] ||= new Element();
   get('dp-rack-layers').value = '3'; get('recipe-select').value = '7';
   get('rack-workbench').dataset.mode = 'dual';
@@ -34,7 +35,7 @@ function setup({previewComplete = false, fail = false, decodeFail = false, rivet
     window, MutationObserver: class { observe() {} },
     Image: class {
       constructor() { this.naturalWidth = 20; this.naturalHeight = 10; }
-      async decode() { if (decodeFail) throw new Error('原图解码失败'); }
+      async decode() { if (decodeFail) throw new Error('原图解码失败'); if (decodeGate) await decodeGate; }
     },
     fetch: async (url, options) => {
       calls++;
@@ -56,15 +57,15 @@ function setup({previewComplete = false, fail = false, decodeFail = false, rivet
       return {ok: !fail, json: async () => fail ? {success: false, errorMessage: '缺少原图'} : {
         success: true, image_url: '/original', depth_preview_url: '/depth', width: 20, height: 10,
         reference: rivetEvaluation ? {measurement: {points: []}} : null,
-        config: {imageSize: [20, 10], rack_layers: 3,
+        config: {imageSize: [20, 10], rack_layers: rivetEvaluation ? 4 : 3,
           rois: rivetEvaluation ? [1, 2, 3].map(i => ({target: `P${i}_rivet`, x: i, y: 1, width: 5, height: 5}))
-            : [{target: 'P1_cross', x: 1, y: 1, width: 5, height: 5}]},
+            : [{target: 'P1_rivet', x: 1, y: 1, width: 5, height: 5}]},
         image_token: 'image', cloud_token: 'cloud', three_d_status: '就绪'
       }};
     },
     setTimeout,
   });
-  return {bridge, get, requests, calls: () => calls};
+  return {bridge, get, requests, calls: () => calls, publishCapture: payload => { frame = payload; }};
 }
 function selectRecipe(app, id) {
   app.get('recipe-select').value = id;
@@ -72,6 +73,45 @@ function selectRecipe(app, id) {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
+  {
+    // A real capture must await the editable canvas, independent of disabled
+    // button mutations and of the hidden preview's load event.
+    let release;
+    const app = setup({decodeGate: new Promise(resolve => { release = resolve; })});
+    app.bridge.startCapture();
+    assert.equal(app.get('dp-evaluate').disabled, true);
+    app.publishCapture({pointcloud_token: 'live-1', source: 'rvc_camera'});
+    const loading = app.bridge.finishCapture();
+    await settle();
+    assert.throws(() => app.bridge.startCapture(), /当前操作尚未完成/);
+    assert.equal(app.get('dp-canvas').hidden, true);
+    release(); await loading;
+    const canvas = app.get('dp-canvas');
+    assert.equal(canvas.hidden, false);
+    await app.get('dp-targets').children[0].handlers.click[0]();
+    canvas.handlers.pointerdown[0]({button: 0, pointerId: 1, clientX: 10, clientY: 2});
+    for (const handler of canvas.handlers.pointermove) handler({clientX: 18, clientY: 9});
+    const roi = app.bridge.snapshot().roi_config.rivet_config.rois[0];
+    assert.deepEqual(JSON.parse(JSON.stringify(roi)), {id: 'roi1', target: 'P1_rivet', x: 10, y: 2, width: 8, height: 7});
+    assert.throws(() => app.bridge.startCapture(), /结束框选/);
+  }
+  for (const options of [{fail: true}, {decodeFail: true}]) {
+    const app = setup(options);
+    app.bridge.startCapture(); app.publishCapture({pointcloud_token: 'live-bad'});
+    await assert.rejects(app.bridge.finishCapture(), /加载画布失败/);
+    app.bridge.failCapture(new Error('加载画布失败'));
+    assert.equal(app.get('dp-evaluate').disabled, false);
+    assert.match(app.get('dp-frame-status').textContent, /加载画布失败/);
+  }
+  {
+    const app = setup();
+    for (const token of ['live-1', 'live-2']) {
+      app.bridge.startCapture(); app.publishCapture({pointcloud_token: token});
+      await app.bridge.finishCapture();
+      assert.equal(app.get('dp-canvas').hidden, false);
+      assert.equal(app.requests.at(-1).pointcloud_token, token);
+    }
+  }
   {
     const app = setup({rivetEvaluation: true});
     await app.bridge.load({pointcloud_token: 'three-rivet-frame'});
@@ -82,7 +122,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(rows.length, 3, 'centers must display directly from evaluation');
     assert.deepEqual(rows.map(row => row.children[0].textContent), ['P1', 'P2', 'P3']);
     assert.equal(rows[0].children[8].textContent, '1000.000');
-    assert.equal(app.get('dp-write-plc').disabled, false);
+    assert.equal(app.get('dp-write-plc').disabled, true, 'four-layer mode does not publish PLC offsets');
   }
   for (const packageFirst of [true, false]) {
     const app = setup();

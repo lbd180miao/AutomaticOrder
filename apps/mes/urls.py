@@ -12,6 +12,7 @@ urlpatterns = [
     path('communication/status/', communication_views.status, name='communication_status'),
     path('communication/control/', communication_views.control, name='communication_control'),
     path('api/local-binding/save/', views.local_binding_save, name='local_binding_save'),
+    path('api/local-binding/<int:binding_id>/seal/', views.local_binding_seal, name='local_binding_seal'),
     path('gateway/', gateway_views.page, name='gateway'),
     path('gateway/status/', gateway_views.status, name='gateway_status'),
     path('gateway/test/', gateway_views.test, name='gateway_test'),

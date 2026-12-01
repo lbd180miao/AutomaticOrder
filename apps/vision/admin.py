@@ -16,7 +16,9 @@ admin.site.register(VisionTask)
 @admin.register(RackLocationRecipe)
 class RackLocationRecipeAdmin(admin.ModelAdmin):
     list_display = (
-        'recipe_name', 'foam_color', 'foam_duration_seconds', 'position_no', 'layer_no', 'rack_side',
+        'recipe_name', 'foam_color', 'foam_duration_seconds',
+        'history_3d_dir', 'video_2d_dir',
+        'position_no', 'layer_no', 'rack_side',
         'standard_x', 'standard_y', 'standard_z', 'confidence_threshold', 'enabled',
     )
     list_filter = ('enabled', 'rack_side', 'layer_no')

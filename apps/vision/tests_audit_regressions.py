@@ -41,7 +41,9 @@ class ContinuousRecoveryTests(SimpleTestCase):
             CameraAdapter, '_stream_active', False
         ), patch('apps.devices.adapters.plc.PLCAdapter.write_point', side_effect=AssertionError('PLC write')), patch(
             'apps.vision.foam_ng_log.record', side_effect=flaky_record
-        ):
+        ), patch.object(live, 'manual_status', return_value=True), patch.object(
+            live, 'active_selection', return_value={'recipe_id': 1, 'foam_color': 'gray'}
+        ), patch.object(live, '_audit'):
             try:
                 live.start()
                 deadline = time.monotonic() + 4
@@ -90,12 +92,23 @@ class LatestRackTests(TestCase):
     def test_capture_failure_has_production_task(self):
         from apps.workflow.station_service import ExistingVisionGateway
         from .models import VisionTask
-        with patch('apps.vision.plc_defaults.get_default_recipe', return_value=Mock(pk=1,layer_no=1)), patch(
+        from .test_recipe_factory import automatic_recipe
+        from .models import PlcVisionDefaults
+        recipe = automatic_recipe(recipe_name='capture-failure')
+        PlcVisionDefaults.objects.create(pk=1, rack_recipe=recipe)
+        gateway = ExistingVisionGateway(service=Mock())
+        # Execute the capture synchronously so the test transaction is visible;
+        # submit_position must still close the failed production task.
+        def run_capture(channel, callback):
+            callback()
+        with patch.object(gateway, '_submit_capture', side_effect=run_capture), patch(
             'apps.vision.rack_location.Rack3DLocator.acquire_workbench', side_effect=RuntimeError('camera disconnected')
-        ), patch('apps.workflow.station_service.record'):
+        ):
             with self.assertRaisesRegex(RuntimeError, 'camera disconnected'):
-                ExistingVisionGateway(service=Mock())._capture_position_job()
+                gateway.submit_position({'rack_slot': 1})
         task = VisionTask.objects.get()
         self.assertTrue(task.is_production)
         self.assertEqual(task.status, 'FAILED')
         self.assertIsNotNone(task.finished_at)
+        from .models import VisionArchiveJob
+        self.assertFalse(VisionArchiveJob.objects.filter(task=task).exists())

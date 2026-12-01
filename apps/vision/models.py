@@ -20,6 +20,15 @@ from .models_3d_roi import (
 
 
 class VisionTask(TimeStampedModel):
+    plc_status = models.CharField(max_length=24, blank=True)
+    plc_error = models.TextField(blank=True)
+    plc_finished_at = models.DateTimeField(null=True, blank=True)
+
+    job_id = models.CharField(max_length=64, blank=True, db_index=True)
+    stage = models.CharField(max_length=32, blank=True)
+    stage_started_at = models.DateTimeField(null=True, blank=True)
+    deadline_at = models.DateTimeField(null=True, blank=True)
+
     is_production = models.BooleanField(default=False)
     task_type = models.CharField(max_length=64, choices=VisionTaskType.choices)
     product = models.ForeignKey('production.Product', null=True, blank=True, on_delete=models.SET_NULL)
@@ -29,8 +38,29 @@ class VisionTask(TimeStampedModel):
     finished_at = models.DateTimeField(null=True, blank=True)
     error_message = models.TextField(blank=True)
 
+    @property
+    def stage_label(self):
+        return {'QUEUED': '等待处理', 'CAPTURING': '相机采集', 'CALCULATING': '计算与保存',
+                'COMPLETED': '处理完成', 'INTERRUPTED': '任务中断'}.get(self.stage, self.stage)
+
     def __str__(self):
         return f'{self.task_type}:{self.status}'
+
+
+class VisionArchiveJob(TimeStampedModel):
+    task = models.OneToOneField(VisionTask, on_delete=models.CASCADE, related_name='archive_job')
+    status = models.CharField(max_length=16, default='WAITING', db_index=True)
+    payload = models.JSONField(default=dict)
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True)
+    package_path = models.TextField(blank=True)
+    elapsed_ms = models.FloatField(null=True, blank=True)
+
+    @property
+    def status_label(self):
+        return {'WAITING': '等待检测结果', 'PENDING': '等待归档', 'RUNNING': '正在归档',
+                'DONE': '归档完成', 'FAILED': '归档失败，待重试'}.get(self.status, self.status)
 
 
 class RackLocationRecipe(TimeStampedModel):
@@ -47,6 +77,18 @@ class RackLocationRecipe(TimeStampedModel):
         '2D 泡棉检测时间（秒）',
         default=5,
         choices=((5, '5 秒'), (10, '10 秒'), (15, '15 秒')),
+    )
+    history_3d_dir = models.CharField(
+        '3D 历史记录路径',
+        max_length=512,
+        default='3d_SDK/pic1',
+        help_text='3D 定位历史数据包保存目录；支持绝对路径或相对数据目录的路径。',
+    )
+    video_2d_dir = models.CharField(
+        '2D 视频保存路径',
+        max_length=512,
+        default='2d_SDK/pic',
+        help_text='2D 泡棉触发录像保存目录；支持绝对路径或相对数据目录的路径。',
     )
     rack_type = models.CharField(max_length=64, blank=True)
     rack_side = models.CharField(
@@ -156,6 +198,23 @@ class RackLocationRecipe(TimeStampedModel):
     def __str__(self):
         rack_no = self.rack_type or '未设置料架号'
         return f'{self.recipe_name}（{self.layer_count}层料架，{rack_no}）'
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from .recipe_paths import validate_history_3d_dir, validate_video_2d_dir
+
+        super().clean()
+        errors = {}
+        for field_name, validator in (
+            ('history_3d_dir', validate_history_3d_dir),
+            ('video_2d_dir', validate_video_2d_dir),
+        ):
+            try:
+                setattr(self, field_name, validator(getattr(self, field_name)))
+            except ValueError as exc:
+                errors[field_name] = str(exc)
+        if errors:
+            raise ValidationError(errors)
 
     def applies_to(self, *, position_no, layer_no):
         return (

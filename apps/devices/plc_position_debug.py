@@ -217,8 +217,9 @@ def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=
         task.error_message = str(exc)
         raise
     finally:
-        task.finished_at = timezone.now()
-        task.save(update_fields=['status', 'error_message', 'finished_at', 'updated_at'])
+        if not task.job_id:
+            task.finished_at = timezone.now()
+            task.save(update_fields=['status', 'error_message', 'finished_at', 'updated_at'])
 
 
 def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captured_payload=None):
@@ -229,7 +230,7 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
     if not 1 <= layer_no <= recipe.layer_count:
         raise ValueError('当前层号超出配方范围')
     from apps.vision.rack_location import Rack3DLocator, RackLocationService
-    record('3d', f'自动采集：开始调用 RVC 相机，配方 ID={recipe_id}')
+    record('3d', f'自动采集：{"复用已采集帧" if captured_payload is not None else "开始调用 RVC 相机"}，配方 ID={recipe_id}')
     try:
         captured = captured_payload if captured_payload is not None else Rack3DLocator().capture(recipe_id=recipe_id, layer_no=layer_no)
     except Exception as exc:
@@ -242,6 +243,10 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
 
     def archive_failure(message):
         from apps.vision.rack_cloud_service import archive_history
+        if task is not None and task.job_id:
+            from apps.vision.archive_queue import enqueue
+            enqueue(task, {'task_id': task.pk, 'is_success': False, 'error_message': message})
+            return
         if task is None or not (Path(settings.MEDIA_ROOT) / token).is_file():
             return
         cloud = service._load_workbench_pointcloud(token)
@@ -259,6 +264,7 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
             record('3d', '自动采集：开始定位计算')
             result = service.calculate_workbench(
                 token=token, recipe_id=recipe_id, layer_no=layer_no, save_record=True, task=task,
+                acquired=captured.get("_acquired"),
             )
             return dual_group_position(result, recipe)
     except Exception as exc:

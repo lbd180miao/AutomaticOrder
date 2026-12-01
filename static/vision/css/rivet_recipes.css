@@ -47,10 +47,19 @@
 .rp-dialog h2 { margin-top: 0; font-size: calc(20px + var(--ui-font-increase, 0px)); }
 .rp-field { display: grid; gap: 6px; font-size: calc(13px + var(--ui-font-increase, 0px)); }
 .rp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rp-fields-stack { grid-template-columns: 1fr; gap: 12px; }
+.rp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.rp-section-head h3 { margin: 0; }
+#rivet-recipes .rp-reset-btn { padding: 4px 10px; font-size: calc(12px + var(--ui-font-increase, 0px)); }
+.rp-sys-params { display: grid; gap: 8px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.rp-sys-params > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: calc(13px + var(--ui-font-increase, 0px)); }
+.rp-sys-params dt { color: #475569; font-weight: 700; }
+.rp-sys-params dd { margin: 0; overflow-wrap: anywhere; }
+.rp-sys-params code { padding: 2px 6px; border-radius: 5px; background: #eef2f7; color: #0f172a; font-size: 0.95em; }
 .rp-fields input, .rp-fields select { width: 100%; }
 #rp-message { white-space: pre-wrap; font-size: calc(13px + var(--ui-font-increase, 0px)); }
 #rp-message:empty { display: none; }
 .rp-footnote { margin: 14px 0; }
 .rp-empty { padding: 40px 20px; text-align: center; color: var(--text-muted); }
 #rivet-recipes :focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
-@media (max-width: 760px) { .rp-fields { grid-template-columns: 1fr; } .rp-row-actions { width: 100%; } .rp-status { margin-left: 0; } .rp-library-body { padding: 0 10px 10px; } .rp-card { padding: 12px; } }
+@media (max-width: 760px) { .rp-fields { grid-template-columns: 1fr; } .rp-sys-params > div { grid-template-columns: 1fr; gap: 2px; } .rp-row-actions { width: 100%; } .rp-status { margin-left: 0; } .rp-library-body { padding: 0 10px 10px; } .rp-card { padding: 12px; } }

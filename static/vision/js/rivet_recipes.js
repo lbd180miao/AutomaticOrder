@@ -2,6 +2,8 @@
   'use strict';
   const $=id=>document.getElementById('rp-'+id), root=document.getElementById('rivet-recipes');
   const api='/vision/api/vision/3d/recipes/', defaults='/vision/api/recipes/plc-defaults/';
+  const defaultHistory3d=root.dataset.defaultHistory3d||'3d_SDK/pic1';
+  const defaultVideo2d=root.dataset.defaultVideo2d||'2d_SDK/pic';
   const csrf=document.querySelector('[name=csrfmiddlewaretoken]').value;
   let recipes=[],editId=null,copyId=null;
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -28,7 +30,11 @@
         point?.status||m?.status||'未示教'];
     });
     const duration=Number(recipe.foam_duration_seconds)||5;
-    return `<h3>2D 泡棉倒伏检测</h3><p>泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 检测时间：${duration} 秒 · 触发录像检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'标准模板已就绪':esc((summary.issues||['待示教']).join('；'))}</p>
+    const historyDir=recipe.history_3d_dir||defaultHistory3d;
+    const videoDir=recipe.video_2d_dir||defaultVideo2d;
+    const resolvedHistory=recipe.resolved_history_3d_dir&&recipe.resolved_history_3d_dir!==historyDir?` <span class="rp-note">（实际目录：${esc(recipe.resolved_history_3d_dir)}）</span>`:'';
+    const resolvedVideo=recipe.resolved_video_2d_dir&&recipe.resolved_video_2d_dir!==videoDir?` <span class="rp-note">（实际目录：${esc(recipe.resolved_video_2d_dir)}）</span>`:'';
+    return `<h3>系统参数</h3><dl class="rp-sys-params"><div><dt>3D 历史记录路径</dt><dd><code>${esc(historyDir)}</code>${resolvedHistory}</dd></div><div><dt>2D 视频保存路径</dt><dd><code>${esc(videoDir)}</code>${resolvedVideo}</dd></div></dl><h3>2D 泡棉倒伏检测</h3><p>泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 检测时间：${duration} 秒 · 触发录像检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'标准模板已就绪':esc((summary.issues||['待示教']).join('；'))}</p>
       <h3>铆钉标准模板 · 相机坐标系</h3>${table(['铆钉','ROI x / y / 宽 / 高（px）','标准 X / Y / Z（mm）','检测分（非概率）','有效点 / 采样点','状态'],rows)}
       <p class="rp-note">算法：${esc(summary.version||'待建立铆钉模板')} · 图像尺寸：${esc(summary.image_size?.join(' × ')||'—')} · 保存时间：${esc(summary.taught_at||'—')}<br>模板拍照姿态：${summary.robot_transform_context?'已保存':'未保存，发送 PLC 前需有效手眼标定与拍照姿态'}<br>补偿限值：X ±${num(recipe.max_offset_x)} / Y ±${num(recipe.max_offset_y)} / Z ±${num(recipe.max_offset_z)} mm</p>`;
   }
@@ -57,15 +63,24 @@
   }
   function edit(recipe=null,copy=false){
     editId=copy?null:recipe?.id;copyId=copy?recipe.id:null;$('form').reset();
-    const values={foam_color:'gray',foam_duration_seconds:5,recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,...recipe};
+    const values={foam_color:'gray',foam_duration_seconds:5,recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,history_3d_dir:defaultHistory3d,video_2d_dir:defaultVideo2d,...recipe};
+    if(!values.history_3d_dir)values.history_3d_dir=defaultHistory3d;
+    if(!values.video_2d_dir)values.video_2d_dir=defaultVideo2d;
     if(copy)values.recipe_name+=' - 副本';
     for(const el of $('form').elements)if(el.name&&values[el.name]!==undefined)el.value=String(values[el.name]);
     $('title').textContent=copy?'复制视觉配方':recipe?'编辑视觉配方':'新增视觉配方';$('dialog').showModal();
   }
   $('create').onclick=()=>edit();$('cancel').onclick=()=>$('dialog').close();$('search').oninput=render;
+  if($('reset-paths'))$('reset-paths').onclick=()=>{
+    $('form').elements.history_3d_dir.value=defaultHistory3d;
+    $('form').elements.video_2d_dir.value=defaultVideo2d;
+  };
   $('form').onsubmit=async e=>{
     e.preventDefault();const body=Object.fromEntries(new FormData($('form')));
     for(const key of ['foam_duration_seconds','layer_count','layer_no','position_no','max_offset_x','max_offset_y','max_offset_z'])body[key]=Number(body[key]);
+    body.history_3d_dir=String(body.history_3d_dir||'').trim();
+    body.video_2d_dir=String(body.video_2d_dir||'').trim();
+    if(!body.history_3d_dir||!body.video_2d_dir){note('请填写 3D 历史记录路径和 2D 视频保存路径',true);return;}
     if(body.layer_no>body.layer_count){note('检测层号不能超过料架层数',true);return;}
     body.enabled=body.enabled==='true';if(editId)body.id=editId;if(copyId)body.source_recipe_id=copyId;
     $('save').disabled=true;

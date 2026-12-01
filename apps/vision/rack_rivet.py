@@ -3,7 +3,8 @@ import copy
 import cv2
 import numpy as np
 
-from .algorithms.rivet_vendor.localize_rivets import detect_image, measure_with_fallback
+from .algorithms.rivet_vendor.localize_rivets import measure_with_fallback
+from .rack_rivet_detection import detect_image, candidate_error
 from .rack_cloud_match import pointmap, sensor_id
 from .rack_cloud_roi import image_roi, required_targets
 
@@ -20,11 +21,14 @@ def inspect_roi(cloud, image, config, metadata, target):
     if len(boxes) != 1:
         raise ValueError('请框选一个区域')
     x, y, right, bottom = image_roi(boxes[0], gray.shape)
-    hits, _ = detect_image(gray, (x, y, right-x, bottom-y), config.get('min_radius', 4), config.get('max_radius', 13))
+    hits, counts = detect_image(gray, (x, y, right-x, bottom-y), config.get('min_radius', 4), config.get('max_radius', 20))
+    hits = sorted(hits, key=lambda h: h['ranking_score'], reverse=True)
+    error = candidate_error(hits)
     rows = [{'pixel': [hit['u'], hit['v']], 'score': hit.get('score'),
-             'radius_px': hit.get('radius_px'), 'measurement': measure_with_fallback(data, hit)} for hit in hits]
+             'radius_px': hit.get('radius_px'), 'measurement': measure_with_fallback(data, hit)}
+            for hit in (hits[:1] if not error else [])]
     return {'success': bool(rows), 'pixels': [row['pixel'] for row in rows], 'rivets': rows,
-            'errorMessage': '' if rows else '框内未识别到铆钉'}
+            'candidates': hits, 'counts': counts, 'errorMessage': error}
 
 
 def measure(cloud, image, config, metadata, *, preview_target=None):
@@ -47,15 +51,11 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
         roi = next(r for r in rois if r['target'] == target)
         x0, y0, x1, y1 = image_roi(roi, gray.shape)
         hits, counts = detect_image(gray, (x0, y0, x1-x0, y1-y0),
-                                    config.get('min_radius', 4), config.get('max_radius', 13))
+                                    config.get('min_radius', 4), config.get('max_radius', 20))
         hits = sorted(hits, key=lambda h: h['ranking_score'], reverse=True)
         measurement = None
-        error = ''
-        if not hits:
-            error = '未识别到铆钉'
-        elif len(hits) > 1 and hits[1]['ranking_score'] > hits[0]['ranking_score'] * .85:
-            error = '存在多个相近候选，请缩小 ROI'
-        else:
+        error = candidate_error(hits)
+        if not error:
             measurement = measure_with_fallback(data, hits[0])
             coords = np.asarray(measurement.get('xyz_mm'), dtype=float)
             if coords.shape != (3,) or not np.isfinite(coords).all():

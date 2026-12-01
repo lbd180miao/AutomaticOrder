@@ -32,7 +32,8 @@
     field('error').textContent=errorMessage;field('error').hidden=!errorMessage;
     if(!data.running||data.stale||data.error||!result){
       unavailable(data.error?errorLabel:data.stopping?'相机正在停止':(!data.manual&&data.running&&phase)?phase:hasPreview?'相机实时采集 · 等待有效检测结果':data.running?(phase||'等待有效画面'):'检测服务未运行',hasPreview);
-      field('detail').textContent=result?.state==='FALLEN'?'当前画面不可用，已保存的 NG 日志仍保留。':`68.4 上升沿触发录制 ${waitingSeconds}；录像保存在 2d_SDK/pic，自动清理两天前的记录。`;
+      const videoDir=data.selection?.video_2d_dir||data.configured_video_dir||'2d_SDK/pic';
+      field('detail').textContent=result?.state==='FALLEN'?'当前画面不可用，已保存的 NG 日志仍保留。':`68.4 上升沿触发录制 ${waitingSeconds}；录像保存在 ${videoDir}，自动清理两天前的记录。`;
       return;
     }
     field('connection').textContent=data.manual?'● 手动连续观察':phase;

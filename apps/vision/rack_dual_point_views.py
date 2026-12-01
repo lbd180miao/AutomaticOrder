@@ -41,7 +41,10 @@ def _original_image(data):
     source = str(data.get('source') or '')
     if source.startswith(('offline_package:', 'raw_package:')):
         from .offline_data_service import OfflineDataPackageService
-        svc = OfflineDataPackageService.for_library(data.get('package_library'))
+        svc = OfflineDataPackageService.for_library(
+            data.get('package_library'),
+            recipe_id=data.get('package_recipe_id') or data.get('recipe_id'),
+        )
         path = svc.get_2d_image(source.split(':', 1)[1])
         if path is None:
             raise ValueError('当前数据包缺少 2D 原图，无法显示 ROI 框选底图')
@@ -81,7 +84,10 @@ def _cloud_path(data):
     source = str(data.get('source') or '')
     if source.startswith(('offline_package:', 'raw_package:')):
         from .offline_data_service import OfflineDataPackageService
-        path = OfflineDataPackageService.for_library(data.get('package_library'))._package_dir(source.split(':', 1)[1])/'pointcloud.npy'
+        path = OfflineDataPackageService.for_library(
+            data.get('package_library'),
+            recipe_id=data.get('package_recipe_id') or data.get('recipe_id'),
+        )._package_dir(source.split(':', 1)[1])/'pointcloud.npy'
         if not path.is_file():
             raise ValueError('数据包缺少对应的 pointcloud.npy')
         return path
@@ -194,7 +200,10 @@ def _frame_package(data):
     source = str(data.get('source') or '')
     if source.startswith(('offline_package:', 'raw_package:')):
         from .offline_data_service import OfflineDataPackageService
-        directory = OfflineDataPackageService.for_library(data.get('package_library'))._package_dir(source.split(':', 1)[1])
+        directory = OfflineDataPackageService.for_library(
+            data.get('package_library'),
+            recipe_id=data.get('package_recipe_id') or data.get('recipe_id'),
+        )._package_dir(source.split(':', 1)[1])
         if (directory/'pointcloud.npy').is_file():
             return load_package(directory)
     path = _media_file(data['pointcloud_token'])
@@ -270,6 +279,13 @@ def recompute_robot_deviation(request):
         return error_response(exc)
 
 
+def _teaching_token(reference, recipe, data):
+    return signing.dumps({'reference': reference, 'recipe_id': recipe.pk,
+                          'recipe_version': recipe.updated_at.isoformat(),
+                          'image_token': data['image_token'], 'cloud_token': data['cloud_token']},
+                         salt=SALT+'-teaching', compress=True)
+
+
 @require_POST
 @traced
 def cloud_match(request):
@@ -307,6 +323,11 @@ def cloud_match(request):
         recipe = RackLocationRecipe.objects.get(pk=data['recipe_id'])
         algorithm = (data.get('config') or {}).get('algorithm', 'cloud_center')
         config_key, reference_key = algorithm_keys(algorithm)
+        if data.get('use_saved_config'):
+            saved_config = (recipe.roi_config or {}).get(config_key)
+            if not saved_config or not saved_config.get('rois'):
+                raise ValueError('请先保存 ROI 配方，再开始计算')
+            data['config'] = saved_config
         if action == 'preview_rivet':
             from .rack_rivet import measure
             config = data['config']
@@ -322,13 +343,24 @@ def cloud_match(request):
         if action == 'save_template':
             config = data['config']
             validate_config(config, image.shape)
-            reference = build_template(package['cloud'], config, package['metadata'], image)
+            if data.get('use_saved_config'):
+                taught = signing.loads(data.get('teach_token', ''), salt=SALT+'-teaching', max_age=3600)
+                if (taught['recipe_id'] != recipe.pk or
+                        taught['recipe_version'] != recipe.updated_at.isoformat() or
+                        taught['image_token'] != data['image_token'] or taught['cloud_token'] != data['cloud_token'] or
+                        taught['reference']['config'] != config):
+                    raise ValueError('配方或采集帧已变化，请重新开始计算后保存示教点')
+                reference = taught['reference']
+            else:
+                reference = build_template(package['cloud'], config, package['metadata'], image)
             try:
                 reference['measurement']['robot_transform_context'] = workspace_context()
             except ValueError:
                 pass
             with transaction.atomic():
                 recipe = RackLocationRecipe.objects.select_for_update().get(pk=recipe.pk)
+                if data.get('use_saved_config') and taught['recipe_version'] != recipe.updated_at.isoformat():
+                    raise ValueError('配方已变化，请重新开始计算')
                 recipe.roi_config = {**(recipe.roi_config or {}), reference_key: reference,
                                      config_key: config}
                 recipe.layer_count = config.get('rack_layers', recipe.layer_count)
@@ -340,6 +372,14 @@ def cloud_match(request):
         else:
             reference = (recipe.roi_config or {}).get(reference_key)
             config = data.get('config') or (recipe.roi_config or {}).get(config_key) or {}
+            if data.get('use_saved_config') and (not reference or reference.get('config') != config):
+                validate_config(config, image.shape)
+                reference = build_template(package['cloud'], config, package['metadata'], image)
+                if task:
+                    VisionTask.objects.filter(pk=task.pk).update(status='SUCCESS', finished_at=timezone.now())
+                return JsonResponse({'success': True, 'teaching_only': True, 'result': reference['measurement'],
+                    'reference': (recipe.roi_config or {}).get(reference_key), 'config': config,
+                    'teach_token': _teaching_token(reference, recipe, data), 'plc_publish_allowed': False})
             if reference and required_targets(config) != required_targets(reference['config']):
                 raise ValueError('料架层数与标准模板不同，请重新保存点云标准模板')
             if reference and config != reference['config']:
@@ -351,7 +391,11 @@ def cloud_match(request):
             payload = evaluate_cloud(recipe, package['cloud'], package['metadata'],
                 layer_no=int(data.get('layer_no') or 1), token=history_token,
                 task=task, save_record=True, algorithm=algorithm, camera_image=image)
-            return JsonResponse({'success': True, 'result': payload['result'],
+            teach_token = None
+            if data.get('use_saved_config') and payload['result'].get('success'):
+                taught_reference = {**reference, 'measurement': payload['result'], 'taught_at': timezone.now().isoformat()}
+                teach_token = _teaching_token(taught_reference, recipe, data)
+            return JsonResponse({'success': True, 'result': payload['result'], 'teach_token': teach_token,
                 'reference': payload['reference'], 'robot_result': payload['robot_result'],
                 'config': reference['config'], 'plc_publish_allowed': payload['plc_publish_allowed'],
                 'plc_payload': payload['plc_payload'],

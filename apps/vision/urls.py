@@ -8,10 +8,14 @@ from . import rack_dual_point_views
 from . import offline_data_views
 from .retired_foam_recipes import retired_recipe
 from . import views_foam_stream
+from . import video_history
 
 app_name = 'vision'
 
 urlpatterns = [
+    path('history/video/<str:token>/', video_history.player, name='video_history_player'),
+    path('history/video/<str:token>/frame/', video_history.frame, name='video_history_frame'),
+    path('history/video/<str:token>/download/', video_history.download, name='video_history_download'),
     path('api/foam/stream/config/', views_foam_stream.configuration, name='foam_stream_config'),
     path('api/foam/stream/video/', views_foam_stream.open_video, name='foam_stream_video'),
     path('api/foam/stream/video/<str:token>/frame/', views_foam_stream.video_frame, name='foam_stream_frame'),

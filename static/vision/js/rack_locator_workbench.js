@@ -13,8 +13,39 @@
     $('rl-status').textContent = '点云已载入，可以框选区域、保存模板或开始计算。';
   }
   const captureButton = $('btn-capture');
+  const exitDebugButton = $('btn-exit-manual-debug');
   const modeDialog = $('capture-mode-dialog');
   let confirmedCapture = false;
+  let manualDebugEnabled = false;
+  let exitBeaconSent = false;
+
+  function applyManualDebugState(enabled) {
+    manualDebugEnabled = Boolean(enabled);
+    if (manualDebugEnabled) exitBeaconSent = false;
+    captureButton.style.background = manualDebugEnabled ? '#218447' : '#626971';
+    captureButton.title = manualDebugEnabled ? '手动调试，PLC 心跳已停止' : '正常心跳模式';
+    if (exitDebugButton) exitDebugButton.hidden = !manualDebugEnabled;
+  }
+
+  function releaseManualDebugOnLeave() {
+    if (!manualDebugEnabled || exitBeaconSent || !captureButton?.dataset?.debugUrl) return;
+    exitBeaconSent = true;
+    manualDebugEnabled = false;
+    const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+    const form = new FormData();
+    if (csrfToken) form.append('csrfmiddlewaretoken', csrfToken);
+    form.append('enabled', 'false');
+    if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(captureButton.dataset.debugUrl, form)) {
+      return;
+    }
+    fetch(captureButton.dataset.debugUrl, {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'same-origin',
+      headers: csrfToken ? {'X-CSRFToken': csrfToken} : {},
+      body: new URLSearchParams({enabled: 'false'})
+    }).catch(() => {});
+  }
 
   async function updateMode(enabled) {
     const options = enabled === undefined ? {cache: 'no-store'} : {
@@ -25,13 +56,15 @@
     const response = await fetch(captureButton.dataset.debugUrl, options);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '无法确认 PLC 心跳状态');
-    captureButton.style.background = data.enabled ? '#218447' : '#626971';
-    captureButton.title = data.enabled ? '手动调试，PLC 心跳已停止' : '正常心跳模式';
+    applyManualDebugState(data.enabled);
   }
 
   captureButton.disabled = true;
   updateMode().catch(error => { $('rl-status').textContent = error.message; })
     .finally(() => { captureButton.disabled = false; });
+
+  window.addEventListener('pagehide', releaseManualDebugOnLeave);
+  window.addEventListener('beforeunload', releaseManualDebugOnLeave);
 
   captureButton.addEventListener('click', event => {
     if (confirmedCapture) return;
@@ -42,6 +75,7 @@
   async function chooseMode(enabled) {
     modeDialog.close();
     captureButton.disabled = true;
+    if (exitDebugButton) exitDebugButton.disabled = true;
     try {
       await updateMode(enabled);
       if (enabled) {
@@ -49,26 +83,33 @@
         captureButton.disabled = false;
         captureButton.click();
       } else {
-        $('rl-status').textContent = '已退出手动调试。';
+        $('rl-status').textContent = '已退出手动调试，PLC 心跳已恢复。';
+        $('dp-frame-status').textContent = '已退出手动调试，PLC 心跳已恢复。';
       }
     } catch (error) {
       $('rl-status').textContent = error.message;
+      $('dp-frame-status').textContent = error.message;
     } finally {
       if (!confirmedCapture) captureButton.disabled = false;
+      if (exitDebugButton) exitDebugButton.disabled = false;
       confirmedCapture = false;
     }
   }
 
   $('capture-mode-yes').onclick = () => chooseMode(true);
   $('capture-mode-no').onclick = () => chooseMode(false);
+  if (exitDebugButton) exitDebugButton.onclick = () => chooseMode(false);
 
   $('btn-capture').addEventListener('click', async () => {
     const button = $('btn-capture');
     button.disabled = true;
-    frame = {};
-    $('btn-export-package').disabled = true;
-    $('rl-status').textContent = '正在采集相机点云…';
+    let started = false;
     try {
+      window.rackLocatorOfflineBridge.startCapture?.();
+      started = true;
+      frame = {};
+      $('btn-export-package').disabled = true;
+      $('rl-status').textContent = '正在采集相机点云…';
       const response = await fetch(config.captureUrl, {
         method: 'POST', headers: {'Content-Type': 'application/json',
           'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
@@ -77,8 +118,11 @@
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.error?.message || data.error || '采集失败');
       showFrame(data.data || data);
+      await window.rackLocatorOfflineBridge.finishCapture?.();
     } catch (error) {
       $('rl-status').textContent = error.message;
+      if (started) window.rackLocatorOfflineBridge.failCapture?.(error);
+      else $('dp-frame-status').textContent = error.message;
     } finally { button.disabled = false; }
   });
   function selectRecipe() {

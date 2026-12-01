@@ -40,9 +40,11 @@ class LiveFoamRuntime:
         self.trigger_pending = threading.Event()
         self.trigger_phase = 'waiting'
         self.trigger_value = None
+        self.recording_source = 'DB2.DBX68.4 0→1'
         self.recording_path = ''
         self.recording_duration = None
         self.configured_duration = None
+        self.configured_video_dir = None
         self.cleanup_at = 0
         self._manual_mode = False
         self._last_plc_passed = None
@@ -126,7 +128,7 @@ class LiveFoamRuntime:
     @staticmethod
     def manual_status():
         from apps.devices.plc_position_debug import ownership
-        with ownership() as (state, save):
+        with ownership(wait_timeout=0.05) as (state, save):
             return bool(state.get('foam_manual'))
 
     def _refresh_selection_after_recipe_change(self):
@@ -138,6 +140,7 @@ class LiveFoamRuntime:
                 self._cached_selection = None
                 self._selection_checked_at = time.monotonic()
                 self.configured_duration = None
+                self.configured_video_dir = None
                 self.processing_error = f'检测初始化失败，正在重试：{exc}'
                 if self.trigger_phase == 'complete':
                     self.result_at = 0
@@ -149,6 +152,7 @@ class LiveFoamRuntime:
             self._cached_selection = selection
             self._selection_checked_at = time.monotonic()
             self.configured_duration = selection.get('foam_duration_seconds')
+            self.configured_video_dir = selection.get('video_2d_dir')
             if self.trigger_phase == 'complete' and selection != self.selection:
                 self.result_at = 0
                 self._last_plc_passed = None
@@ -196,6 +200,7 @@ class LiveFoamRuntime:
             self._cached_selection = selection
             self._selection_checked_at = time.monotonic()
             self.configured_duration = selection.get('foam_duration_seconds') if selection else None
+            self.configured_video_dir = selection.get('video_2d_dir') if selection else None
             self.recording_duration = None
             self.halt.clear()
             self.trigger_pending.clear()
@@ -265,9 +270,10 @@ class LiveFoamRuntime:
                     self.halt.wait(.02)
                     continue
                 from .foam_trigger_video import cleanup_recordings, record_and_analyze
+                from .recipe_paths import configured_video_2d_dirs
                 if time.monotonic() >= self.cleanup_at:
                     try:
-                        cleanup_recordings()
+                        cleanup_recordings(directories=configured_video_2d_dirs())
                         self.cleanup_at = time.monotonic() + 3600
                     except Exception as exc:
                         self._audit('cleanup', 'failed', str(exc), '清理两天前的触发录像', '稍后重试', 'ERROR')
@@ -438,6 +444,8 @@ class LiveFoamRuntime:
 
     def _sync_plc(self, adapter, *, stopping=False, force=True):
         from apps.devices.plc_position_debug import ownership, active
+        if self.recording_source == '手动录制按钮':
+            return
         now = time.monotonic()
         selection = self._cached_selection
         if (force or stopping or self.trigger_phase == 'complete'
@@ -455,6 +463,7 @@ class LiveFoamRuntime:
             with self.lock:
                 if selection is not None:
                     self.configured_duration = selection.get('foam_duration_seconds')
+                    self.configured_video_dir = selection.get('video_2d_dir')
                 if self.trigger_phase == 'complete' and selection != self.selection:
                     self.result_at = 0
                 fresh = (not stopping and not self.halt.is_set()
@@ -472,7 +481,7 @@ class LiveFoamRuntime:
                     return
         # Match the mode switch's lock order; no automatic writes during debug.
         with ownership() as (state, save):
-            if active(state):
+            if active(state) or self.recording_source == '手动录制按钮':
                 return
             passed = compute_passed()
             # Network timeouts must not hold the camera/preview lock.
@@ -485,10 +494,12 @@ class LiveFoamRuntime:
                     f'写入 DB2.DBX96.1={int(passed)}', 'PLC 写入成功')
 
     def _write_plc(self):
+        from apps.devices import plc_simulation
         from apps.devices.services import get_plc_adapter
         from apps.devices.plc_position_debug import DebugBusy
         from django.db import close_old_connections
         adapter = None
+        adapter_generation = None
         last_db_cleanup = time.monotonic()
         try:
             while not self.halt.is_set():
@@ -498,7 +509,20 @@ class LiveFoamRuntime:
                     if adapter is None or now - last_db_cleanup >= 5.0:
                         close_old_connections()
                         last_db_cleanup = now
+                    current_generation = plc_simulation.mode_generation()
+                    if adapter is not None and adapter_generation != current_generation:
+                        try:
+                            adapter.disconnect()
+                        except Exception:
+                            pass
+                        adapter = None
+                        with self.lock:
+                            self.trigger_value = None
+                            self._last_plc_passed = None
+                            self._last_plc_sync_at = 0.0
+                            self.plc_error = ''
                     if adapter is None:
+                        adapter_generation = current_generation
                         adapter = get_plc_adapter()
                     self.observe_trigger(bool(adapter.read_point('foam_trigger')))
                     self._sync_plc(adapter, force=False)
@@ -545,28 +569,43 @@ class LiveFoamRuntime:
             self.trigger_value = value
             if not rising or manual:
                 return False
-            if self.trigger_phase in ('recording', 'analyzing'):
-                self._audit('trigger-busy', self.generation, '68.4 再次上升', '拒绝重叠录像', '当前检测未完成，请完成后重新触发', 'WARN')
-                return False
-            self.generation += 1
-            self.result = self.image = self.latest = None
-            self.result_at = 0
-            self.error = self.processing_error = ''
-            self.recording_path = ''
-            self.recording_duration = None
-            self.trigger_phase = 'recording'
-            self.trigger_pending.set()
-            duration = self.configured_duration
-            action = f'录制 {duration} 秒并分析录像' if duration else '按配方检测时间录制并分析录像'
-            self._audit('trigger', self.generation, 'DB2.DBX68.4 0→1', action, '清除上一轮结果，开始本次检测')
-            return True
+            return self._queue_recording('DB2.DBX68.4 0→1')
+
+    def manual_record(self):
+        from apps.devices.plc_position_debug import ownership, active
+        with ownership(wait_timeout=0.5) as (state, save):
+            if active(state):
+                raise ValueError('请先退出手动调试并恢复自动，再手动录制')
+            self.start()
+            with self.lock:
+                if not self._queue_recording('手动录制按钮'):
+                    raise ValueError('当前正在录制或分析，请完成后再手动录制')
+
+    def _queue_recording(self, source):
+        """Called under self.lock by both PLC and operator triggers."""
+        if self.trigger_phase in ('recording', 'analyzing'):
+            self._audit('trigger-busy', self.generation, source, '拒绝重叠录像', '当前检测未完成，请完成后重新触发', 'WARN')
+            return False
+        self.generation += 1
+        self.result = self.image = self.latest = None
+        self.result_at = 0
+        self.error = self.processing_error = ''
+        self.recording_path = ''
+        self.recording_duration = None
+        self.recording_source = source
+        self.trigger_phase = 'recording'
+        self.trigger_pending.set()
+        duration = self.configured_duration
+        action = f'录制 {duration} 秒并分析录像' if duration else '按配方检测时间录制并分析录像'
+        self._audit('trigger', self.generation, source, action, '清除上一轮结果，开始本次检测')
+        return True
 
     def status(self):
         manual = self._manual_mode
         with self.lock:
             age = time.monotonic()-self.result_at if self.result_at else None
             running = bool(self.threads) and not self.halt.is_set() and all(t.is_alive() for t in self.threads)
-            stale = not running or bool(self.error or self.processing_error) or age is None or (age > 2 if manual else self.trigger_phase != 'complete')
+            stale = not running or bool(self.error or self.processing_error) or age is None or (age > 3.0 if manual else self.trigger_phase != 'complete')
             preview_stale = (
                 not running or bool(self.error) or self.preview is None
                 or (time.monotonic() - self.preview_at > 2
@@ -574,8 +613,10 @@ class LiveFoamRuntime:
             )
             return {'running':running,'stopping':self.halt.is_set() and any(t.is_alive() for t in self.threads),
                     'trigger_phase':self.trigger_phase, 'trigger_value':self.trigger_value,
+                    'manual_recording':self.recording_source == '手动录制按钮',
                     'recording_path':self.recording_path, 'recording_duration':self.recording_duration,
-                    'configured_duration':self.configured_duration, 'manual':manual,
+                    'configured_duration':self.configured_duration,
+                    'configured_video_dir':self.configured_video_dir, 'manual':manual,
                     'selection':copy.deepcopy(self.selection),
                     'error':self.error,'processing_error':self.processing_error,'plc_error':self.plc_error,'result':None if stale else copy.deepcopy(self.result),
                     'image':None if preview_stale else self.preview,

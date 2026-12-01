@@ -90,6 +90,39 @@ def plc_io(transport, *, purpose='io'):
                     fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def clear_stale_heartbeat_pause():
+    """Clear leftover manual-debug pause markers from disk on server startup."""
+    log_dir = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs'
+    if not log_dir.is_dir():
+        return 0
+    cleared = 0
+    with _lock:
+        for path in log_dir.glob('plc_io_*.lock'):
+            if not path.is_file():
+                continue
+            try:
+                with path.open('r+b', buffering=0) as handle:
+                    if os.name == 'nt':
+                        import msvcrt
+                        _lock_windows(handle, timeout=2)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle, fcntl.LOCK_EX)
+                    try:
+                        if read_shared_state(handle) == b'paused':
+                            write_shared_state(handle, b'')
+                            cleared += 1
+                    finally:
+                        handle.seek(0)
+                        if os.name == 'nt':
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            fcntl.flock(handle, fcntl.LOCK_UN)
+            except Exception:
+                logging.getLogger(__name__).warning('启动清理 PLC 心跳暂停标记失败：%s', path, exc_info=True)
+    return cleared
+
+
 @contextmanager
 def plc_read_interval(transport):
     """Share a completion-based read gap across connections and processes."""

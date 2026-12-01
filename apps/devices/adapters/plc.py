@@ -11,18 +11,25 @@ import time
 from contextlib import contextmanager
 
 from apps.devices.plc_db100 import (
-    DB_NUMBER, DB_SIZE, POINTS_BY_NAME, decode_value, encode_value,
+    DEFAULT_OUTER_PROFILE,
+    DBMappingProfile,
+    decode_value,
+    encode_value,
+    format_db_address,
 )
 
 from .base import BaseDeviceAdapter
 
 
 class Snap7Transport:
-    def __init__(self, address, rack=0, slot=1, tcp_port=102):
+    def __init__(self, address, rack=0, slot=1, tcp_port=102, *, heartbeat_db=None, heartbeat_offset=None):
         self.address = str(address).strip()
         self.rack = int(rack)
         self.slot = int(slot)
         self.tcp_port = int(tcp_port)
+        self.heartbeat_db = DEFAULT_OUTER_PROFILE.db_number if heartbeat_db is None else int(heartbeat_db)
+        default_hb = DEFAULT_OUTER_PROFILE.points_by_name['heartbeat'].offset
+        self.heartbeat_offset = default_hb if heartbeat_offset is None else int(heartbeat_offset)
         self.client = None
         self.connected = False
 
@@ -82,7 +89,7 @@ class Snap7Transport:
     def read(self, db_number, offset, size):
         # Heartbeat byte reads must not inherit the input scan's rate limit.
         # The adapter still serializes this read/modify/write with all PLC I/O.
-        if db_number == DB_NUMBER and offset == 70 and size == 1:
+        if db_number == self.heartbeat_db and offset == self.heartbeat_offset and size == 1:
             return bytes(self.client.db_read(db_number, offset, size))
         from apps.devices.plc_io import plc_read_interval
         with plc_read_interval(self):
@@ -95,9 +102,13 @@ class Snap7Transport:
 class MemoryPLCTransport:
     """In-memory Siemens DB transport for deterministic integration tests."""
 
-    def __init__(self, size=DB_SIZE):
-        self.buffer = bytearray(size)
+    def __init__(self, size=None):
+        self.buffer = bytearray(DEFAULT_OUTER_PROFILE.db_size if size is None else size)
         self.connected = False
+
+    def _ensure_capacity(self, needed):
+        if needed > len(self.buffer):
+            self.buffer.extend(bytearray(needed - len(self.buffer)))
 
     def connect(self):
         self.connected = True
@@ -112,28 +123,62 @@ class MemoryPLCTransport:
     def read(self, db_number, offset, size):
         if not self.connected:
             raise ConnectionError('PLC 未连接')
+        self._ensure_capacity(offset + size)
         return bytes(self.buffer[offset:offset + size])
 
     def write(self, db_number, offset, data):
         if not self.connected:
             raise ConnectionError('PLC 未连接')
+        self._ensure_capacity(offset + len(data))
         self.buffer[offset:offset + len(data)] = data
 
 
 class PLCAdapter(BaseDeviceAdapter):
-    """Typed read/write facade for the fixed DB2 contract."""
+    """Typed read/write facade for a DB mapping profile (defaults to outer DB2)."""
 
-    def __init__(self, transport=None, *, address='', rack=0, slot=1, tcp_port=102, heartbeat_interval=1):
-        self.transport = transport or Snap7Transport(address, rack, slot, tcp_port)
+    def __init__(
+        self,
+        transport=None,
+        *,
+        address='',
+        rack=0,
+        slot=1,
+        tcp_port=102,
+        heartbeat_interval=1,
+        db_profile: DBMappingProfile | None = None,
+        on_output_written=None,
+    ):
+        self.db_profile = db_profile or DEFAULT_OUTER_PROFILE
+        self._on_output_written = on_output_written
+        hb_point = self.db_profile.points_by_name.get('heartbeat')
+        self.transport = transport or Snap7Transport(
+            address,
+            rack,
+            slot,
+            tcp_port,
+            heartbeat_db=self.db_profile.db_number,
+            heartbeat_offset=hb_point.offset if hb_point else 70,
+        )
         self.heartbeat_interval = 0.5  # Fixed half-period, including legacy DB settings.
         self._scan_complete = None
+        self.last_decode_warnings: dict[str, str] = {}
+
+    @property
+    def db_number(self) -> int:
+        return self.db_profile.db_number
+
+    @property
+    def points_by_name(self):
+        return self.db_profile.points_by_name
 
     def connect(self):
         self._scan_complete = None
+        self.last_decode_warnings = {}
         return self.transport.connect()
 
     def disconnect(self):
         self._scan_complete = None
+        self.last_decode_warnings = {}
         self.transport.disconnect()
         return True
 
@@ -157,80 +202,152 @@ class PLCAdapter(BaseDeviceAdapter):
             self.connect()
 
     def read_point(self, name):
-        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
-        point = POINTS_BY_NAME[name]
+        from apps.devices.plc_io import plc_io
+        db_number = self.db_profile.db_number
+        point = self.db_profile.points_by_name[name]
         with plc_io(self.transport):
             self._ensure_connected()
-            data = self.transport.read(DB_NUMBER, point.offset, point.size)
+            data = self.transport.read(db_number, point.offset, point.size)
         return decode_value(point, data)
 
     def write_point(self, name, value):
-        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
-        point = POINTS_BY_NAME[name]
+        from apps.devices.plc_io import plc_io
+        db_number = self.db_profile.db_number
+        point = self.db_profile.points_by_name[name]
         self._check_output_overlap(point)
         data = encode_value(point, value)
         with plc_io(self.transport):
             self._ensure_connected()
             if point.data_type == 'BOOL':
-                current = bytearray(self.transport.read(DB_NUMBER, point.offset, 1))
+                current = bytearray(self.transport.read(db_number, point.offset, 1))
                 mask = 1 << point.bit
                 current[0] = (current[0] | mask) if bool(value) else (current[0] & ~mask)
                 data = bytes(current)
-            self.transport.write(DB_NUMBER, point.offset, data)
+            self.transport.write(db_number, point.offset, data)
+            if name == 'heartbeat':
+                from apps.devices.heartbeat_status import publish
+                publish(
+                    bool(value),
+                    f'DB{db_number}.DBX{point.offset}.{point.bit}',
+                    interval=self.heartbeat_interval,
+                    short_address=f'{point.offset}.{point.bit}',
+                )
+        if callable(self._on_output_written):
+            try:
+                self._on_output_written(name, decode_value(point, data))
+            except Exception:
+                pass
 
-    @staticmethod
-    def _check_output_overlap(point):
+    def _check_output_overlap(self, point):
         if point.direction != 'OUT':
             return
-        for other in POINTS_BY_NAME.values():
+        db_number = self.db_profile.db_number
+        for other in self.db_profile.points_by_name.values():
             if other.name == point.name:
                 continue
             if point.data_type == other.data_type == 'BOOL' and point.bit != other.bit:
                 continue
             if point.offset < other.offset + other.size and other.offset < point.offset + point.size:
                 raise ValueError(
-                    f'PLC 地址冲突：输出 {point.name} DB2.DBB{point.offset} '
-                    f'与{other.direction} {other.description} DB2.DBB{other.offset} 重叠；'
+                    f'PLC 地址冲突：输出 {point.name} DB{db_number}.DBB{point.offset} '
+                    f'与{other.direction} {other.description} DB{db_number}.DBB{other.offset} 重叠；'
                     '请核对 PLC 地址后再写回，禁止覆盖其他点位')
 
     def read_snapshot(self):
-        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
-        with plc_io(self.transport):
-            self._ensure_connected()
-            raw = self.transport.read(DB_NUMBER, 0, DB_SIZE)
-        return {
-            name: decode_value(point, raw[point.offset:point.offset + point.size])
-            for name, point in POINTS_BY_NAME.items()
+        from apps.devices.plc_io import plc_io
+        db_number = self.db_profile.db_number
+        points = self.db_profile.points_by_name
+        target_points = {
+            name: point for name, point in points.items()
             if point.direction == 'IN' or name in ('heartbeat', 'workstation_locked')
         }
+        db_size = self.db_profile.db_size
+        with plc_io(self.transport):
+            self._ensure_connected()
+            if db_size <= 200:
+                raw = self.transport.read(db_number, 0, db_size)
+                return {
+                    name: decode_value(point, raw[point.offset:point.offset + point.size])
+                    for name, point in target_points.items()
+                }
+            return {
+                name: decode_value(point, self.transport.read(db_number, point.offset, point.size))
+                for name, point in target_points.items()
+            }
+
+    def _decode_listener_point(self, point, chunk, warnings):
+        if len(chunk) < point.size:
+            raise ValueError(f'{point.name} 数据不足: {len(chunk)} < {point.size}')
+        try:
+            return decode_value(point, chunk)
+        except ValueError as exc:
+            if point.data_type != 'STRING[20]':
+                raise
+            addr = format_db_address(
+                point.data_type,
+                point.offset,
+                point.bit,
+                db_number=self.db_profile.db_number,
+            )
+            warnings[point.name] = f'{point.description}（{addr}）格式异常：{exc}'
+            return ''
 
     def read_listener_snapshot(self):
         """Sample input levels, then read the barcode after a scan-complete edge."""
-        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
+        from apps.devices.plc_io import plc_io
+        db_number = self.db_profile.db_number
+        points = self.db_profile.points_by_name
+        in_points = {name: point for name, point in points.items() if point.direction == 'IN'}
+        start_offset = min(point.offset for point in in_points.values())
+        end_offset = max(point.offset + point.size for point in in_points.values())
+        span = end_offset - start_offset
+        scan = in_points['scan_complete']
+        product = in_points['product_barcode']
+        warnings = {}
         with plc_io(self.transport):
             self._ensure_connected()
-            raw = self.transport.read(DB_NUMBER, 0, 70)
-            if len(raw) != 70:
-                raise ConnectionError('PLC 输入读取长度不完整：DB2.DBB0～69')
-            scan = POINTS_BY_NAME['scan_complete']
-            complete = decode_value(scan, raw[scan.offset:scan.offset + scan.size])
-            if complete and self._scan_complete is False:
-                # Read the actual S7 STRING only after seeing DB2.DBX22.0 rise.
-                # Keep it in this sample so delayed MES work cannot read a later code.
-                product = POINTS_BY_NAME['product_barcode']
-                barcode = self.transport.read(DB_NUMBER, product.offset, product.size)
-                decode_value(product, barcode)  # Do not consume an edge on a failed read.
-                raw = barcode + raw[product.size:]
-            values = {
-                name: decode_value(point, raw[point.offset:point.offset + point.size])
-                for name, point in POINTS_BY_NAME.items() if point.direction == 'IN'
-            }
+            if span <= 200:
+                raw = self.transport.read(db_number, start_offset, span)
+                if len(raw) != span:
+                    raise ConnectionError(
+                        f'PLC 输入读取长度不完整：DB{db_number}.DBB{start_offset}～{end_offset - 1}'
+                    )
+                s_rel = scan.offset - start_offset
+                complete = decode_value(scan, raw[s_rel:s_rel + scan.size])
+                if complete and self._scan_complete is False:
+                    # Read the actual S7 STRING only after seeing scan_complete rise.
+                    # Keep it in this sample so delayed MES work cannot read a later code.
+                    barcode = self.transport.read(db_number, product.offset, product.size)
+                    if len(barcode) < product.size:
+                        raise ValueError(f'{product.name} 数据不足: {len(barcode)} < {product.size}')
+                    p_rel = product.offset - start_offset
+                    raw = raw[:p_rel] + barcode + raw[p_rel + product.size:]
+                values = {
+                    name: self._decode_listener_point(
+                        point,
+                        raw[point.offset - start_offset:point.offset - start_offset + point.size],
+                        warnings,
+                    )
+                    for name, point in in_points.items()
+                }
+            else:
+                values = {}
+                for name, point in in_points.items():
+                    chunk = self.transport.read(db_number, point.offset, point.size)
+                    values[name] = self._decode_listener_point(point, chunk, warnings)
+                complete = bool(values['scan_complete'])
+                if complete and self._scan_complete is False:
+                    barcode = self.transport.read(db_number, product.offset, product.size)
+                    warnings.pop('product_barcode', None)
+                    values['product_barcode'] = self._decode_listener_point(product, barcode, warnings)
+            self.last_decode_warnings = warnings
             self._scan_complete = complete
             return values
 
     def manual_debug(self, enabled=None):
-        from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
-        point = POINTS_BY_NAME['heartbeat']
+        from apps.devices.plc_io import plc_io, read_shared_state, write_shared_state
+        db_number = self.db_profile.db_number
+        point = self.db_profile.points_by_name['heartbeat']
         with plc_io(self.transport) as handle:
             if handle is None:
                 paused = getattr(self.transport, '_heartbeat_paused', False)
@@ -241,49 +358,83 @@ class PLCAdapter(BaseDeviceAdapter):
             if enabled:
                 self._check_output_overlap(point)
                 self._ensure_connected()
-                data = bytearray(self.transport.read(DB_NUMBER, point.offset, 1))
+                data = bytearray(self.transport.read(db_number, point.offset, 1))
                 data[0] &= ~(1 << point.bit)
-                self.transport.write(DB_NUMBER, point.offset, data)
+                self.transport.write(db_number, point.offset, data)
+                from apps.devices.heartbeat_status import publish_paused
+                publish_paused(
+                    f'DB{db_number}.DBX{point.offset}.{point.bit}',
+                    short_address=f'{point.offset}.{point.bit}',
+                )
             if handle is None:
                 self.transport._heartbeat_paused = enabled
             elif paused != enabled:
                 write_shared_state(handle, b'paused' if enabled else b'')
+            if not enabled:
+                from apps.devices.heartbeat_status import clear_paused
+                clear_paused(
+                    f'DB{db_number}.DBX{point.offset}.{point.bit}',
+                    short_address=f'{point.offset}.{point.bit}',
+                )
             return enabled
 
     def tick_heartbeat(self):
-        """Toggle DB2.DBX70.0 every 0.5s, shared across local channels."""
+        """Toggle heartbeat bit every 0.5s, shared across local channels."""
         from apps.devices.plc_io import plc_io, read_shared_state, read_timestamp, write_shared_state
-        if 'heartbeat' not in POINTS_BY_NAME:
+        points = self.db_profile.points_by_name
+        if 'heartbeat' not in points:
             return False
-        point = POINTS_BY_NAME['heartbeat']
+        db_number = self.db_profile.db_number
+        point = points['heartbeat']
+        address = f'DB{db_number}.DBX{point.offset}.{point.bit}'
+        short_address = f'{point.offset}.{point.bit}'
         self._check_output_overlap(point)
-        with plc_io(self.transport) as handle:
-            self._ensure_connected()
-            now = time.time()
-            if handle is None:
-                if getattr(self.transport, '_heartbeat_paused', False):
-                    return False
-                previous = getattr(self.transport, '_heartbeat_at', None)
-            else:
-                saved = read_shared_state(handle)
-                if saved == b'paused':
-                    return False
-                previous = read_timestamp(saved)
-            data = bytearray(self.transport.read(DB_NUMBER, point.offset, 1))
-            if (previous is None or now < previous
-                    or now - previous >= self.heartbeat_interval):
-                data[0] ^= 1 << point.bit
-                self.transport.write(DB_NUMBER, point.offset, data)
+        from apps.devices import heartbeat_status
+        try:
+            with plc_io(self.transport) as handle:
+                self._ensure_connected()
+                now = time.time()
                 if handle is None:
-                    self.transport._heartbeat_at = now
+                    if getattr(self.transport, '_heartbeat_paused', False):
+                        heartbeat_status.publish_paused(address, short_address=short_address)
+                        return False
+                    previous = getattr(self.transport, '_heartbeat_at', None)
                 else:
-                    write_shared_state(handle, str(now).encode('ascii'))
-            return decode_value(point, data)
+                    saved = read_shared_state(handle)
+                    if saved == b'paused':
+                        heartbeat_status.publish_paused(address, short_address=short_address)
+                        return False
+                    previous = read_timestamp(saved)
+                data = bytearray(self.transport.read(db_number, point.offset, 1))
+                if (previous is None or now < previous
+                        or now - previous >= self.heartbeat_interval):
+                    data[0] ^= 1 << point.bit
+                    self.transport.write(db_number, point.offset, data)
+                    heartbeat_status.publish(
+                        decode_value(point, data),
+                        address,
+                        interval=self.heartbeat_interval,
+                        short_address=short_address,
+                    )
+                    if handle is None:
+                        self.transport._heartbeat_at = now
+                    else:
+                        write_shared_state(handle, str(now).encode('ascii'))
+                val = decode_value(point, data)
+        except Exception as exc:
+            heartbeat_status.publish_error(exc, address=address, short_address=short_address)
+            raise
+        if callable(self._on_output_written):
+            try:
+                self._on_output_written('heartbeat', val)
+            except Exception:
+                pass
+        return val
 
     @contextmanager
     def maintain_heartbeat(self):
         """Keep heartbeat alive during camera/MES work, using serialized PLC I/O."""
-        if 'heartbeat' not in POINTS_BY_NAME:
+        if 'heartbeat' not in self.db_profile.points_by_name:
             yield
             return
         self.tick_heartbeat()

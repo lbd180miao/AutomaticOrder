@@ -2,39 +2,97 @@
 {% load static %}
 {% block title %}MES - AutomaticBoxing{% endblock %}
 {% block page_class %}mes-simple{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'mes/records.css' %}?v=20261123-manual-debug">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'mes/records.css' %}?v=20261201-mes-parameters">{% endblock %}
 {% block content %}
 <section class="mes-local" aria-labelledby="bindings-title">
-  <div class="mes-section-heading"><h2 id="bindings-title">本地绑定数据</h2><p>本地维护，不自动提交 MES。</p></div>
-  <p class="mes-description">双击料框码、全部产品条码或区位号即可编辑，回车保存，Esc 取消。产品条码每行一个，Shift+回车新增一行，删除对应行即可移除；产品条码和区位号可留空。</p>
+  <div class="mes-section-heading"><h2 id="bindings-title">本地绑定数据</h2><p>自动同步产线封箱校验状态；编辑仅存本地，点击「手动封箱」才会依次绑定新增条码并触发封箱。</p></div>
+  <p class="mes-description">封箱校验前为「未封箱」，校验及封箱后更新为「OK」或「NG」。当状态为 NG 时，点击「编辑」补全缺失产品条码并保存，再点击「手动封箱」依次绑定新增条码并自动封箱；已成功绑定 MES 的条码不可在本地修改或删除。</p>
   <div class="mes-toolbar">
-    <form method="get" class="mes-search"><label class="sr-only" for="binding-keyword">查询本地绑定</label><input id="binding-keyword" name="keyword" value="{{ keyword }}" placeholder="料框码 / 产品条码 / 区位号"><button class="btn btn-secondary">查询</button><a href="{% url 'mes:record_list' %}">重置</a></form>
+    <form method="get" class="mes-search">
+      <label class="sr-only" for="binding-keyword">查询本地绑定</label>
+      <input id="binding-keyword" name="keyword" value="{{ keyword }}" placeholder="料框码 / 产品条码 / 区位号">
+      <label class="sr-only" for="binding-seal-status">按封箱状态筛选</label>
+      <select id="binding-seal-status" name="seal_status" class="mes-status-filter">
+        <option value="">全部封箱状态</option>
+        {% for val, label in seal_status_choices %}
+          <option value="{{ val }}"{% if seal_status == val %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-secondary">查询</button>
+      <a href="{% url 'mes:record_list' %}">重置</a>
+    </form>
     <button type="button" class="btn btn-primary" id="binding-add">新增绑定</button>
   </div>
   <div class="mes-table-scroll"><table class="mes-binding-table">
-    <thead><tr><th scope="col">料框码</th><th scope="col">全部产品条码</th><th scope="col">区位号</th><th scope="col">操作</th></tr></thead>
-    <tbody>{% for row in binding_rows %}<tr>
-      <td class="binding-rack">{{ row.rack_code }}</td>
-      <td class="binding-products">{% for code in row.product_codes %}<div>{{ code }}</div>{% empty %}<span class="mes-muted">未绑定</span>{% endfor %}</td>
-      <td class="binding-bin">{{ row.bin_code|default:'—' }}</td>
-      <td><div class="mes-row-actions"><button type="button" class="mes-link" data-edit="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-bin="{{ row.bin_code }}">编辑</button><button type="button" class="mes-link mes-danger" data-delete="{{ row.pk }}" data-rack="{{ row.rack_code }}">删除</button></div></td>
-    </tr>{% empty %}<tr><td colspan="4" class="mes-empty">{% if keyword %}没有匹配的记录，请调整查询条件。{% else %}暂无本地绑定，点击“新增绑定”开始维护。{% endif %}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th scope="col">料框码</th><th scope="col">物料号</th><th scope="col">包装量</th><th scope="col">已装箱</th><th scope="col">类型</th><th scope="col">全部产品条码</th><th scope="col">区位号</th><th scope="col">封箱状态</th><th scope="col">操作</th></tr></thead>
+    <tbody>{% for row in binding_rows %}<tr data-row-id="{{ row.pk }}" data-seal-status="{{ row.seal_status }}" data-bound-count="{{ row.bound_product_codes|length }}">
+      <td class="binding-rack{% if row.is_sealed_ok or row.bound_product_codes %} is-locked{% endif %}">{{ row.rack_code }}</td>
+      <td data-mes-field="mes_part_no">{{ row.mes_part_no|default:'—' }}</td>
+      <td data-mes-field="mes_hu_max_qty">{{ row.mes_hu_max_qty|default_if_none:'—' }}</td>
+      <td data-mes-field="mes_hu_qty">{{ row.mes_hu_qty|default_if_none:'—' }}</td>
+      <td data-mes-field="mes_pkg_type_code">{{ row.mes_pkg_type_code|default:'—' }}</td>
+      <td class="binding-products{% if row.is_sealed_ok %} is-locked{% endif %}">{% for item in row.product_items %}<div class="binding-code-row" data-code="{{ item.code }}" data-bound="{% if item.bound %}1{% else %}0{% endif %}"><span class="binding-code-text">{{ item.code }}</span><span class="binding-code-tag {% if item.bound %}is-bound{% else %}is-pending{% endif %}">{% if item.bound %}已绑{% else %}待绑{% endif %}</span></div>{% empty %}<span class="mes-muted">未绑定</span>{% endfor %}</td>
+      <td class="binding-bin{% if row.is_sealed_ok %} is-locked{% endif %}">{{ row.bin_code|default:'—' }}</td>
+      <td class="binding-seal-status">
+        <span class="seal-badge seal-{{ row.seal_status|lower }}">{{ row.get_seal_status_display }}</span>
+        <div class="seal-meta">{{ row.quantity_summary }}</div>
+        {% if row.seal_error %}<div class="seal-error-text" title="{{ row.seal_error }}">{{ row.seal_error }}</div>{% endif %}
+      </td>
+      <td><div class="mes-row-actions">
+        {% if row.is_sealed_ok %}
+          <button type="button" class="mes-link" disabled title="已封箱（OK）记录不可编辑">编辑</button>
+          <button type="button" class="mes-link" disabled title="已完成封箱，禁止重复封箱">手动封箱</button>
+        {% else %}
+          <button type="button" class="mes-link" data-edit="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-bin="{{ row.bin_code }}" data-expected="{{ row.expected_quantity }}" data-status="{{ row.seal_status }}">编辑</button>
+          <button type="button" class="mes-link mes-seal-trigger{% if row.seal_status == 'NG' %} is-ng{% endif %}" data-seal="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-status="{{ row.seal_status }}" data-status-label="{{ row.get_seal_status_display }}" data-expected="{{ row.expected_quantity }}" data-bound-count="{{ row.effective_bound_count }}" data-url="{% url 'mes:local_binding_seal' row.pk %}">手动封箱</button>
+        {% endif %}
+        <button type="button" class="mes-link mes-danger" data-delete="{{ row.pk }}" data-rack="{{ row.rack_code }}">删除</button>
+      </div></td>
+    </tr>{% empty %}<tr><td colspan="9" class="mes-empty">{% if keyword or seal_status %}没有匹配的记录，请调整查询条件。{% else %}暂无本地绑定，点击“新增绑定”开始维护。{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
-  <div class="mes-table-footer"><span>共 {{ binding_page.paginator.count }} 条 · 每页 10 条</span><nav aria-label="绑定数据分页">{% if binding_page.has_previous %}<a href="?keyword={{ keyword|urlencode }}&page={{ binding_page.previous_page_number }}">上一页</a>{% endif %}<span>{{ binding_page.number }} / {{ binding_page.paginator.num_pages }} 页</span>{% if binding_page.has_next %}<a href="?keyword={{ keyword|urlencode }}&page={{ binding_page.next_page_number }}">下一页</a>{% endif %}</nav></div>
+  <div class="mes-table-footer"><span>共 {{ binding_page.paginator.count }} 条 · 每页 10 条</span><nav aria-label="绑定数据分页">{% if binding_page.has_previous %}<a href="?keyword={{ keyword|urlencode }}&seal_status={{ seal_status|urlencode }}&page={{ binding_page.previous_page_number }}">上一页</a>{% endif %}<span>{{ binding_page.number }} / {{ binding_page.paginator.num_pages }} 页</span>{% if binding_page.has_next %}<a href="?keyword={{ keyword|urlencode }}&seal_status={{ seal_status|urlencode }}&page={{ binding_page.next_page_number }}">下一页</a>{% endif %}</nav></div>
 </section>
 {% include 'mes/communication.html' with show_manual_interfaces=True %}
 
 <dialog id="binding-dialog" aria-labelledby="binding-dialog-title">
   <form id="binding-form" method="post" action="{% url 'mes:local_binding_save' %}">
     {% csrf_token %}<input type="hidden" name="id"><input type="hidden" name="operation" value="save">
-    <h2 id="binding-dialog-title">新增绑定</h2><p class="mes-description">修改仅保存到本地，不自动提交 MES 或改变生产任务。</p>
+    <h2 id="binding-dialog-title">新增绑定</h2><p class="mes-description">保存仅更新本地记录，不会自动提交 MES；补全缺失条码后，请在列表点击「手动封箱」依次绑定并封箱。</p>
     <label>料框码 <span class="mes-danger">*</span><input name="rack_code" required maxlength="64" autocomplete="off"></label>
-    <label>全部产品条码<textarea name="product_codes" rows="5" aria-describedby="products-hint"></textarea></label><small id="products-hint">每行一个产品条码，可留空；重复条码自动合并。</small>
-    <label>区位号<input name="bin_code" maxlength="128" placeholder="可留空"></label>
+    <div id="binding-bound-section" class="binding-bound-section" hidden>
+      <div class="binding-bound-title">已成功绑定 MES 的条码（只读，MES 无解绑接口）</div>
+      <div id="binding-bound-list" class="binding-bound-list"></div>
+    </div>
+    <label><span id="binding-products-label">全部产品条码</span><textarea id="binding-products-input" name="product_codes" rows="5" aria-describedby="products-hint"></textarea></label><small id="products-hint">每行一个产品条码，可留空；重复条码自动合并。</small>
+    <label>期望满箱数量<input name="expected_quantity" type="number" min="0" max="10000" step="1" placeholder="可留空（手动封箱时优先按 MES 料架容量校验）"></label>
+    <label>区位号<input name="bin_code" maxlength="128" placeholder="封箱成功后自动回填，平时可留空"></label>
     <p class="mes-form-error" role="alert"></p><div class="mes-dialog-actions"><button type="button" class="btn btn-secondary" data-close>取消</button><button class="btn btn-primary" type="submit">保存</button></div>
   </form>
 </dialog>
+
+<dialog id="binding-seal-dialog" aria-labelledby="binding-seal-title">
+  <form id="binding-seal-form">
+    {% csrf_token %}
+    <h2 id="binding-seal-title">手动封箱</h2>
+    <p class="mes-description">将先向 MES 预检料架状态，再依次调用条码绑定接口（20260802）上传新增产品条码，数量校验通过后自动触发封箱接口（20260803）。</p>
+    <dl class="seal-summary-list">
+      <div><dt>料框码</dt><dd id="seal-rack-code">—</dd></div>
+      <div><dt>当前状态</dt><dd id="seal-current-status">—</dd></div>
+      <div><dt>数量情况</dt><dd id="seal-qty-overview">—</dd></div>
+      <div><dt>本次待绑条码</dt><dd id="seal-pending-codes">—</dd></div>
+    </dl>
+    <div id="seal-force-partial-box" class="seal-force-partial" hidden>
+      <label class="seal-checkbox-label"><input type="checkbox" id="seal-force-partial-check"> 确认本框为尾数箱，忽略数量不足强制封箱</label>
+      <label>尾数封箱原因<input type="text" id="seal-partial-reason" maxlength="120" placeholder="例如：班末清线尾数箱、换产收尾"></label>
+    </div>
+    <div id="seal-result-box" class="mes-result-summary" hidden></div>
+    <div class="mes-dialog-actions">
+      <button type="button" class="btn btn-secondary" id="seal-close-btn">关闭</button>
+      <button type="submit" class="btn btn-primary" id="seal-submit-btn">确认执行手动封箱</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="binding-delete-dialog" aria-labelledby="binding-delete-title"><form id="binding-delete-form" method="post" action="{% url 'mes:local_binding_save' %}">{% csrf_token %}<input type="hidden" name="id"><input type="hidden" name="operation" value="delete"><h2 id="binding-delete-title">删除本地绑定</h2><p>确定删除料框 <strong id="binding-delete-rack"></strong> 的本地绑定？</p><p class="mes-description">删除后无法恢复，不会删除 MES 数据或生产任务。</p><p class="mes-form-error" role="alert"></p><div class="mes-dialog-actions"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="submit" class="btn mes-delete-button">确认删除</button></div></form></dialog>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261111-inline"></script>{% endblock %}
-
+{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261201-mes-parameters"></script>{% endblock %}

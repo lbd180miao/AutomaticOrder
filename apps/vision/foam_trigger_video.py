@@ -1,5 +1,8 @@
 """PLC-triggered recordings; only recorded frames enter automatic inference."""
 import json
+import logging
+import queue
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -11,25 +14,111 @@ from django.utils import timezone
 from .algorithms.foam_stream import FoamStreamInspector
 from .foam_selection import DEFAULT_FOAM_DURATION_SECONDS, validate_duration_seconds
 from .foam_video_sessions import encode_preview, profile_path
+from .recipe_paths import resolve_video_2d_dir
 
 
-def recording_directory():
-    base = getattr(settings, 'DATA_DIR', settings.BASE_DIR)
-    path = Path(base) / '2d_SDK' / 'pic'
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+logger = logging.getLogger(__name__)
 
 
-def cleanup_recordings(now=None):
+class _RecordingEncoder:
+    """Bounded raw-frame handoff: acquisition never waits for JPEG or disk I/O."""
+
+    def __init__(self, path, adapter, runtime, generation, first_frame):
+        raw_bytes = (len(first_frame['data']) if isinstance(first_frame, dict)
+                     else first_frame.nbytes)
+        self.frames = queue.Queue(maxsize=max(1, min(64, (256 * 1024**2) // max(1, raw_bytes))))
+        self.done = threading.Event()
+        self.error = None
+        self.size = None
+        self.count = 0
+        self.processing_seconds = 0.0
+        self.high_water = 0
+        self.thread = threading.Thread(target=self._run, args=(path, adapter, runtime, generation),
+                                       name='foam-record-encoder', daemon=True)
+        self.thread.start()
+
+    def submit(self, frame):
+        if self.error is not None:
+            raise self.error
+        try:
+            self.frames.put_nowait(frame)
+        except queue.Full:
+            raise RuntimeError('2D 录像编码/磁盘速度不足，256 MiB 缓冲已满；本次录像无效')
+        self.high_water = max(self.high_water, self.frames.qsize())
+
+    def finish(self):
+        self.done.set()
+        self.thread.join()
+        if self.error is not None:
+            raise self.error
+
+    def _run(self, path, adapter, runtime, generation):
+        writer = None
+        last_preview_at = 0.0
+        try:
+            while not self.done.is_set() or not self.frames.empty():
+                try:
+                    raw = self.frames.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if runtime.halt.is_set() or generation != runtime.generation:
+                    raise RuntimeError('本次 2D 录像已取消')
+                tick = time.perf_counter()
+                frame = adapter.decode_frame(raw)
+                if writer is None:
+                    self.size = (frame.shape[1], frame.shape[0])
+                    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), 20,
+                                             self.size, isColor=frame.ndim == 3)
+                    if not writer.isOpened():
+                        raise RuntimeError('无法创建 2D 触发录像')
+                writer.write(frame)
+                self.count += 1
+                now = time.monotonic()
+                if self.count == 1 or now - last_preview_at >= 0.2:
+                    preview = encode_preview(frame)
+                    last_preview_at = now
+                    with runtime.lock:
+                        if generation == runtime.generation:
+                            runtime.preview, runtime.preview_at = preview, now
+                self.processing_seconds += time.perf_counter() - tick
+        except Exception as exc:
+            self.error = exc
+        finally:
+            if writer is not None:
+                writer.release()
+
+
+def recording_directory(video_dir=None):
+    return resolve_video_2d_dir(video_dir, create=True)
+
+
+def cleanup_recordings(now=None, directories=None):
     """Retain two days; never touch SDK samples, templates or camera cache."""
     cutoff = (time.time() if now is None else now) - 2 * 86400
-    for path in recording_directory().glob('foam_trigger_*'):
-        if path.suffix in ('.avi', '.json') and path.is_file() and not path.is_symlink():
+    if directories is None:
+        folders = [recording_directory()]
+    else:
+        folders = []
+        seen = set()
+        for item in directories:
             try:
-                if path.stat().st_mtime < cutoff:
-                    path.unlink()
-            except FileNotFoundError:
-                pass
+                folder = resolve_video_2d_dir(item, create=False)
+                key = str(folder.resolve()).lower() if folder.drive else str(folder.resolve())
+            except (ValueError, OSError):
+                continue
+            if key not in seen:
+                seen.add(key)
+                folders.append(folder)
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        for path in folder.glob('foam_trigger_*'):
+            if path.suffix in ('.avi', '.json') and path.is_file() and not path.is_symlink():
+                try:
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink()
+                except FileNotFoundError:
+                    pass
 
 
 def record_and_analyze(runtime, adapter, generation):
@@ -37,43 +126,51 @@ def record_and_analyze(runtime, adapter, generation):
     duration = validate_duration_seconds(
         selection.get('foam_duration_seconds', DEFAULT_FOAM_DURATION_SECONDS)
     )
-    path = recording_directory() / ('foam_trigger_' + timezone.localtime().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex + '.avi')
+    target_dir = recording_directory(selection.get('video_2d_dir'))
+    path = target_dir / ('foam_trigger_' + timezone.localtime().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex + '.avi')
     raw_path = path.with_suffix('.recording.avi')
-    metadata = {'trigger': 'DB2.DBX68.4', 'triggered_at': timezone.now().isoformat(),
-                'selection': selection, 'duration_seconds': duration, 'timestamps': [], 'status': 'recording'}
-    writer = capture = None
+    metadata = {'trigger': 'manual' if runtime.recording_source == '手动录制按钮' else 'DB2.DBX68.4', 'triggered_at': timezone.now().isoformat(),
+                'selection': selection, 'duration_seconds': duration, 'video_dir': str(target_dir),
+                'timestamps': [], 'status': 'recording'}
+    writer = capture = encoder = None
     with runtime.lock:
         if generation == runtime.generation:
             runtime.recording_duration = duration
             runtime.configured_duration = duration
     try:
         # Start the configured recording window at the first valid frame, after camera opening.
-        frame = adapter.decode_frame(adapter.acquire_frame('CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION', continuous=True))
+        frame = adapter.acquire_frame('CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION', continuous=True)
         start = time.monotonic()
-        size = (frame.shape[1], frame.shape[0])
-        writer = cv2.VideoWriter(str(raw_path), cv2.VideoWriter_fourcc(*'MJPG'), 20, size, isColor=frame.ndim == 3)
-        if not writer.isOpened():
-            raise RuntimeError('无法创建 2D 触发录像')
-        last_preview_at = 0.0
+        encoder = _RecordingEncoder(raw_path, adapter, runtime, generation, frame)
+        frame_numbers = []
+        acquire_seconds = 0.0
         while True:
             elapsed = time.monotonic() - start
             if runtime.halt.is_set() or generation != runtime.generation:
                 raise RuntimeError('本次 2D 录像已取消')
             if elapsed >= duration:
                 break
-            writer.write(frame)
+            encoder.submit(frame)
             metadata['timestamps'].append(elapsed)
-            now = time.monotonic()
-            if len(metadata['timestamps']) == 1 or now - last_preview_at >= 0.1:
-                preview = encode_preview(frame)
-                last_preview_at = now
-                with runtime.lock:
-                    if generation == runtime.generation:
-                        runtime.preview, runtime.preview_at = preview, now
-            frame = adapter.decode_frame(adapter.acquire_frame('CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION', continuous=True))
-        writer.release()
-        writer = None
+            if isinstance(frame, dict) and 'frame_number' in frame:
+                frame_numbers.append(frame['frame_number'])
+            tick = time.perf_counter()
+            frame = adapter.acquire_frame('CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION', continuous=True)
+            acquire_seconds += time.perf_counter() - tick
         adapter.close_worker()
+        encoder.finish()
+        size = encoder.size
+        metadata.update(
+            frame_count=encoder.count, recorded_fps=encoder.count / duration,
+            camera_frame_numbers=frame_numbers,
+            camera_frame_gaps=sum(max(0, b - a - 1) for a, b in zip(frame_numbers, frame_numbers[1:])),
+            acquisition_seconds=round(acquire_seconds, 3),
+            encoding_seconds=round(encoder.processing_seconds, 3),
+            queue_high_water=encoder.high_water,
+        )
+        logger.info('2D recording %s frames=%s fps=%.2f acquire_s=%.3f encode_s=%.3f queue=%s gaps=%s',
+                    path.name, encoder.count, metadata['recorded_fps'], acquire_seconds,
+                    encoder.processing_seconds, encoder.high_water, metadata['camera_frame_gaps'])
         if not metadata['timestamps']:
             raise RuntimeError('本次 2D 录像没有有效帧')
         # Re-encode at the measured frame rate so playback matches the configured duration.
@@ -134,6 +231,9 @@ def record_and_analyze(runtime, adapter, generation):
         path.with_suffix('.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
         raise
     finally:
+        if encoder is not None:
+            encoder.done.set()
+            encoder.thread.join()
         if writer is not None:
             writer.release()
         if capture is not None:

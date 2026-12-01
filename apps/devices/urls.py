@@ -1,5 +1,4 @@
 from django.urls import path
-from django.views.generic import TemplateView
 
 from . import views, mapping_views
 
@@ -16,7 +15,9 @@ urlpatterns = [
     path('api/plc-foam-debug/', views.api_plc_foam_debug, name='api_plc_foam_debug'),
     path('api/plc-position-debug/', views.api_plc_position_debug, name='api_plc_position_debug'),
     path('alarm-records/', views.alarm_records, name='alarm_records'),
-    path('settings/', TemplateView.as_view(template_name='devices/settings.html'), name='settings'),
+    path('settings/', views.settings_page, name='settings'),
+    path('plc-simulation/', views.plc_simulation_page, name='plc_simulation'),
+    path('api/plc-simulation/', views.api_plc_simulation, name='api_plc_simulation'),
     path('status/', views.status, name='status'),
     path('signals/', views.signals, name='signals'),
     path('plc-config/', views.plc_config, name='plc_config'),

@@ -337,11 +337,12 @@
   </div>
   <input type="hidden" id="recipe-id"><input type="hidden" id="layer-no" value="1">
   <div class="rl-action-bar">
-    <button type="button" id="btn-history-frame" class="btn" title="管理 pic1 历史数据包">导入历史记录</button>
+    <button type="button" id="btn-history-frame" class="btn" title="管理当前配方的 3D 历史记录数据包">导入历史记录</button>
         <button id="btn-capture" class="btn" style="background:#626971;color:white" data-debug-url="{% url 'devices:api_manual_debug' %}">采集点云</button>
+    <button type="button" id="btn-exit-manual-debug" class="btn btn-secondary" hidden>退出手动调试（恢复心跳）</button>
     <dialog id="capture-mode-dialog" aria-labelledby="capture-mode-question">
       <p id="capture-mode-question">是否进入手动调试，停止 PLC 心跳并采集点云？</p>
-      <p>选择“否”将退出手动调试，恢复正常心跳。</p>
+      <p>离开本页面时将自动退出手动调试并恢复 PLC 心跳；也可以随时点击“退出手动调试（恢复心跳）”或此处选择“否”。</p>
       <button type="button" id="capture-mode-yes" class="btn">是</button>
       <button type="button" id="capture-mode-no" class="btn" autofocus>否</button>
     </dialog>
@@ -394,8 +395,8 @@ window.rackLocatorConfig = {
   offlinePackagesUrl: '{% url "vision:offline_packages" %}'
 };
 </script>
-<script src="{% static 'vision/js/rack_locator_workbench.js' %}?v=65"></script>
-<script src="{% static 'vision/js/offline_package_manager.js' %}?v=28"></script>
+<script src="{% static 'vision/js/rack_locator_workbench.js' %}?v=67"></script>
+<script src="{% static 'vision/js/offline_package_manager.js' %}?v=29"></script>
 <script src="{% static 'vision/js/rack_result_tables.js' %}?v=rivet-display-13"></script>
-<script src="{% static 'vision/js/rack_dual_point.js' %}?v=rivet-display-12"></script>
+<script src="{% static 'vision/js/rack_dual_point.js' %}?v=rivet-manual-teaching-15"></script>
 {% endblock %}

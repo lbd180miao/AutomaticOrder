@@ -84,7 +84,9 @@ class RvcRequestHandler(BaseHTTPRequestHandler):
             elif route == "/status":
                 self._ok(self.controller.status())
             elif route == "/find_devices":
-                self._ok({"devices": self.controller.list_devices()})
+                # Heartbeats share a short bounded cache; manual discovery is fresh.
+                heartbeat = parse_qs(parsed.query).get("heartbeat") == ["1"]
+                self._ok({"devices": self.controller.list_devices(max_age=5 if heartbeat else 0)})
             else:
                 self._fail(f"未知接口: {route}", status=404)
         except (RvcControllerError, RvcConfigError) as exc:

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}2D 泡棉倒伏检测 - AutomaticBoxing{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=20261125-4">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=20261201-stable-live">{% endblock %}
 {% block content %}
 <section id="foam-stream" class="fs-workbench" data-api="/vision/api/foam/stream/">
   {% csrf_token %}
@@ -39,8 +39,8 @@
         </div>
       </div>
       <div id="fs-live-controls" class="fs-controls" hidden>
-        <div class="fs-actions"><button id="fs-start-live" class="btn btn-primary">进入手动连续调试</button><button id="fs-stop-live" class="btn btn-secondary">退出调试并恢复自动</button><button id="fs-reset-live" class="btn btn-secondary">开始新一轮检测</button></div>
-        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>自动模式空闲时不打开相机，等待 DB2.DBX68.4 上升沿按当前配方检测时间录制并分析，结果写入 DB2.DBX96.1（合格=1，其余=0）。进入手动调试会暂停软件自动工序分派并连续实时采图，不自动回写 PLC；关闭网页仍保持调试，需点击“退出调试并恢复自动”。</p>
+        <div class="fs-actions"><button id="fs-start-live" class="btn btn-primary">进入手动连续调试</button><button id="fs-stop-live" class="btn btn-secondary">退出调试并恢复自动</button><button id="fs-reset-live" class="btn btn-secondary">开始新一轮检测</button><button id="fs-record-live" class="btn btn-primary" disabled>手动录制</button></div>
+        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>手动录制按自动默认配方的时长和路径保存视频并分析，仅用于调试，不回写 PLC。自动模式空闲时不打开相机，等待 DB2.DBX68.4 上升沿按当前配方检测时间录制并分析，结果写入 DB2.DBX96.1（合格=1，其余=0）。进入手动调试会暂停软件自动工序分派并连续实时采图，不自动回写 PLC；关闭网页仍保持调试，需点击“退出调试并恢复自动”。</p>
       </div>
       <div id="fs-error" class="fs-error" role="alert" hidden></div>
     </section>
@@ -57,5 +57,5 @@
   </div>
   <footer class="fs-legend"><span><i class="normal"></i>正常展开</span><span><i class="fallen"></i>确认倒伏 NG</span><span><i class="unknown"></i>未确认 / 定位不足</span><p>没有看清泡棉时不判 OK；显示最新检测结果，相机连续检测的每次 NG 均保存日志，后续 OK 不删除 NG 记录。</p></footer>
 </section>
-<script src="{% static 'vision/js/foam_stream.js' %}?v=20261130-trigger-fix" defer></script>
+<script src="{% static 'vision/js/foam_stream.js' %}?v=20261201-stable-live" defer></script>
 {% endblock %}

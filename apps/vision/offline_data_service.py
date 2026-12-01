@@ -40,17 +40,38 @@ class OfflineDataPackageService:
     PACKAGE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
     @classmethod
-    def for_library(cls, library):
+    def for_library(cls, library, recipe_id=None):
         if library == 'history':
-            return cls(settings.VISION_HISTORY_PACKAGE_DIR, history=True)
+            from .recipe_paths import resolve_history_3d_dir
+
+            recipe = None
+            resolved_recipe_id = None
+            if recipe_id not in (None, ''):
+                if isinstance(recipe_id, bool) or not str(recipe_id).isdigit():
+                    raise OfflineDataPackageError('无效的配方编号')
+                from .models import RackLocationRecipe
+                recipe = RackLocationRecipe.objects.filter(pk=int(recipe_id)).first()
+                if recipe is None:
+                    raise OfflineDataPackageError('配方不存在')
+                resolved_recipe_id = recipe.pk
+            try:
+                history_dir = resolve_history_3d_dir(recipe)
+            except ValueError as exc:
+                raise OfflineDataPackageError(str(exc)) from exc
+            return cls(history_dir, history=True, recipe_id=resolved_recipe_id)
         return cls()
 
     def _preview_url(self, route, name):
         url = reverse('vision:' + route, args=[name])
-        return url + '?library=history' if self.history else url
+        if not self.history:
+            return url
+        if self.recipe_id is not None:
+            return f'{url}?library=history&recipe_id={self.recipe_id}'
+        return f'{url}?library=history'
 
-    def __init__(self, base_dir: Optional[str] = None, *, history=False):
+    def __init__(self, base_dir: Optional[str] = None, *, history=False, recipe_id=None):
         self.history = history
+        self.recipe_id = recipe_id
         configured = getattr(settings, "OFFLINE_DATA_PACKAGE_DIR", None)
         self.base_dir = Path(base_dir or configured or (Path(settings.BASE_DIR) / "3d_SDK" / "pic"))
         self.base_dir.mkdir(parents=True, exist_ok=True)
@@ -69,6 +90,9 @@ class OfflineDataPackageService:
         description: str = "",
         image_2d_path: Optional[Path] = None,
         history_task=None,
+        pointcloud_path=None,
+        include_ply=True,
+        preview_path=None,
     ) -> Dict[str, Any]:
         cloud = self._validate_pointcloud(pointcloud)
         hand_eye = self._validate_matrix(hand_eye_matrix, "手眼标定矩阵")
@@ -81,7 +105,13 @@ class OfflineDataPackageService:
             stamp = timezone.localtime(created_at).strftime("%Y-%m-%d_%H-%M-%S_%f")
             package_name = f"{stamp}_{history_task.pk}"
         package_dir = self.base_dir / package_name
-        temp_dir = Path(tempfile.mkdtemp(prefix=f".{package_name}-", dir=self.base_dir.parent if history_task else self.base_dir))
+        staging_parent = self.base_dir
+        if history_task is not None and self.base_dir.parent != self.base_dir.parent.parent:
+            staging_parent = self.base_dir.parent
+        try:
+            temp_dir = Path(tempfile.mkdtemp(prefix=f".{package_name}-", dir=staging_parent))
+        except PermissionError:
+            temp_dir = Path(tempfile.mkdtemp(prefix=f".{package_name}-", dir=self.base_dir))
 
         metadata = {
             "package_name": package_name,
@@ -105,19 +135,36 @@ class OfflineDataPackageService:
             self._write_json(temp_dir / "metadata.json", metadata)
             from .rack_cloud_roi import cloud_config
             self._write_json(temp_dir / "roi_config.json", cloud_config(roi_config))
-            np.save(temp_dir / "pointcloud.npy", cloud, allow_pickle=False)
-            self._write_ply(temp_dir / "pointcloud.ply", cloud)
+            if pointcloud_path:
+                # Immutable source: a hard link avoids a second NPY write. Copy
+                # on another volume; either owns data independently of cleanup.
+                try:
+                    os.link(pointcloud_path, temp_dir / 'pointcloud.npy')
+                except OSError:
+                    shutil.copyfile(pointcloud_path, temp_dir / 'pointcloud.npy')
+            else:
+                np.save(temp_dir / "pointcloud.npy", cloud, allow_pickle=False)
+            if include_ply:
+                self._write_ply(temp_dir / "pointcloud.ply", cloud)
             np.save(temp_dir / "hand_eye_matrix.npy", hand_eye, allow_pickle=False)
             np.save(temp_dir / "robot_pose_matrix.npy", robot_pose, allow_pickle=False)
             if result:
                 self._write_json(temp_dir / "result.json", result)
-            self._write_preview(temp_dir / "preview.png", cloud)
+            if preview_path:
+                from PIL import Image
+                with Image.open(preview_path) as preview:
+                    preview.save(temp_dir / 'preview.png')
+            else:
+                self._write_preview(temp_dir / "preview.png", cloud)
             if image_2d_path is not None:
                 from PIL import Image
                 with Image.open(image_2d_path) as image:
                     if image.size != (self._cloud_width(cloud), self._cloud_height(cloud)):
                         raise OfflineDataPackageError('2D原图尺寸与点云不一致，无法保存像素对应关系')
-                    image.save(temp_dir / 'image2d.png', format='PNG')
+                    if image.format == 'PNG':
+                        shutil.copyfile(image_2d_path, temp_dir / 'image2d.png')
+                    else:
+                        image.save(temp_dir / 'image2d.png', format='PNG')
             if history_task is not None:
                 from .history_cycle import publish
                 publish(temp_dir, package_dir)

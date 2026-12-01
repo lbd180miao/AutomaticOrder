@@ -123,7 +123,7 @@ def task_history(request):
         # 尝试标准查询
         tasks = (
             base_tasks
-            .select_related('product', 'rack')
+            .select_related('product', 'rack', 'archive_job')
             .prefetch_related('images', 'foam_results', 'rack_results')
             .order_by('-created_at')[:200]
         )
@@ -156,6 +156,7 @@ def task_history(request):
                 tasks = []
     
     for task in tasks:
+        task.elapsed_seconds = round(((task.finished_at or timezone.now()) - task.started_at).total_seconds(), 1) if task.started_at else None
         task.history_image_url = ''
         foam = next(iter(task.foam_results.all()), None)
         if foam:
@@ -170,7 +171,10 @@ def task_history(request):
             if image:
                 task.history_image_url = image.file.url
 
+    from .video_history import recordings
+    video_records = recordings(query_date) if vision_type != '3d' and not filter_error else []
     return render(request, 'vision/task_history.html', {
+        'video_records': video_records,
         'tasks': tasks, 'vision_type': vision_type, 'filter_error': filter_error,
         'date_from': request.GET.get('date_from', ''),
     })
@@ -238,7 +242,14 @@ def task_detail(request, pk):
 def delete_selected_tasks(request):
     ids = request.POST.getlist('task_ids')
     if ids and all(value.isascii() and value.isdigit() and len(value) <= 18 for value in ids):
-        _, counts = VisionTask.objects.filter(pk__in=ids).delete()
+        from django.db.models.deletion import ProtectedError
+        try:
+            from django.db import transaction
+            with transaction.atomic():
+                _, counts = VisionTask.objects.filter(pk__in=ids).delete()
+        except ProtectedError:
+            messages.error(request, '选中的记录仍有未完成归档，请先处理归档任务。')
+            return redirect('vision:task_history')
         count = counts.get(VisionTask._meta.label, 0)
         messages.success(request, f'已删除 {count} 条视觉记录。')
     else:
@@ -254,7 +265,14 @@ def delete_task(request, pk):
     """Delete a vision task record and its related database results."""
     task = get_object_or_404(VisionTask, pk=pk)
     task_label = f'{task.get_task_type_display()} #{task.pk}'
-    task.delete()
+    from django.db.models.deletion import ProtectedError
+    try:
+        from django.db import transaction
+        with transaction.atomic():
+            task.delete()
+    except ProtectedError:
+        messages.error(request, '历史归档尚未完成，请先处理归档任务。')
+        return redirect('vision:task_history')
     messages.success(request, f'已删除视觉记录：{task_label}')
     return redirect('vision:task_history')
 
@@ -296,7 +314,12 @@ def foam_inspector_interactive(request):
 
 def recipe_management(request):
     """视觉配方管理页面（独立页面）"""
-    return render(request, 'vision/recipe_management.html')
+    from .recipe_paths import DEFAULT_HISTORY_3D_DIR, DEFAULT_VIDEO_2D_DIR
+    return render(request, 'vision/recipe_management.html', {
+        'default_history_3d_dir': DEFAULT_HISTORY_3D_DIR,
+        'default_video_2d_dir': DEFAULT_VIDEO_2D_DIR,
+        'data_dir': str(getattr(settings, 'DATA_DIR', settings.BASE_DIR)),
+    })
 
 
 def _as_bool(value, default=True):
@@ -1506,6 +1529,8 @@ def _serialize_rack_location_recipe(recipe):
         'max_offset_z': float(recipe.max_offset_z),
         'max_offset_rz': float(recipe.max_offset_rz),
         'confidence_threshold': float(recipe.confidence_threshold),
+        'history_3d_dir': recipe.history_3d_dir,
+        'video_2d_dir': recipe.video_2d_dir,
         'enabled': recipe.enabled,
     }
 
@@ -1513,9 +1538,20 @@ def _serialize_rack_location_recipe(recipe):
 def _serialize_3d_recipe(recipe):
     payload = _serialize_rack_location_recipe(recipe)
     from .rack_rivet import recipe_summary
+    from .recipe_paths import resolve_history_3d_dir, resolve_video_2d_dir
     payload['rivet_template'] = recipe_summary(recipe)
     payload['foam_color'] = recipe.foam_color
     payload['foam_duration_seconds'] = recipe.foam_duration_seconds
+    payload['history_3d_dir'] = recipe.history_3d_dir
+    payload['video_2d_dir'] = recipe.video_2d_dir
+    try:
+        payload['resolved_history_3d_dir'] = str(resolve_history_3d_dir(recipe))
+    except ValueError:
+        payload['resolved_history_3d_dir'] = recipe.history_3d_dir
+    try:
+        payload['resolved_video_2d_dir'] = str(resolve_video_2d_dir(recipe))
+    except ValueError:
+        payload['resolved_video_2d_dir'] = recipe.video_2d_dir
     layer_index = int(recipe.layer_no or 0)
     locate_type = 'GLOBAL' if layer_index == 0 else 'LAYER'
     try:
@@ -1800,11 +1836,18 @@ def api_vision_3d_recipes(request):
         validate_color,
         validate_duration_seconds,
     )
+    from .recipe_paths import (
+        DEFAULT_HISTORY_3D_DIR,
+        DEFAULT_VIDEO_2D_DIR,
+        validate_history_3d_dir,
+        validate_video_2d_dir,
+    )
     if request.method == 'GET':
         qs = RackLocationRecipe.objects.all().order_by('rack_type', 'recipe_name', '-updated_at')
         if request.GET.get('summary') == '1':
             return _api3d_success({'recipes': list(qs.values(
-                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled', 'foam_color', 'foam_duration_seconds'))})
+                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled',
+                'foam_color', 'foam_duration_seconds', 'history_3d_dir', 'video_2d_dir'))})
         recipe_id = request.GET.get('id')
         layer_no = request.GET.get('layer_no')
         enabled = request.GET.get('enabled')
@@ -1837,6 +1880,10 @@ def api_vision_3d_recipes(request):
                 recipe.foam_color = validate_color(data['foam_color'])
             if 'foam_duration_seconds' in data:
                 recipe.foam_duration_seconds = validate_duration_seconds(data['foam_duration_seconds'])
+            if 'history_3d_dir' in data:
+                recipe.history_3d_dir = validate_history_3d_dir(data['history_3d_dir'])
+            if 'video_2d_dir' in data:
+                recipe.video_2d_dir = validate_video_2d_dir(data['video_2d_dir'])
             # 更新字段
             if 'recipe_name' in data:
                 recipe.recipe_name = data['recipe_name']
@@ -1927,6 +1974,12 @@ def api_vision_3d_recipes(request):
                 recipe.foam_duration_seconds = validate_duration_seconds(
                     data.get('foam_duration_seconds', source.foam_duration_seconds)
                 )
+                recipe.history_3d_dir = validate_history_3d_dir(
+                    data.get('history_3d_dir', source.history_3d_dir)
+                )
+                recipe.video_2d_dir = validate_video_2d_dir(
+                    data.get('video_2d_dir', source.video_2d_dir)
+                )
                 recipe.recipe_name = recipe_name
                 recipe.rack_type = rack_no
                 recipe.layer_count = layer_count
@@ -1974,6 +2027,12 @@ def api_vision_3d_recipes(request):
             foam_color=validate_color(data.get('foam_color', 'gray')),
             foam_duration_seconds=validate_duration_seconds(
                 data.get('foam_duration_seconds', DEFAULT_FOAM_DURATION_SECONDS)
+            ),
+            history_3d_dir=validate_history_3d_dir(
+                data.get('history_3d_dir', DEFAULT_HISTORY_3D_DIR)
+            ),
+            video_2d_dir=validate_video_2d_dir(
+                data.get('video_2d_dir', DEFAULT_VIDEO_2D_DIR)
             ),
             recipe_name=data.get('recipe_name') or f"3D-L{data.get('layer_no', 1)}",
             rack_side=str(data.get('rack_side') or RackSide.BOTH).upper(),
@@ -2122,6 +2181,7 @@ def api_rack_master_recipe_resolve(request, recipe_id):
 @require_http_methods(['GET', 'PUT'])
 def api_vision_3d_recipe_detail(request, recipe_id):
     from .foam_selection import validate_color, validate_duration_seconds
+    from .recipe_paths import validate_history_3d_dir, validate_video_2d_dir
     recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
     if request.method == 'GET':
         return _api3d_success({'recipe': _serialize_3d_recipe(recipe)})
@@ -2131,6 +2191,10 @@ def api_vision_3d_recipe_detail(request, recipe_id):
             recipe.foam_color = validate_color(data['foam_color'])
         if 'foam_duration_seconds' in data:
             recipe.foam_duration_seconds = validate_duration_seconds(data['foam_duration_seconds'])
+        if 'history_3d_dir' in data:
+            recipe.history_3d_dir = validate_history_3d_dir(data['history_3d_dir'])
+        if 'video_2d_dir' in data:
+            recipe.video_2d_dir = validate_video_2d_dir(data['video_2d_dir'])
         for field in (
             'recipe_name', 'rack_side', 'rack_type', 'capture_pose_name',
             'standard_x', 'standard_y', 'standard_z', 'standard_rz',
@@ -2433,9 +2497,17 @@ def api_rack_location_recipes(request):
         reference_feature_config = dict(
             data.get('reference_feature_config') or {},
         )
+        from .recipe_paths import (
+            DEFAULT_HISTORY_3D_DIR,
+            DEFAULT_VIDEO_2D_DIR,
+            validate_history_3d_dir,
+            validate_video_2d_dir,
+        )
         reference = None
         recipe = RackLocationRecipe.objects.create(
             recipe_name=data.get('recipe_name') or f"3D-L{layer_no}",
+            history_3d_dir=validate_history_3d_dir(data.get('history_3d_dir', DEFAULT_HISTORY_3D_DIR)),
+            video_2d_dir=validate_video_2d_dir(data.get('video_2d_dir', DEFAULT_VIDEO_2D_DIR)),
             rack_type=data.get('rack_type') or '',
             rack_side='BOTH',
             position_no=1,
@@ -2466,6 +2538,11 @@ def api_rack_location_recipe_update(request, recipe_id):
     try:
         recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
         data = _request_data(request)
+        from .recipe_paths import validate_history_3d_dir, validate_video_2d_dir
+        if 'history_3d_dir' in data:
+            recipe.history_3d_dir = validate_history_3d_dir(data['history_3d_dir'])
+        if 'video_2d_dir' in data:
+            recipe.video_2d_dir = validate_video_2d_dir(data['video_2d_dir'])
         updatable = [
             'recipe_name', 'rack_type', 'capture_pose_name',
             'standard_x', 'standard_y', 'standard_z', 'standard_rz',

@@ -50,7 +50,7 @@ def _probe(spec):
         client = RvcCameraClient(base_url=spec['service_url'], timeout=3)
         try:
             data = client._get('/status', timeout=2)
-            discovered = client._get('/find_devices', timeout=2).get('devices', [])
+            discovered = client._get('/find_devices?heartbeat=1', timeout=2).get('devices', [])
             target = data.get('device') or {}
             ip = spec.get('camera_ip') or target.get('ip')
             sn = spec.get('serial') or target.get('sn')
@@ -121,6 +121,50 @@ def snapshot():
     rows = []
     with _lock:
         for spec in specs:
+            if spec['kind'] == 'plc':
+                from . import plc_simulation
+                if plc_simulation.is_real_plc_auto():
+                    from apps.workflow.listener import listener_running, input_status
+                    sample = input_status()
+                    age = time.monotonic() - sample.get('sampled_at', 0)
+                    addr_range = plc_simulation.input_range_summary()
+                    if not listener_running():
+                        state, detail = 'offline', f'本页真实 PLC 自动读取（{addr_range}）监听未运行'
+                    elif sample.get('error'):
+                        state, detail = 'offline', f'本页真实 PLC（{addr_range}）读取失败，正在重连：' + sample['error']
+                    elif age > STALE_AFTER or not sample.get('values'):
+                        state, detail = 'offline', f'本页真实 PLC（{addr_range}）未收到有效采样或已超时'
+                    else:
+                        state, detail = 'online', f'本页真实 PLC 自动读取正常（监听 {addr_range}，与外边 DB2.DBB0～69 隔离）'
+                        warnings = sample.get('warnings') or {}
+                        if warnings:
+                            detail += '；注意（已忽略异常条码，未断连）：' + '；'.join(warnings.values())
+                    rows.append(dict(
+                        name=spec['name'], kind='plc',
+                        address=f'{spec["address"]}（{addr_range}）',
+                        state=state, detail=detail,
+                        checked_at=sample.get('checked_at') or datetime.now(timezone.utc).isoformat(),
+                        last_online=sample.get('checked_at') if state == 'online' else None,
+                    ))
+                    continue
+                if plc_simulation.is_enabled():
+                    from apps.workflow.listener import listener_running, input_status
+                    sample = input_status()
+                    running = listener_running()
+                    addr_range = plc_simulation.input_range_summary()
+                    detail = (
+                        f'已启用 PLC 手动模拟模式，真实 PLC 自动模式已停止；当前使用本地模拟 {addr_range} 驱动业务流程'
+                        if running else
+                        '已启用 PLC 手动模拟模式，模拟监听未运行'
+                    )
+                    rows.append(dict(
+                        name=spec['name'], kind='plc',
+                        address=f'手动模拟 ({addr_range})',
+                        state='simulated', detail=detail,
+                        checked_at=sample.get('checked_at') or datetime.now(timezone.utc).isoformat(),
+                        last_online=sample.get('checked_at'),
+                    ))
+                    continue
             spec['simulated'] = spec['kind'] != 'external' and conf.get('USE_SIMULATED_DEVICES', False)
             if spec['kind'] == 'plc' and not spec.get('blocked') and not spec['simulated']:
                 from apps.workflow.listener import listener_running, input_status
@@ -133,6 +177,9 @@ def snapshot():
                         state, detail = 'offline', '未收到有效 PLC 采样或采样已超时，已判定离线'
                     else:
                         state, detail = 'online', '后台 PLC 九项读取正常（复用监听采样，不另建 S7 连接）'
+                        warnings = sample.get('warnings') or {}
+                        if warnings:
+                            detail += '；注意（已忽略异常条码，未断连）：' + '；'.join(warnings.values())
                     rows.append(dict(name=spec['name'], kind='plc', address=spec['address'],
                                      state=state, detail=detail, checked_at=sample.get('checked_at'),
                                      last_online=sample.get('checked_at') if state == 'online' else None))

@@ -66,7 +66,7 @@ class RvcCameraClient:
                 "原始错误: %s" % (self.base_url, exc)
             ) from exc
         except requests.exceptions.Timeout as exc:
-            raise RvcCameraError(f"RVC 相机服务响应超时（{path}，{self.timeout}s）") from exc
+            raise RvcCameraError(f"RVC 相机服务响应超时（{path}，{timeout or self.timeout}s）") from exc
         except requests.exceptions.RequestException as exc:
             raise RvcCameraError(f"RVC 相机服务请求失败（{path}）: {exc}") from exc
 

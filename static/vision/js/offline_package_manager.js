@@ -65,8 +65,14 @@
   }
 
   function openModal(history) {
-    libraryQuery = history ? '?library=history' : '';
-    byId('packages-modal-title').textContent = history ? '历史数据包（pic1）' : '离线数据包管理';
+    const selectedRecipeId = byId('recipe-select')?.value || byId('recipe-id')?.value || '';
+    const selectedRecipeName = byId('recipe-select')?.selectedOptions?.[0]?.dataset?.name || '';
+    libraryQuery = history
+      ? (selectedRecipeId ? `?library=history&recipe_id=${encodeURIComponent(selectedRecipeId)}` : '?library=history')
+      : '';
+    byId('packages-modal-title').textContent = history
+      ? (selectedRecipeName ? `历史数据包（${selectedRecipeName}）` : '历史数据包')
+      : '离线数据包管理';
     state.selectedName = state.selectedPackage = renderedList = null;
     byId('offline-package-list').replaceChildren();
     byId('offline-package-detail').textContent = '请从左侧选择一个数据包。';
@@ -106,7 +112,9 @@
         }
         renderList(packages);
       }
-      if (!automatic || signature !== renderedList) message(`共 ${packages.length} 个数据包`);
+      if (!automatic || signature !== renderedList) {
+        message(data.base_dir ? `共 ${packages.length} 个数据包 · 目录：${data.base_dir}` : `共 ${packages.length} 个数据包`);
+      }
       renderedList = signature;
     } catch (error) {
       if (version !== listVersion) return;

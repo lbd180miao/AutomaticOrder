@@ -2,15 +2,15 @@
 {% load static %}
 {% block title %}视觉配方管理{% endblock %}
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'vision/css/rivet_recipes.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'vision/css/rivet_recipes.css' %}?v=4">
 {% endblock %}
 {% block content %}
-<section id="rivet-recipes" data-workbench="{% url 'vision:rack_locator_panel' %}">
+<section id="rivet-recipes" data-workbench="{% url 'vision:rack_locator_panel' %}" data-default-history-3d="{{ default_history_3d_dir|default:'3d_SDK/pic1' }}" data-default-video-2d="{{ default_video_2d_dir|default:'2d_SDK/pic' }}">
 {% csrf_token %}
-<div class="rp-head"><div><h1>视觉配方管理</h1><p class="rp-note">统一管理 3D 铆钉定位与 2D 视频流泡棉倒伏检测。</p></div><div class="rp-actions">
+<div class="rp-head"><div><h1>视觉配方管理</h1><p class="rp-note">统一管理 3D 铆钉定位、2D 视频流泡棉倒伏检测及各配方系统参数。</p></div><div class="rp-actions">
 <button class="btn btn-primary" id="rp-create">新增配方</button><button class="btn btn-secondary" id="rp-import">导入 JSON</button><input type="file" id="rp-file" accept=".json" hidden>
 <a class="btn btn-secondary" href="{% url 'vision:rack_locator_panel' %}">进入 3D 工作台</a></div></div>
-<div class="rp-library"><div class="rp-library-title">视觉配方库</div><div class="rp-library-body"><p class="rp-note rp-library-note">每条配方可独立编辑、复制或删除；复制会继承 3D 定位配置及 2D 泡棉颜色和检测时间。</p><div class="rp-actions rp-toolbar"><input id="rp-search" type="search" placeholder="搜索配方名称或料架号" aria-label="搜索配方"><div class="rp-default-field"><label for="rp-default-1">料框1默认配方</label><select id="rp-default-1"><option value="">未选择</option></select></div><div class="rp-default-field"><label for="rp-default-2">料框2默认配方</label><select id="rp-default-2"><option value="">未选择</option></select></div></div>
+<div class="rp-library"><div class="rp-library-title">视觉配方库</div><div class="rp-library-body"><p class="rp-note rp-library-note">每条配方可独立编辑、复制或删除；复制会继承 3D 定位配置、2D 泡棉颜色与检测时间及系统参数。</p><div class="rp-actions rp-toolbar"><input id="rp-search" type="search" placeholder="搜索配方名称或料架号" aria-label="搜索配方"><div class="rp-default-field"><label for="rp-default-1">料框1默认配方</label><select id="rp-default-1"><option value="">未选择</option></select></div><div class="rp-default-field"><label for="rp-default-2">料框2默认配方</label><select id="rp-default-2"><option value="">未选择</option></select></div></div>
 <p class="rp-note">PLC 料框1工作中（DBX68.7）使用料框1默认配方；料框2工作中（DBX69.0）使用料框2默认配方。两路均关闭时保留上次选择；两路同时有效时暂停自动配方选择。</p>
 <p id="rp-message" role="status"></p><div id="rp-list">正在读取配方…</div>
 </div></div><p class="rp-note rp-footnote">左右料架分别使用配方，各横杆当前坐标与本配方标准坐标比较，转换到机器人基坐标系，单位 mm。四层检测上中下三颗铆钉，仅显示 A/B/C 三组偏差，暂不发送 PLC；三层输出 A/B 两组；两层输出 A，B 组清零。修改 ROI 或层数后需重新保存标准模板。</p>
@@ -19,7 +19,10 @@
 <label class="rp-field">料架层数<select name="layer_count"><option value="4">四层</option><option value="3">三层</option><option value="2">两层</option></select></label><label class="rp-field">启用<select name="enabled"><option value="true">启用</option><option value="false">禁用</option></select></label>
 <label class="rp-field">工位位置号<select name="position_no"><option value="1">1</option><option value="2">2</option></select></label><label class="rp-field">检测层号<input name="layer_no" type="number" min="1" max="4" value="1" required></label>
 <label class="rp-field">机器人 ΔX 限值 ±mm<input name="max_offset_x" type="number" min="0" step="0.001" value="10" required></label><label class="rp-field">机器人 ΔY 限值 ±mm<input name="max_offset_y" type="number" min="0" step="0.001" value="10" required></label><label class="rp-field">机器人 ΔZ 限值 ±mm<input name="max_offset_z" type="number" min="0" step="0.001" value="10" required></label>
-</div><p class="rp-note">各铆钉 ROI、三维标准坐标在 3D 工作台实测保存。复制会完整保留标准模板；改变层数后需要重新示教。</p><div class="rp-actions"><button type="submit" class="btn btn-primary" id="rp-save">保存</button><button type="button" class="btn btn-secondary" id="rp-cancel">取消</button></div></form></dialog>
+</div><div class="rp-section-head"><h3>系统参数</h3><button type="button" class="btn btn-secondary rp-reset-btn" id="rp-reset-paths">恢复默认路径</button></div><div class="rp-fields rp-fields-stack">
+<label class="rp-field">3D 历史记录路径<input name="history_3d_dir" required maxlength="512" placeholder="{{ default_history_3d_dir|default:'3d_SDK/pic1' }}"></label>
+<label class="rp-field">2D 视频保存路径<input name="video_2d_dir" required maxlength="512" placeholder="{{ default_video_2d_dir|default:'2d_SDK/pic' }}"></label>
+</div><p class="rp-note">每条配方均可独立配置保存目录，支持相对路径（相对于程序数据目录{% if data_dir %}：{{ data_dir }}{% endif %}）或本机绝对路径（如 D:\vision_data\recipe1\3d）。</p><p class="rp-note">各铆钉 ROI、三维标准坐标在 3D 工作台实测保存。复制会完整保留标准模板与系统参数；改变层数后需要重新示教。</p><div class="rp-actions"><button type="submit" class="btn btn-primary" id="rp-save">保存</button><button type="button" class="btn btn-secondary" id="rp-cancel">取消</button></div></form></dialog>
 </section>
-<script src="{% static 'vision/js/rivet_recipes.js' %}?v=10" defer></script>
+<script src="{% static 'vision/js/rivet_recipes.js' %}?v=11" defer></script>
 {% endblock %}

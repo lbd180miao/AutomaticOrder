@@ -54,7 +54,8 @@ def probe(payload):
 def probe_plc(payload):
     import socket
     from .adapters.plc import Snap7Transport, PLCAdapter
-    from .plc_db100 import DB_NUMBER
+    from .plc_db100 import get_db_number
+    db_number = get_db_number()
     address = payload['address'].strip()
     connection = payload['connection']
     port = int(connection.get('tcp_port', 102))
@@ -78,10 +79,10 @@ def probe_plc(payload):
             PLCAdapter(transport).read_listener_snapshot()
         except Exception as exc:
             return {'state': 'offline', 'detail':
-                    f'S7 已连接（本机网卡 IP：{local_ip}），但 DB{DB_NUMBER} 五个监听地址读取失败，自动流程不可用。'
+                    f'S7 已连接（本机网卡 IP：{local_ip}），但 DB{db_number} 五个监听地址读取失败，自动流程不可用。'
                     f'请核对 DB 编号、长度、访问权限及优化块设置。{exc}'}
         return {'state': 'online', 'detail':
-                f'TCP / S7 / DB{DB_NUMBER} 五个监听地址读取均正常；本机网卡 IP：{local_ip}；'
+                f'TCP / S7 / DB{db_number} 五个监听地址读取均正常；本机网卡 IP：{local_ip}；'
                 f'Rack={transport.rack}，Slot={transport.slot}。检测不写 PLC、不触发拍照。'}
     finally:
         try:

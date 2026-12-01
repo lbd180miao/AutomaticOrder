@@ -25,11 +25,13 @@ def validate_duration_seconds(value):
 def current_selection():
     from .models import PlcVisionDefaults
     from .plc_defaults import resolve_default_recipe
+    from .recipe_paths import validate_video_2d_dir
     defaults = PlcVisionDefaults.objects.select_related('rack_recipe', 'rack_recipe_2').filter(pk=1).first()
     recipe = resolve_default_recipe(defaults)
     return {'rack_slot': defaults.active_rack_slot, 'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
             'foam_color': validate_color(recipe.foam_color),
-            'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds)}
+            'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds),
+            'video_2d_dir': validate_video_2d_dir(recipe.video_2d_dir)}
 
 
 def debug_selection(recipe_id):
@@ -37,6 +39,7 @@ def debug_selection(recipe_id):
     if recipe_id in (None, ''):
         return current_selection()
     from .models import RackLocationRecipe
+    from .recipe_paths import validate_video_2d_dir
     if isinstance(recipe_id, bool) or not str(recipe_id).isdigit():
         raise ValueError('无效的调试配方编号')
     recipe = RackLocationRecipe.objects.filter(pk=int(recipe_id), enabled=True).first()
@@ -44,4 +47,5 @@ def debug_selection(recipe_id):
         raise ValueError('调试配方不存在或已禁用，请重新选择')
     return {'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
             'foam_color': validate_color(recipe.foam_color),
-            'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds)}
+            'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds),
+            'video_2d_dir': validate_video_2d_dir(recipe.video_2d_dir)}

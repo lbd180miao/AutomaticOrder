@@ -9,6 +9,7 @@ from django.test import TestCase, SimpleTestCase, override_settings
 
 from .algorithms.foam_stream import FoamStreamInspector, NORMAL, FALLEN, UNKNOWN
 from .foam_selection import current_selection
+from .test_recipe_factory import automatic_recipe
 from .models import RackLocationRecipe, PlcVisionDefaults
 
 
@@ -119,7 +120,7 @@ class VisualRecipeTests(TestCase):
     def test_default_selection_and_disabled_recipe(self):
         with self.assertRaisesRegex(ValueError, '默认视觉配方'):
             current_selection()
-        recipe = RackLocationRecipe.objects.create(recipe_name='selected', foam_color='white')
+        recipe = automatic_recipe(recipe_name='selected', foam_color='white')
         self.client.post('/vision/api/recipes/plc-defaults/', data=json.dumps({
             'kind': 'rack', 'recipe_id': recipe.pk}), content_type='application/json')
         self.assertEqual(current_selection()['foam_color'], 'white')
@@ -299,7 +300,7 @@ class SystemBugRegressionTests(TestCase):
         with tempfile.TemporaryDirectory() as directory, override_settings(DATA_DIR=directory), patch.object(live, '_audit'):
             live._sync_plc(plc)
         self.assertFalse(plc.read_point('foam_ok'))
-        recipe = RackLocationRecipe.objects.create(recipe_name='next')
+        recipe = automatic_recipe(recipe_name='next')
         url='/vision/api/recipes/plc-defaults/'
         def send(value):
             return self.client.post(url, data=json.dumps({'kind':'rack','recipe_id':value}), content_type='application/json')
@@ -414,7 +415,7 @@ class RecoveryRegressionTests(TestCase):
     def test_startup_missing_default_recovers_on_committed_selection(self):
         from .foam_live import LiveFoamRuntime,start_automatic
         live=LiveFoamRuntime()
-        recipe=RackLocationRecipe.objects.create(recipe_name='recovery')
+        recipe=automatic_recipe(recipe_name='recovery')
         with tempfile.TemporaryDirectory() as folder,override_settings(DATA_DIR=folder,FOAM_STREAM_AUTO_START=True),patch('apps.vision.foam_live.runtime',live),patch.object(live,'_audit'):
             # Missing recipe permits preview startup, but never a detection verdict.
             with patch('apps.vision.foam_live.threading.Thread'):
@@ -436,7 +437,7 @@ class RecoveryRegressionTests(TestCase):
     def test_default_save_never_overrides_manual_or_external_or_unarmed_process(self):
         from .foam_live import LiveFoamRuntime
         from apps.devices.plc_position_debug import ownership
-        recipe=RackLocationRecipe.objects.create(recipe_name='guarded')
+        recipe=automatic_recipe(recipe_name='guarded')
         for auto,armed,manual in [(False,True,False),(True,False,False),(True,True,True)]:
             live=LiveFoamRuntime();live.automatic_requested=armed
             with tempfile.TemporaryDirectory() as folder,override_settings(DATA_DIR=folder,FOAM_STREAM_AUTO_START=auto),patch('apps.vision.foam_live.runtime',live),patch.object(live,'start') as start:
@@ -449,7 +450,7 @@ class RecoveryRegressionTests(TestCase):
     def test_failed_retry_keeps_saved_default_and_reports_failure(self):
         from .foam_live import LiveFoamRuntime
         live=LiveFoamRuntime();live.automatic_requested=True
-        recipe=RackLocationRecipe.objects.create(recipe_name='retry-failure')
+        recipe=automatic_recipe(recipe_name='retry-failure')
         with tempfile.TemporaryDirectory() as folder,override_settings(DATA_DIR=folder,FOAM_STREAM_AUTO_START=True),patch('apps.vision.foam_live.runtime',live),patch.object(live,'start',side_effect=RuntimeError('camera unavailable')):
             with self.captureOnCommitCallbacks(execute=True):
                 response=self.post_default({'kind':'rack','recipe_id':recipe.pk})
@@ -488,7 +489,7 @@ class RecoveryRegressionTests(TestCase):
     def test_running_runtime_refreshes_and_never_clobbers_error_on_debug_busy(self):
         from .foam_live import LiveFoamRuntime, retry_automatic_after_recipe_change
         from apps.devices.plc_position_debug import DebugBusy
-        recipe = RackLocationRecipe.objects.create(recipe_name='refresh-ok', foam_color='white', foam_duration_seconds=15)
+        recipe = automatic_recipe(recipe_name='refresh-ok', foam_color='white', foam_duration_seconds=15)
         live = LiveFoamRuntime()
         live.automatic_requested = True
         live.threads = [Mock(is_alive=Mock(return_value=True))]

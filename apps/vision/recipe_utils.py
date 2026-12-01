@@ -312,6 +312,13 @@ def foam_segmentation_config(recipe):
     if material not in ('unspecified', 'white', 'gray'):
         raise ValueError('material_type must be white, gray or unspecified')
     result = {'foam_min_v': 140, 'foam_max_s': 80}
+    configured = algorithm.get('segmentation_config', {})
+    if not isinstance(configured, dict) or set(configured) - result.keys():
+        raise ValueError('segmentation_config 必须为包含 foam_min_v / foam_max_s 的对象')
+    for name, value in configured.items():
+        if type(value) is not int or not 0 <= value <= 255:
+            raise ValueError(f'{name} 必须为 0 到 255 的整数')
+        result[name] = value
     return result
 
 

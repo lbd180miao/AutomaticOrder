@@ -6,8 +6,8 @@ from .listener_logs import event
 
 
 class RepeatedEvents:
-    def __init__(self, interval=60, clock=time.monotonic):
-        self.interval, self.clock = interval, clock
+    def __init__(self, interval=60, clock=None):
+        self.interval, self.clock = interval, clock or (lambda: time.monotonic())
         self.states = {}
         self.lock = threading.RLock()
 

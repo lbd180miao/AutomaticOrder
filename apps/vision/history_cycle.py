@@ -14,6 +14,9 @@ from django.conf import settings
 
 INTERVAL = 2 * 24 * 60 * 60
 logger = logging.getLogger(__name__)
+_timer_lock = threading.Lock()
+_timer_thread = None
+_timer_stop = threading.Event()
 
 
 @contextmanager
@@ -54,18 +57,53 @@ def clean_if_due(now=None):
                         shutil.rmtree(entry)
                     else:
                         entry.unlink()
+            from .recipe_paths import HISTORY_PACKAGE_NAME_RE, configured_custom_history_3d_dirs
+            for custom_root in configured_custom_history_3d_dirs():
+                try:
+                    if not custom_root.is_dir():
+                        continue
+                    for entry in custom_root.iterdir():
+                        if entry.is_symlink() or not entry.is_dir():
+                            continue
+                        if getattr(entry.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                            continue
+                        if HISTORY_PACKAGE_NAME_RE.fullmatch(entry.name) and (entry / 'metadata.json').is_file():
+                            shutil.rmtree(entry)
+                except OSError:
+                    logger.warning('自定义 3D 历史记录目录清理失败：%s', custom_root, exc_info=True)
         db.execute('INSERT OR REPLACE INTO cycle VALUES (1, ?)', (now,))
     return INTERVAL
 
 
 def start_history_timer():
-    def run():
-        while True:
-            try:
-                delay = clean_if_due()
-            except Exception:
-                logger.exception('视觉历史文件清理失败，稍后重试')
-                delay = 60
-            time.sleep(min(3600, delay))
+    global _timer_thread, _timer_stop
+    with _timer_lock:
+        if _timer_thread is not None and _timer_thread.is_alive():
+            return
+        _timer_stop = threading.Event()
+        stop = _timer_stop
+        _timer_thread = threading.Thread(target=_history_loop, args=(stop,),
+                                         name='vision-history-cleanup', daemon=True)
+        _timer_thread.start()
 
-    threading.Thread(target=run, name='vision-history-cleanup', daemon=True).start()
+
+def _history_loop(stop):
+    from django.db import close_old_connections
+    while not stop.is_set():
+        try:
+            close_old_connections()
+            delay = clean_if_due()
+        except Exception:
+            logger.exception('视觉历史文件清理失败，稍后重试')
+            delay = 60
+        finally:
+            close_old_connections()
+        stop.wait(max(1, min(3600, delay)))
+
+
+def stop_history_timer():
+    with _timer_lock:
+        _timer_stop.set()
+        thread = _timer_thread
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=5)

@@ -1,0 +1,38 @@
+[
+  {
+    "test": "test_foam_history_ui.cjs",
+    "exit": 1
+  },
+  {
+    "test": "test_foam_live_ui.cjs",
+    "exit": 0
+  },
+  {
+    "test": "test_foam_mm_editor.cjs",
+    "exit": 1
+  },
+  {
+    "test": "test_inspection_refresh.cjs",
+    "exit": 1
+  },
+  {
+    "test": "test_live_capture_roi.cjs",
+    "exit": 0
+  },
+  {
+    "test": "test_offline_canvas_loading.cjs",
+    "exit": 0
+  },
+  {
+    "test": "test_rivet_recipes_ui.cjs",
+    "exit": 1
+  },
+  {
+    "test": "test_rivet_tables.cjs",
+    "exit": 0
+  },
+  {
+    "test": "test_roi_manual_calculation.cjs",
+    "exit": 0
+  }
+]

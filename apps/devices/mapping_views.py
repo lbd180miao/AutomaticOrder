@@ -6,7 +6,7 @@ from django.views.decorators.http import require_http_methods
 
 from apps.mes.models import PkgTypeMapping
 from apps.mes.rack_types import layer_count, canonical_rack_type
-from .plc_db100 import DB_NUMBER, POINTS_BY_NAME
+from .plc_db100 import get_db_number, get_points_by_name
 
 
 @require_http_methods(['GET'])
@@ -41,9 +41,11 @@ def rack_type_mappings(request):
         query = request.GET.get('q', '').strip()
         if query:
             rows = rows.filter(pkg_type_code__icontains=query)
-        point = POINTS_BY_NAME['rack_type_code']
+        points = get_points_by_name()
+        db_number = get_db_number()
+        point = points['rack_type_code']
         return JsonResponse({'items': list(rows.values('id', 'pkg_type_code', 'rack_type', 'plc_value', 'enabled')),
-                             'target': f"料架1 DB{DB_NUMBER}.DBW{point.offset} / 料架2 DB{DB_NUMBER}.DBW{POINTS_BY_NAME['rack_type_code_2'].offset}", 'data_type': point.data_type})
+                             'target': f"料架1 DB{db_number}.DBW{point.offset} / 料架2 DB{db_number}.DBW{points['rack_type_code_2'].offset}", 'data_type': point.data_type})
     action = request.POST.get('action')
     if action not in ('save', 'delete'):
         return JsonResponse({'error': '无效操作'}, status=400)

@@ -55,7 +55,7 @@ EventSelector	FrameTriggerWait
 EventNotification	Off
 EventSelector	StreamTransferOverflow
 GevStreamChannelSelector	0
-GevSCPSPacketSize	1500
+GevSCPSPacketSize	8164
 GevStreamChannelSelector	0
 GevStreamChannelSelector	0
 GevSCPD	1735

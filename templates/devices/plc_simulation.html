@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}PLC 手动模拟与 DB 地址配置 - AutomaticBoxing{% endblock %}
+{% block page_class %}device-overview{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261130-plc-real-db">{% endblock %}
+{% block content %}
+{% csrf_token %}
+<p class="plc-sim-nav">
+  <a href="{% url 'devices:settings' %}">← 返回设备设置</a>
+  <a href="{% url 'devices:status' %}">查看检测状态 →</a>
+</p>
+
+<section class="page-header overview-header plc-sim-header">
+  <div class="overview-intro">
+    <div class="overview-title">
+      <h1>PLC 手动模拟 · DB 配置表</h1>
+      <span id="plc-sim-status-badge" class="plc-sim-badge" data-mode="{{ snapshot.mode }}" data-active="{% if snapshot.enabled %}true{% else %}false{% endif %}">
+        {% if snapshot.real_plc_auto %}真实 PLC 自动读取运行中 · {{ snapshot.input_range }}{% elif snapshot.enabled %}手动模拟模式运行中{% else %}当前为自动模式（未启用）{% endif %}
+      </span>
+    </div>
+    <p>本页 DB 地址独立保存，与外边正式自动模式（{{ snapshot.outer_db_range }}）完全隔离且不能相同。可在本机内存手动模拟点位，也可点击「自动读取真实 PLC」直接监听本页 DB 输入点位的真实 PLC 数据并驱动完整业务流程。</p>
+  </div>
+  <div class="plc-sim-header-actions">
+    <button type="button" id="plc-sim-enable-btn" class="plc-sim-btn-primary" {% if snapshot.enabled %}hidden{% endif %}>开启手动模拟模式</button>
+    <button type="button" id="plc-sim-reset-btn" class="plc-sim-btn-secondary" {% if not snapshot.enabled or snapshot.real_plc_auto %}hidden{% endif %}>全部复位</button>
+    <button type="button" id="plc-sim-disable-btn" class="plc-sim-btn-danger" {% if not snapshot.enabled %}hidden{% endif %}>停止手动模拟，恢复自动模式</button>
+  </div>
+</section>
+
+<div id="plc-sim-inactive-banner" class="plc-sim-banner is-warn" {% if snapshot.enabled %}hidden{% endif %}>
+  当前处于外边 <strong>PLC 正式自动模式</strong>（监听 {{ snapshot.outer_db_range }}）。下方可预先编辑保存本页独立的调试 DB 地址；点击右上角「开启手动模拟模式」后，可进行内存模拟或开启本页「自动读取真实 PLC」。
+</div>
+<div id="plc-sim-real-banner" class="plc-sim-banner is-real" {% if not snapshot.real_plc_auto %}hidden{% endif %}>
+  <div id="plc-sim-real-banner-text">
+    正在自动读取真实 PLC{% if snapshot.real_plc_device %}（{{ snapshot.real_plc_device.address }}）{% endif %} 的本页 DB 输入点位 <strong>{{ snapshot.input_range }}</strong>（与外边自动模式 {{ snapshot.outer_db_range }} 隔离），业务流程与外边自动模式一致。取消方式：先再次点击「停止自动读取真实 PLC」，再点击「停止手动模拟，恢复自动模式」。（注：本页调试模式仅本次运行有效，重启程序后将自动恢复外边正式自动模式。）
+  </div>
+  <div id="plc-sim-real-error" class="plc-sim-real-error" {% if not snapshot.real_plc_status.error and not snapshot.real_plc_status.warnings %}hidden{% endif %}>{% if snapshot.real_plc_status.error %}{{ snapshot.real_plc_status.error }}{% elif snapshot.real_plc_status.warnings %}单点条码格式异常（已忽略，PLC 连接保持在线）：{% for k, v in snapshot.real_plc_status.warnings.items %}{{ v }}{% if not forloop.last %}；{% endif %}{% endfor %}{% endif %}</div>
+</div>
+<div id="plc-sim-lock-banner" class="plc-sim-banner is-warn" {% if not snapshot.debug_lock.active %}hidden{% endif %}>
+  {{ snapshot.debug_lock.reason }}
+</div>
+<div id="plc-sim-foam-banner" class="plc-sim-banner is-info" {% if not snapshot.enabled or snapshot.foam_runtime_running %}hidden{% endif %}>
+  提示：当前 2D 泡棉监听线程未启动（例如外部端或关闭了 2D 自动监听），触发「泡棉视觉检测触发」仅更新状态，不会自动触发 2D 相机录像。
+</div>
+<p id="plc-sim-feedback" class="plc-sim-feedback" role="status" aria-live="polite"></p>
+
+<section class="mapping-library plc-db-config-bar" aria-labelledby="plc-db-config-title">
+  <div class="plc-db-config-row">
+    <div class="plc-db-config-left">
+      <div class="plc-db-title-line">
+        <h2 id="plc-db-config-title">本页独立 DB 地址配置</h2>
+        <span id="plc-db-mode-pill" class="plc-db-pill" data-custom="{% if snapshot.is_custom_mapping %}true{% else %}false{% endif %}">
+          {% if snapshot.is_custom_mapping %}已自定义 · {{ snapshot.input_range }}{% else %}默认调试区 · {{ snapshot.input_range }}{% endif %}
+        </span>
+        <span id="plc-db-dirty-pill" class="plc-db-dirty-pill" hidden>有未保存的地址修改</span>
+      </div>
+      <div class="plc-db-fields">
+        <label class="plc-db-num-label" for="plc-db-number-input">
+          <span>DB 块号</span>
+          <span class="plc-db-prefix-box">DB</span>
+          <input type="number" id="plc-db-number-input" min="1" max="65535" step="1" value="{{ snapshot.db_number }}" aria-label="DB 块号" {% if snapshot.real_plc_auto %}disabled{% endif %}>
+        </label>
+        <span class="plc-db-size-meta" id="plc-db-size-meta">本页输入区 {{ snapshot.input_range }}（禁止与外边自动区 {{ snapshot.outer_db_range }} 相同或重叠）· 缓冲区 {{ snapshot.db_size }} 字节</span>
+      </div>
+    </div>
+    <div class="plc-db-config-actions">
+      <button type="button" id="plc-db-reset-addr-btn" class="plc-sim-btn-secondary" {% if snapshot.real_plc_auto %}disabled{% endif %}>恢复默认（DB2 102～171）</button>
+      <button type="button" id="plc-db-save-addr-btn" class="plc-sim-btn-primary" {% if snapshot.real_plc_auto %}disabled{% endif %}>保存 DB 地址</button>
+    </div>
+  </div>
+</section>
+
+<section class="mapping-library" aria-labelledby="plc-sim-input-title">
+  <div class="mapping-heading plc-sim-section-head">
+    <div>
+      <h2 id="plc-sim-input-title">DB 输入点位（PLC → 上位机）</h2>
+      <p>手动模拟时可写入条码、翻转或发送脉冲；点击右侧「自动读取真实 PLC」可直接监听下表配置的真实 PLC 地址块（与外边自动功能一致，再次点击即可取消）。</p>
+    </div>
+    <div class="plc-sim-input-tools">
+      <button type="button" id="plc-real-auto-btn" class="plc-sim-real-btn" data-active="{% if snapshot.real_plc_auto %}true{% else %}false{% endif %}">
+        {% if snapshot.real_plc_auto %}停止自动读取真实 PLC{% else %}自动读取真实 PLC{% endif %}
+      </button>
+      <label class="plc-sim-filter-toggle">
+        <input type="checkbox" id="plc-sim-show-reserved" checked>
+        <span>显示保留位（3）</span>
+      </label>
+    </div>
+  </div>
+  <div class="plc-sim-table-wrap">
+    <table class="plc-sim-table" id="plc-sim-input-table">
+      <thead>
+        <tr>
+          <th>变量名称</th>
+          <th>数据类型</th>
+          <th>DB 地址（可改）</th>
+          <th>值</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="plc-sim-input-rows">
+        {% for item in snapshot.inputs %}
+        <tr data-key="{{ item.key }}" data-type="{{ item.data_type }}" data-codec="{{ item.codec_type }}" data-active-workflow="{% if item.active_in_workflow %}true{% else %}false{% endif %}" class="{% if item.data_type == 'Bool' and item.value %}is-bool-true{% endif %}{% if not item.active_in_workflow %} is-reserved-row{% endif %}">
+          <td>
+            <div class="plc-sim-name-main">
+              {{ item.label }}
+              {% if not item.active_in_workflow %}<span class="plc-sim-reserved-tag">保留位</span>{% endif %}
+            </div>
+            <div class="plc-sim-name-note">{{ item.note }}</div>
+          </td>
+          <td><span class="plc-sim-type-tag">{{ item.data_type }}</span></td>
+          <td>
+            <div class="plc-addr-editor">
+              <span class="plc-addr-prefix" data-role="input-addr-prefix">{{ item.address_prefix }}</span>
+              <input type="text" class="plc-addr-input" data-role="input-addr" data-key="{{ item.key }}" data-saved="{{ item.offset_text }}" value="{{ item.offset_text }}" aria-label="{{ item.label }} DB 地址偏移" placeholder="{% if item.data_type == 'Bool' %}字节.位{% else %}字节{% endif %}" {% if snapshot.real_plc_auto %}disabled{% endif %}>
+            </div>
+            <div class="plc-sim-addr-map" data-role="input-addr-meta">
+              <span data-role="input-full-addr">{{ item.db2_address }}</span> · 参考 {{ item.sim_address }} · {{ item.db_size }}B
+              <span class="plc-addr-custom-tag" data-role="input-custom-tag" {% if not item.is_custom %}hidden{% endif %}>已改</span>
+            </div>
+          </td>
+          <td>
+            {% if item.data_type == 'Bool' %}
+            <span class="plc-bool-pill" data-role="bool-value" data-value="{% if item.value %}true{% else %}false{% endif %}">{% if item.value %}true{% else %}false{% endif %}</span>
+            {% else %}
+            <div class="plc-sim-string-wrap">
+              <input type="text" class="plc-sim-string-input" data-role="string-input" maxlength="20" value="{{ item.value }}" placeholder="输入 ASCII 条码（最多 20 位）" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>
+              <span class="plc-sim-string-meta" data-role="string-meta">当前值：{% if item.value %}{{ item.value }}{% else %}空{% endif %}</span>
+            </div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="plc-sim-row-actions">
+              {% if item.data_type == 'Bool' %}
+              <button type="button" class="plc-sim-toggle-btn" data-action="toggle" data-key="{{ item.key }}" data-current="{% if item.value %}true{% else %}false{% endif %}" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>
+                {% if item.value %}切换为 false{% else %}切换为 true{% endif %}
+              </button>
+              {% if item.active_in_workflow %}
+              <button type="button" class="plc-sim-pulse-btn" data-action="pulse" data-key="{{ item.key }}" title="发送一次 false→true→false 上升沿脉冲（350ms）" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>脉冲</button>
+              {% endif %}
+              {% else %}
+              <button type="button" data-action="save-string" data-key="{{ item.key }}" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>写入</button>
+              <button type="button" class="plc-sim-clear-btn" data-action="clear-string" data-key="{{ item.key }}" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>清空</button>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="mapping-library" aria-labelledby="plc-sim-output-title">
+  <div class="mapping-heading">
+    <div>
+      <h2 id="plc-sim-output-title">DB 输出点位与实时回写（上位机 → PLC）</h2>
+      <p>业务流程写回的心跳、料架种类、泡棉结果与两组 3D 视觉补偿值会在此实时刷新；每个输出点位的 DB 偏移地址也可修改后点击上方「保存 DB 地址」生效（不影响外边自动模式）。</p>
+    </div>
+  </div>
+  <div id="plc-sim-output-grid" class="plc-sim-output-grid">
+    {% for out in snapshot.outputs %}
+    <div class="plc-sim-output-tile" data-output="{{ out.name }}" data-type="{{ out.data_type }}">
+      <div class="plc-sim-output-head">
+        <span class="plc-sim-output-title">{{ out.label }}</span>
+        <span class="plc-sim-type-tag">{{ out.data_type }}</span>
+      </div>
+      <div class="plc-addr-editor is-output">
+        <span class="plc-addr-prefix" data-role="output-addr-prefix">{{ out.address_prefix }}</span>
+        <input type="text" class="plc-addr-input is-compact" data-role="output-addr" data-name="{{ out.name }}" data-saved="{{ out.offset_text }}" value="{{ out.offset_text }}" aria-label="{{ out.label }} 输出 DB 地址偏移" {% if snapshot.real_plc_auto %}disabled{% endif %}>
+        <span class="plc-addr-custom-tag" data-role="output-custom-tag" {% if not out.is_custom %}hidden{% endif %}>已改</span>
+      </div>
+      <div class="plc-sim-output-val" data-role="output-val" {% if out.data_type == 'BOOL' %}data-bool="{% if out.value %}true{% else %}false{% endif %}"{% endif %}>{{ out.display_value }}</div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="mapping-library" aria-labelledby="plc-sim-logs-title">
+  <div class="mapping-heading">
+    <div>
+      <h2 id="plc-sim-logs-title">最近联调与触发记录</h2>
+      <p>自动刷新最近 25 条 PLC、MES、料框码、3D 与 2D 执行记录，便于核对每次触发与读取结果。</p>
+    </div>
+  </div>
+  <ul id="plc-sim-logs" class="plc-sim-log-list">
+    <li><span class="plc-sim-log-time">—</span><span class="plc-sim-log-cat">提示</span><span class="plc-sim-log-msg">正在加载记录…</span></li>
+  </ul>
+</section>
+
+<dialog id="plc-sim-confirm-dialog" class="plc-sim-dialog" aria-labelledby="plc-sim-confirm-title">
+  <div class="plc-sim-dialog-box">
+    <h3 id="plc-sim-confirm-title">切换至 PLC 手动模拟模式</h3>
+    <p class="plc-sim-dialog-question">是否进行手动模拟PLC模式，停止自动模式？</p>
+    <p class="plc-sim-dialog-note">确认后将停止外边真实 PLC 自动监听（{{ snapshot.outer_db_range }}），进入本页独立调试模式：可手动模拟点位，也可点击「自动读取真实 PLC」直接监听本页 DB 输入点位；调试完成后可随时恢复外边自动模式（重启程序后也会自动恢复外边正式自动模式）。</p>
+    <p id="plc-sim-dialog-error" class="plc-sim-dialog-error" role="alert"></p>
+    <div class="plc-sim-dialog-actions">
+      <button type="button" id="plc-sim-cancel-btn" class="plc-sim-btn-secondary">取消</button>
+      <button type="button" id="plc-sim-confirm-btn" class="plc-sim-btn-primary">确认进入手动模拟</button>
+    </div>
+  </div>
+</dialog>
+
+{{ snapshot|json_script:"plc-sim-initial" }}
+<script src="{% static 'devices/js/plc_simulation.js' %}?v=20261130-plc-resilience" id="plc-sim-script" data-api-url="{% url 'devices:api_plc_simulation' %}"></script>
+{% endblock %}

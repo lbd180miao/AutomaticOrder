@@ -164,6 +164,7 @@ class RvcCameraService:
         save_record: bool = True,
         *,
         mode: Optional[str] = None,
+        save_ply: bool = True,
     ) -> Dict[str, Any]:
         """采集一帧并返回算法可直接使用的数据（对齐旧 DM 接口契约）。
 
@@ -178,14 +179,18 @@ class RvcCameraService:
                 f"RVC 相机仅支持 POINTCLOUD / RGB 帧类型，收到: {frame_type}"
             )
 
+        started = time.perf_counter()
         output_dir = self._dated_output_dir()
         need_2d = frame_type in {"RGB", "2D"}
+        logger.info('3D capture HTTP request started output=%s', output_dir)
         meta = self._client.capture(
             output_dir=str(output_dir),
             mode=mode,
             save_2d=True,  # 点云帧也顺带存一张 2D 图用于预览/追溯
-            save_ply=frame_type == "POINTCLOUD",
+            save_ply=save_ply and frame_type == "POINTCLOUD",
         )
+        logger.info('3D capture HTTP response received elapsed=%.3fs', time.perf_counter()-started)
+        captured_at = time.perf_counter()
 
         width = int(meta.get("width") or 0)
         height = int(meta.get("height") or 0)
@@ -216,9 +221,13 @@ class RvcCameraService:
             npy_abs = meta.get("pointcloud_npy", "")
             if not npy_abs or not Path(npy_abs).is_file():
                 raise RvcCameraError(f"相机服务未返回有效的点云文件: {npy_abs}")
+            reading_started = time.perf_counter()
+            logger.info('3D pointcloud read started path=%s', npy_abs)
             data = np.load(npy_abs)
+            logger.info('3D pointcloud read completed shape=%s', data.shape)
             if data.ndim != 3 or data.shape[2] != 3:
                 raise RvcCameraError(f"点云数据维度异常: {data.shape}")
+            pointcloud_read_ms = round((time.perf_counter()-reading_started)*1000,2)
             result["data"] = data
             result["raw_data_path"] = self._to_media_relative(npy_abs)
             result["ply_path"] = self._to_media_relative(meta.get("pointcloud_ply", ""))
@@ -252,12 +261,19 @@ class RvcCameraService:
 
         # ── 额外保存 2D 相机原图到 rvc_service/pic/YYYYMMDD_HHMMSS/ ──────
         # 深度伪彩图 / 点云 npy 由上层 Rack3DLocator.capture() 统一写入同一目录
-        if frame_type == "POINTCLOUD":
+        if frame_type == "POINTCLOUD" and save_record:
             self._save_capture_snapshot(
                 image_2d_src=meta.get("image_2d", ""),
                 npy_src=meta.get("pointcloud_npy", ""),
             )
 
+        result["timings"] = dict(meta.get("timings") or {})
+        result["timings"]["pointcloud_read_ms"] = pointcloud_read_ms if frame_type == "POINTCLOUD" else 0
+        result["timings"].update(
+            service_capture_ms=round((captured_at - started) * 1000, 2),
+            service_postprocess_ms=round((time.perf_counter() - captured_at) * 1000, 2),
+        )
+        logger.info("RVC 采集链路耗时 %s", result["timings"])
         return result
 
     @staticmethod

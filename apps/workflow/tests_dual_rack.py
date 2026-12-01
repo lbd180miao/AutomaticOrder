@@ -373,12 +373,90 @@ class WorkflowTests(TestCase):
         self.assertEqual(Product.objects.count(), 2)
 
     def test_boxing_uses_each_slot_not_last_active_rack(self):
-        self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
+        from apps.mes.models import LocalBinding
+        self.mes.client = SimulatedMesClient(recipe_overrides={'total_quantity': 1})
+        self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        self.poll(scan_complete=True)
+        self.poll(rack_working=True)
+        self.poll(scan_complete=False, rack_working=False, product_barcode='PROD002')
+        self.poll(scan_complete=True)
+        self.poll(rack_working_2=True)
         with patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN001'}) as upload:
             self.poll(boxing_trigger=True, boxing_trigger_2=True)
             self.assertEqual([call.args[0]['rack_code'] for call in upload.call_args_list], ['RACK001', 'RACK002'])
             self.poll(boxing_trigger=True, boxing_trigger_2=True)
             self.assertEqual(upload.call_count, 2)
+        statuses = dict(LocalBinding.objects.values_list('rack_code', 'seal_status'))
+        self.assertEqual(statuses, {'RACK001': LocalBinding.SealStatus.OK, 'RACK002': LocalBinding.SealStatus.OK})
+
+    def test_boxing_quantity_validation_marks_ng_and_manual_seal_recovers_to_ok(self):
+        from apps.mes.binding_service import manual_seal_binding
+        from apps.mes.models import LocalBinding
+
+        self.mes.client = SimulatedMesClient(recipe_overrides={'total_quantity': 2})
+        self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
+        binding1 = LocalBinding.objects.get(rack_code='RACK001')
+        self.assertEqual(binding1.seal_status, LocalBinding.SealStatus.UNSEALED)
+        self.assertEqual(binding1.expected_quantity, 2)
+
+        # Bind only 1 of 2 products to RACK001; trigger boxing -> blocked as NG, slot 2 still independent.
+        self.poll(scan_complete=True)
+        self.poll(rack_working=True)
+        with patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN001'}) as upload:
+            self.poll(boxing_trigger=True)
+            upload.assert_not_called()
+        binding1.refresh_from_db()
+        self.assertEqual(binding1.seal_status, LocalBinding.SealStatus.NG)
+        self.assertIn('缺 1 件', binding1.seal_error)
+        self.assertEqual(binding1.bound_product_codes, ['PROD001'])
+
+        # Operator adds missing PROD002 locally and executes manual seal -> binds only PROD002 then auto seals.
+        binding1.product_codes = ['PROD001', 'PROD002']
+        binding1.save(update_fields=['product_codes'])
+        with patch.object(self.mes, 'upload_product_barcode', wraps=self.mes.upload_product_barcode) as bind_spy, \
+             patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN-FIXED'}) as seal_spy:
+            res = manual_seal_binding(binding1.pk, mes_service=self.mes)
+        self.assertTrue(res['success'])
+        self.assertEqual(res['seal_status'], LocalBinding.SealStatus.OK)
+        self.assertEqual(res['bin_code'], 'BIN-FIXED')
+        self.assertEqual(res['newly_bound'], ['PROD002'])
+        bind_spy.assert_called_once()
+        self.assertEqual(bind_spy.call_args.args[:2], ('PROD002', 'RACK001'))
+        seal_spy.assert_called_once()
+        binding1.refresh_from_db()
+        self.assertEqual(binding1.seal_status, LocalBinding.SealStatus.OK)
+        self.assertEqual(binding1.bin_code, 'BIN-FIXED')
+        self.assertEqual(binding1.bound_product_codes, ['PROD001', 'PROD002'])
+
+    def test_boxing_blocks_empty_rack_and_reusable_rack_keeps_ok_history(self):
+        from apps.mes.models import LocalBinding
+
+        self.mes.client = SimulatedMesClient(recipe_overrides={'total_quantity': 1})
+        self.poll(rack_barcode='RACK001')
+        with patch.object(self.mes, 'upload_boxing_result') as upload:
+            self.poll(boxing_trigger=True)
+            upload.assert_not_called()
+        first = LocalBinding.objects.get(rack_code='RACK001')
+        self.assertEqual(first.seal_status, LocalBinding.SealStatus.NG)
+        self.assertIn('0 件', first.seal_error)
+
+        # Complete round 1 by binding 1 product and triggering boxing again.
+        self.poll(boxing_trigger=False, product_barcode='PROD001')
+        self.poll(scan_complete=True)
+        self.poll(rack_working=True)
+        with patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN-R1'}):
+            self.poll(boxing_trigger=True)
+        first.refresh_from_db()
+        self.assertEqual(first.seal_status, LocalBinding.SealStatus.OK)
+        self.assertEqual(first.bin_code, 'BIN-R1')
+
+        # Switch to another rack, then bring RACK001 back for round 2 -> round 1 OK record preserved!
+        self.poll(boxing_trigger=False, rack_barcode='RACK002')
+        self.poll(rack_barcode='RACK001')
+        rows = list(LocalBinding.objects.filter(rack_code='RACK001').order_by('pk'))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0].seal_status, rows[0].bin_code), (LocalBinding.SealStatus.OK, 'BIN-R1'))
+        self.assertEqual((rows[1].seal_status, rows[1].bin_code), (LocalBinding.SealStatus.UNSEALED, ''))
 
     def test_noread_never_creates_product_or_sends_binding(self):
         self.poll(rack_barcode='RACK001', rack_barcode_2='NoRead', product_barcode='PROD001')

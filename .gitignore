@@ -89,6 +89,7 @@ tests_*.py
 !apps/devices/tests_capture_completion.py
 !apps/devices/tests_plc_first_group.py
 !apps/devices/tests_plc_reliability.py
+!apps/devices/tests_plc_simulation.py
 !apps/mes/tests_pkg_type.py
 !apps/mes/tests_gateway.py
 *_test.py
@@ -133,3 +134,6 @@ htmlcov/
 /tmp/audit_baseline.py
 /tmp/preview_recipes.py
 /tmp/project-audit-comparison-20261130.json
+!apps/mes/tests_binding_integrity.py
+!apps/vision/tests_history_timer.py
+!apps/vision/tests_dist_runtime.py

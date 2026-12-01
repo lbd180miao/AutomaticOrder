@@ -4,6 +4,7 @@ from django.test import TestCase
 from .models import PlcVisionDefaults, RackLocationRecipe
 from .plc_defaults import get_default_recipe
 from .foam_selection import current_selection
+from .test_recipe_factory import automatic_recipe
 from apps.workflow.plc_inputs import collect_events, TRIGGERS
 from apps.workflow.station_service import StationWorkflowService, ExistingVisionGateway
 from apps.devices.adapters.plc import PLCAdapter, MemoryPLCTransport
@@ -11,8 +12,8 @@ from apps.devices.adapters.plc import PLCAdapter, MemoryPLCTransport
 
 class DualDefaultsTests(TestCase):
     def setUp(self):
-        self.first = RackLocationRecipe.objects.create(recipe_name='first', foam_color='gray')
-        self.second = RackLocationRecipe.objects.create(recipe_name='second', foam_color='white')
+        self.first = automatic_recipe(recipe_name='first', foam_color='gray')
+        self.second = automatic_recipe(recipe_name='second', foam_color='white')
         PlcVisionDefaults.objects.create(pk=1, rack_recipe=self.first, rack_recipe_2=self.second)
 
     def post(self, slot, recipe):
@@ -71,9 +72,15 @@ class DualDefaultsTests(TestCase):
     def test_async_capture_uses_frozen_slot_after_active_slot_changes(self):
         # Stop before camera I/O; verify the recipe that would acquire the frame.
         gateway=ExistingVisionGateway()
+        from .task_lifecycle import new_task
+        from .plc_defaults import set_active_rack_slot
+        recipe = get_default_recipe('rack', 2)
+        task = new_task('frozen-slot')
+        set_active_rack_slot(1)
+        PlcVisionDefaults.objects.filter(pk=1).update(rack_recipe_2=self.first)
         with patch('apps.vision.rack_location.Rack3DLocator.acquire_workbench',side_effect=RuntimeError('stop')) as acquire:
             with self.assertRaisesRegex(RuntimeError,'stop'):
-                gateway._capture_position_job({'rack_slot':2})
+                gateway._capture_position_job({'rack_slot':2}, task, recipe)
         acquire.assert_called_once_with(recipe_id=self.second.pk)
 
     def test_page_contains_two_independent_selects(self):
