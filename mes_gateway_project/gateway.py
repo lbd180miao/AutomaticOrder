@@ -38,6 +38,8 @@ class Gateway(CommunicationMixin):
             custom_headers=self.config.get('mes_headers', {}))
         self.wake = threading.Event()
         self.last_agv = None
+        self._schema_lock = threading.Lock()
+        self._schema_ready = False
         with self.db() as db:
             db.execute("UPDATE tasks SET state='unknown', result=? WHERE state='running'",
                        (json.dumps({'success': False, 'error': '网关执行期间重启，MES 结果需人工核对'}, ensure_ascii=False),))
@@ -46,11 +48,17 @@ class Gateway(CommunicationMixin):
     def db(self):
         db = sqlite3.connect(self.directory / 'gateway.sqlite3', timeout=20)
         db.row_factory = sqlite3.Row
-        db.execute('PRAGMA journal_mode=WAL')
-        db.execute('''CREATE TABLE IF NOT EXISTS tasks (
-          id TEXT PRIMARY KEY, action TEXT, payload TEXT, state TEXT, result TEXT,
-          created REAL, updated REAL)''')
-        schema(db)
+        db.execute('PRAGMA busy_timeout=20000')
+        if not self._schema_ready:
+            with self._schema_lock:
+                if not self._schema_ready:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('''CREATE TABLE IF NOT EXISTS tasks (
+                      id TEXT PRIMARY KEY, action TEXT, payload TEXT, state TEXT, result TEXT,
+                      created REAL, updated REAL)''')
+                    schema(db)
+                    db.commit()
+                    self._schema_ready = True
         try:
             with db:
                 yield db
@@ -135,13 +143,13 @@ class Gateway(CommunicationMixin):
 
     def worker(self):
         while True:
+            self.wake.clear()
             try:
                 if self.execute_once():
                     continue
             except Exception:
                 logging.exception('Gateway worker failed')
             self.wake.wait(1)
-            self.wake.clear()
 
     def __call__(self, env, start_response):
         def reply(status, data, content_type='application/json; charset=utf-8'):

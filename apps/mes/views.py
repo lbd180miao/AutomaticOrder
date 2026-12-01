@@ -854,6 +854,10 @@ def rack_binding_save_api(request):
     if not rack_code:
         return JsonResponse({'success': False, 'error': '料框码不能为空'}, status=400)
 
+    class _ValidationAbort(Exception):
+        def __init__(self, response):
+            self.response = response
+
     try:
         with transaction.atomic():
             if rack_id:
@@ -878,7 +882,7 @@ def rack_binding_save_api(request):
                 if not p_code:
                     continue
                 if p_code in seen_codes:
-                    return JsonResponse({'success': False, 'error': f'提交的产品列表中包含重复条码: {p_code}'}, status=400)
+                    raise _ValidationAbort(JsonResponse({'success': False, 'error': f'提交的产品列表中包含重复条码: {p_code}'}, status=400))
                 seen_codes.add(p_code)
 
                 p_id = item.get('id')
@@ -886,7 +890,7 @@ def rack_binding_save_api(request):
                     prod = get_object_or_404(Product, pk=p_id)
                     conflict = Product.objects.filter(product_code=p_code).exclude(pk=p_id).first()
                     if conflict:
-                        return JsonResponse({'success': False, 'error': f'产品条码 {p_code} 已被其他记录占用'}, status=409)
+                        raise _ValidationAbort(JsonResponse({'success': False, 'error': f'产品条码 {p_code} 已被其他记录占用'}, status=409))
                     prod.product_code = p_code
                     prod.rack = rack
                     prod.save(update_fields=['product_code', 'rack', 'updated_at'])
@@ -908,6 +912,8 @@ def rack_binding_save_api(request):
                 'rack_code': rack.rack_code,
                 'product_count': len(saved_products),
             })
+    except _ValidationAbort as abort:
+        return abort.response
     except Exception as exc:
         return JsonResponse({'success': False, 'error': str(exc)}, status=500)
 
@@ -1025,6 +1031,10 @@ def manual_reupload_binding_api(request):
     if not rack_code:
         return JsonResponse({'success': False, 'error': '料框码不能为空'}, status=400)
 
+    class _ValidationAbort(Exception):
+        def __init__(self, response):
+            self.response = response
+
     try:
         with transaction.atomic():
             rack, _ = Rack.objects.get_or_create(rack_code=rack_code)
@@ -1039,7 +1049,7 @@ def manual_reupload_binding_api(request):
                 if not p_code:
                     continue
                 if p_code in seen_codes:
-                    return JsonResponse({'success': False, 'error': f'列表中包含重复产品条码: {p_code}'}, status=400)
+                    raise _ValidationAbort(JsonResponse({'success': False, 'error': f'列表中包含重复产品条码: {p_code}'}, status=400))
                 seen_codes.add(p_code)
 
                 p_id = item.get('id')
@@ -1047,7 +1057,7 @@ def manual_reupload_binding_api(request):
                     prod = get_object_or_404(Product, pk=p_id)
                     conflict = Product.objects.filter(product_code=p_code).exclude(pk=p_id).first()
                     if conflict:
-                        return JsonResponse({'success': False, 'error': f'条码 {p_code} 已被占用'}, status=409)
+                        raise _ValidationAbort(JsonResponse({'success': False, 'error': f'条码 {p_code} 已被占用'}, status=409))
                     prod.product_code = p_code
                     prod.rack = rack
                     prod.save(update_fields=['product_code', 'rack', 'updated_at'])
@@ -1070,27 +1080,32 @@ def manual_reupload_binding_api(request):
                 'is_manual_reupload': True,
             }
 
-            mes_svc = MesService()
-            mes_res = mes_svc.upload_boxing_result(payload, rack=rack)
-            is_success = bool(mes_res.get('success'))
+        # Perform network MES I/O outside transaction.atomic() so SQLite is never locked during HTTP calls.
+        mes_svc = MesService()
+        mes_res = mes_svc.upload_boxing_result(payload, rack=rack)
+        is_success = bool(mes_res.get('success'))
 
-            new_status = MesUploadStatus.UPLOADED if is_success else MesUploadStatus.FAILED
-            for p in saved_products:
-                p.mes_upload_status = new_status
-                p.save(update_fields=['mes_upload_status', 'updated_at'])
-
-            msg = (
-                f'已补全并成功重新上传 MES！料框 {rack.rack_code} 包含 {len(saved_products)} 件产品。'
-                if is_success else
-                f'本地绑定已保存，但 MES 上传失败：{mes_res.get("error", "接口异常")}'
+        new_status = MesUploadStatus.UPLOADED if is_success else MesUploadStatus.FAILED
+        with transaction.atomic():
+            Product.objects.filter(pk__in=[p.pk for p in saved_products]).update(
+                mes_upload_status=new_status,
+                updated_at=timezone.now(),
             )
 
-            return JsonResponse({
-                'success': is_success,
-                'message': msg,
-                'rack_code': rack.rack_code,
-                'product_count': len(saved_products),
-                'mes_response': mes_res,
-            })
+        msg = (
+            f'已补全并成功重新上传 MES！料框 {rack.rack_code} 包含 {len(saved_products)} 件产品。'
+            if is_success else
+            f'本地绑定已保存，但 MES 上传失败：{mes_res.get("error", "接口异常")}'
+        )
+
+        return JsonResponse({
+            'success': is_success,
+            'message': msg,
+            'rack_code': rack.rack_code,
+            'product_count': len(saved_products),
+            'mes_response': mes_res,
+        })
+    except _ValidationAbort as abort:
+        return abort.response
     except Exception as exc:
         return JsonResponse({'success': False, 'error': str(exc)}, status=500)

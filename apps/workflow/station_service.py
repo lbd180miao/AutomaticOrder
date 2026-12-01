@@ -136,6 +136,7 @@ class ExistingVisionGateway:
                     gate.release()
             raise
         def completed(done):
+            from django.db import close_old_connections
             try:
                 done.result()
             except Exception as exc:
@@ -145,6 +146,7 @@ class ExistingVisionGateway:
                 try:
                     abandon_empty(task)
                 finally:
+                    close_old_connections()
                     gate.release()
         future.add_done_callback(completed)
         return future
@@ -304,6 +306,15 @@ class ExistingVisionGateway:
             raise StationStepError(str(exc), AlarmSource.RECIPE) from exc
         return bool(result.is_passed), result
 
+    def close(self):
+        for attr in ('_capture_executors', '_calculate_executors'):
+            executors = self.__dict__.pop(attr, None) or {}
+            for executor in executors.values():
+                try:
+                    executor.shutdown(wait=False, cancel_futures=False)
+                except Exception:
+                    pass
+
 
 class StationWorkflowService:
     OUTPUTS = tuple(sorted(ACTIVE_OUTPUT_NAMES))
@@ -328,6 +339,19 @@ class StationWorkflowService:
             device_type=DeviceType.PLC, enabled=True,
         ).order_by('code').first()
         self.plc_device_code = plc_device.code if plc_device else 'PLC-01'
+
+    def close(self):
+        client = getattr(getattr(self, 'mes', None), 'client', None)
+        if callable(getattr(client, 'close', None)):
+            try:
+                client.close()
+            except Exception:
+                pass
+        if callable(getattr(getattr(self, 'vision', None), 'close', None)):
+            try:
+                self.vision.close()
+            except Exception:
+                pass
 
     def active_cycle(self):
         return (

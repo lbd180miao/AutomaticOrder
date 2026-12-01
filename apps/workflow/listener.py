@@ -17,6 +17,7 @@ _lock = threading.Lock()
 _stop = threading.Event()
 _thread = None
 _input_status = {}
+_atexit_registered = False
 _debug_lock = threading.Lock()
 _debug_enabled = False
 _debug_generation = uuid.uuid4().hex
@@ -66,7 +67,7 @@ class PLCInputSampler:
         self.latest = plc.read_listener_snapshot()
         self.warnings = dict(getattr(plc, 'last_decode_warnings', None) or {})
         publish_inputs(self.latest, warnings=self.warnings)
-        self.samples = deque([self.latest])
+        self.samples = deque([self.latest], maxlen=256)
         self.error = None
         self.thread = threading.Thread(target=self._run, name='plc-inputs', daemon=True)
         self.heartbeat_thread = threading.Thread(
@@ -88,6 +89,7 @@ class PLCInputSampler:
                     publish_error(exc)
                 with self.lock:
                     self.error = exc
+                    self.changed.set()
                 return
 
     def _run(self):
@@ -109,6 +111,7 @@ class PLCInputSampler:
                     publish_inputs(error=str(exc))
                 with self.lock:
                     self.error = exc
+                    self.changed.set()
                 return
 
     def latest_warnings(self):
@@ -128,8 +131,9 @@ class PLCInputSampler:
 
     def close(self):
         self.stop.set()
-        self.thread.join()
-        self.heartbeat_thread.join()
+        self.changed.set()
+        self.thread.join(timeout=3.0)
+        self.heartbeat_thread.join(timeout=3.0)
 
 
 def sync_decode_warnings(incidents, warned_points, warnings):
@@ -178,13 +182,17 @@ def poll_loop(stop, interval, retry_interval, factory=None):
     connection_reported = False
     last_error = None
     last_error_at = 0.0
+    last_cleanup_at = 0.0
     failure_count = 0
     try:
         while not stop.is_set():
             delay = max(PLC_SCAN_INTERVAL, interval)
             try:
                 close_old_connections()
-                cleanup()
+                now_mono = time.monotonic()
+                if now_mono - last_cleanup_at >= 60.0:
+                    cleanup()
+                    last_cleanup_at = now_mono
                 if service is None:
                     service = factory()
                     transport = service.plc.transport
@@ -197,6 +205,8 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                 cycle, changed = service.poll_once()
                 sampler_ref = getattr(service, 'input_sampler', None)
                 if sampler_ref is not None:
+                    if not getattr(service, 'last_scan_succeeded', False) and sampler_ref.error is not None:
+                        raise sampler_ref.error
                     warned_points = sync_decode_warnings(
                         incidents,
                         warned_points,
@@ -237,6 +247,8 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                     try:
                         if getattr(service, 'input_sampler', None):
                             service.input_sampler.close()
+                        if callable(getattr(service, 'close', None)):
+                            service.close()
                         service.plc.disconnect()
                     except Exception:
                         logger.exception('关闭 PLC 连接失败')
@@ -247,7 +259,7 @@ def poll_loop(stop, interval, retry_interval, factory=None):
             finally:
                 close_old_connections()
             sampler = getattr(service, 'input_sampler', None) if service is not None else None
-            if sampler is not None:
+            if sampler is not None and getattr(service, 'last_scan_succeeded', False):
                 sampler.changed.wait(delay)
             else:
                 stop.wait(delay)
@@ -256,6 +268,8 @@ def poll_loop(stop, interval, retry_interval, factory=None):
             try:
                 if getattr(service, 'input_sampler', None):
                     service.input_sampler.close()
+                if callable(getattr(service, 'close', None)):
+                    service.close()
                 service.plc.disconnect()
             except Exception:
                 logger.exception('停止 PLC 连接失败')
@@ -263,15 +277,19 @@ def poll_loop(stop, interval, retry_interval, factory=None):
 
 
 def listener_running():
-    return _thread is not None and _thread.is_alive() and not _stop.is_set()
+    with _lock:
+        thread = _thread
+        return thread is not None and thread.is_alive() and not _stop.is_set()
 
 
 def listener_stopping():
-    return _thread is not None and _thread.is_alive() and _stop.is_set()
+    with _lock:
+        thread = _thread
+        return thread is not None and thread.is_alive() and _stop.is_set()
 
 
 def _start_thread_locked():
-    global _thread
+    global _thread, _atexit_registered
     log_path = Path(settings.DATA_DIR) / 'logs' / 'plc-listener.log'
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if not logger.handlers:
@@ -285,7 +303,9 @@ def _start_thread_locked():
     _thread = threading.Thread(target=poll_loop, args=(_stop, PLC_SCAN_INTERVAL, 5.0),
                                name='plc-listener', daemon=True)
     _thread.start()
-    atexit.register(stop_listener)
+    if not _atexit_registered:
+        atexit.register(stop_listener)
+        _atexit_registered = True
     logger.info('后台 PLC 监听已启动；扫描间隔 0.02 秒（输入变化立即唤醒分派），失败重连间隔 5 秒')
 
 
@@ -324,5 +344,7 @@ def switch_listener_mode(*, start_after=False, manual=True, wait_timeout=3.0):
         publish_inputs()
         if start_after:
             if not manual and not getattr(settings, 'PLC_LISTENER_AUTO_START', False):
+                return
+            if _thread is not None and _thread.is_alive():
                 return
             _start_thread_locked()

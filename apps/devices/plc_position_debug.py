@@ -1,7 +1,9 @@
 """Page-scoped PLC/camera handshake with a cross-process ownership lease."""
+import errno
 import json
 import math
 import os
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,6 +12,16 @@ from django.conf import settings
 
 from .plc_db100 import POSITION_FAILURE_OFFSET, PLC_SCAN_INTERVAL
 from .log_context import traced
+
+_init_lock = threading.Lock()
+_LOCK_CONTENTION_ERRNOS = tuple(
+    code for code in (
+        getattr(errno, 'EACCES', None),
+        getattr(errno, 'EAGAIN', None),
+        getattr(errno, 'EDEADLK', None),
+        getattr(errno, 'EWOULDBLOCK', None),
+    ) if code is not None
+)
 
 
 class DebugBusy(RuntimeError):
@@ -26,10 +38,19 @@ def ownership(mode=None, *, scan=False, stopping=False, wait_timeout=0):
     # One byte remains locked even when the JSON payload is rewritten.
     path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / 'plc_debug_ownership.json'
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('a+b') as initial:
-        if initial.tell() == 0:
-            initial.write(b' {}')
-    with path.open('r+b') as handle:
+    with _init_lock:
+        if not path.exists() or path.stat().st_size == 0:
+            try:
+                fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, b' {}')
+                finally:
+                    os.close(fd)
+            except FileExistsError:
+                with path.open('a+b') as initial:
+                    if initial.tell() == 0:
+                        initial.write(b' {}')
+    with path.open('r+b', buffering=0) as handle:
         deadline = time.monotonic() + max(0.0, float(wait_timeout or 0.0))
         while True:
             try:
@@ -42,6 +63,8 @@ def ownership(mode=None, *, scan=False, stopping=False, wait_timeout=0):
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError as exc:
+                if exc.errno not in _LOCK_CONTENTION_ERRNOS:
+                    raise
                 if time.monotonic() >= deadline:
                     raise DebugBusy('PLC 操作正在执行，请稍后重试') from exc
                 time.sleep(0.01)
@@ -96,7 +119,8 @@ def ownership(mode=None, *, scan=False, stopping=False, wait_timeout=0):
                     now = time.monotonic()
                     # The other channel cannot renew while this PLC lock is held.
                     for other in waiting:
-                        other['expires'] += now - last_saved
+                        if 'expires' in other:
+                            other['expires'] += now - last_saved
                     last_saved = now
                     save()
 

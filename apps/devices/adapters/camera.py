@@ -49,6 +49,7 @@ class CameraAdapter(BaseDeviceAdapter):
     """Camera adapter backed by the Hikrobot ``chg_hik`` Python binding."""
 
     _dll_directory_handles = []
+    _dll_directories_added = set()
     # 预览和正式检测可能由 Django 的不同请求线程同时触发。海康相机采用独占
     # 打开方式，进程内串行化比让 SDK busy 后进行 1s/2s 退避重试更快且稳定。
     _capture_lock = threading.Lock()
@@ -116,7 +117,7 @@ class CameraAdapter(BaseDeviceAdapter):
                 else:
                     cls.close_worker()
                     raise RuntimeError('相机捕获超时(30秒)，采集进程已重置')
-            except (BrokenPipeError, OSError):
+            except (BrokenPipeError, OSError, ValueError):
                 pass
             cls.close_worker()
         raise RuntimeError('相机采集进程异常退出，请检查 MVS SDK 和相机连接')
@@ -137,16 +138,19 @@ class CameraAdapter(BaseDeviceAdapter):
             os.environ['PATH'] = os.pathsep.join([sdk_lib_dir_str, *path_parts])
 
         if hasattr(os, 'add_dll_directory'):
-            try:
-                # add_dll_directory 需要绝对路径，接受正斜杠或反斜杠
-                handle = os.add_dll_directory(sdk_lib_dir_str)
-                self._dll_directory_handles.append(handle)
-            except (OSError, FileNotFoundError) as exc:
-                raise RuntimeError(
-                    f'SDK目录无效: {sdk_lib_dir_str}\n'
-                    f'错误: {exc}\n'
-                    '请检查 SDK_LIB_DIR 配置是否正确'
-                ) from exc
+            norm_dir = os.path.normcase(os.path.abspath(sdk_lib_dir_str))
+            if norm_dir not in self._dll_directories_added:
+                try:
+                    # add_dll_directory 需要绝对路径，接受正斜杠或反斜杠
+                    handle = os.add_dll_directory(sdk_lib_dir_str)
+                    self._dll_directory_handles.append(handle)
+                    self._dll_directories_added.add(norm_dir)
+                except (OSError, FileNotFoundError) as exc:
+                    raise RuntimeError(
+                        f'SDK目录无效: {sdk_lib_dir_str}\n'
+                        f'错误: {exc}\n'
+                        '请检查 SDK_LIB_DIR 配置是否正确'
+                    ) from exc
 
     def _project_venv_site_packages(self):
         python_version = f'python{sys.version_info.major}.{sys.version_info.minor}'

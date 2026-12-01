@@ -17,6 +17,61 @@ NAME = re.compile(r'^foam_trigger_\d{8}_\d{6}_[0-9a-f]{32}$')
 SALT = 'vision-recording-history'
 
 
+def _parse_record(meta_path):
+    data = json.loads(meta_path.read_text(encoding='utf-8'))
+    stamp = parse_datetime(data.get('triggered_at', ''))
+    if not stamp:
+        return None
+    if timezone.is_naive(stamp):
+        stamp = timezone.make_aware(stamp)
+    stamp = timezone.localtime(stamp)
+    video = meta_path.with_suffix('.avi')
+    selection = data.get('selection') or {}
+    result_detail = data.get('result') if isinstance(data.get('result'), dict) else {}
+    state = result_detail.get('state')
+    raw_status = data.get('status') or 'complete'
+    if raw_status == 'failed':
+        status_code, status_label = 'FAILED', '失败'
+    elif raw_status == 'recording':
+        status_code, status_label = 'RUNNING', '录制中'
+    else:
+        status_code, status_label = 'SUCCESS', '成功'
+    result_text = (
+        '检测失败' if raw_status == 'failed'
+        else {'NORMAL': 'OK', 'FALLEN': 'NG'}.get(state, '未判定')
+    )
+    result_level = (
+        'ok' if result_text == 'OK'
+        else ('fail' if result_text in ('NG', '检测失败') else 'muted')
+    )
+    foam_color = selection.get('foam_color') or result_detail.get('foam_color')
+    foam_color_label = {'gray': '灰色', 'white': '白色'}.get(foam_color, '')
+    recorded_fps = data.get('recorded_fps')
+    try:
+        recorded_fps = round(float(recorded_fps), 2) if recorded_fps is not None else None
+    except (TypeError, ValueError):
+        recorded_fps = None
+    return dict(
+        time=stamp,
+        name=meta_path.stem,
+        recipe=selection.get('recipe_name') or '—',
+        foam_color_label=foam_color_label,
+        duration=data.get('duration_seconds'),
+        source='手动录制' if data.get('trigger') == 'manual' else 'PLC 触发',
+        status=raw_status,
+        status_code=status_code,
+        status_label=status_label,
+        result=result_text,
+        result_level=result_level,
+        error=data.get('error', ''),
+        frame_count=data.get('frame_count'),
+        recorded_fps=recorded_fps,
+        result_detail=result_detail,
+        available=video.is_file() and not video.is_symlink(),
+        token=signing.dumps(str(video.resolve()), salt=SALT),
+    )
+
+
 def recordings(query_date=None):
     rows = []
     for folder in configured_video_2d_dirs():
@@ -24,47 +79,81 @@ def recordings(query_date=None):
             if not NAME.fullmatch(path.stem) or path.is_symlink():
                 continue
             try:
-                data = json.loads(path.read_text(encoding='utf-8'))
-                stamp = parse_datetime(data.get('triggered_at', ''))
-                if not stamp:
+                record = _parse_record(path)
+                if not record:
                     continue
-                if timezone.is_naive(stamp):
-                    stamp = timezone.make_aware(stamp)
-                stamp = timezone.localtime(stamp)
-                if query_date and stamp.date() != query_date:
+                if query_date and record['time'].date() != query_date:
                     continue
-                video = path.with_suffix('.avi')
-                state = (data.get('result') or {}).get('state')
-                rows.append(dict(time=stamp, name=path.stem,
-                    recipe=(data.get('selection') or {}).get('recipe_name', '—'),
-                    duration=data.get('duration_seconds'),
-                    source='手动录制' if data.get('trigger') == 'manual' else 'PLC 触发',
-                    result='检测失败' if data.get('status') == 'failed' else
-                           {'NORMAL': 'OK', 'FALLEN': 'NG'}.get(state, '未判定'),
-                    error=data.get('error', ''),
-                    available=video.is_file() and not video.is_symlink(),
-                    token=signing.dumps(str(video.resolve()), salt=SALT)))
+                rows.append(record)
             except (OSError, ValueError, TypeError, AttributeError):
                 continue
-    return sorted(rows, key=lambda row: row['time'], reverse=True)[:200]
+    return sorted(rows, key=lambda row: (row['time'], row['name']), reverse=True)[:200]
 
 
-def resolve(token):
+def resolve_record(token):
     try:
         path = Path(signing.loads(token, salt=SALT))
+        meta_path = path.with_suffix('.json')
         roots = {folder.resolve() for folder in configured_video_2d_dirs()}
-        if (path.suffix != '.avi' or not NAME.fullmatch(path.stem) or path.is_symlink()
-                or path.resolve().parent not in roots or not path.is_file()):
+        if (path.suffix != '.avi' or not NAME.fullmatch(path.stem)
+                or path.is_symlink() or meta_path.is_symlink()
+                or path.parent.resolve() not in roots
+                or not (path.is_file() or meta_path.is_file())):
             raise ValueError
-        return path
+        return path, meta_path
     except (signing.BadSignature, ValueError, OSError):
         raise Http404('录像不存在或已清理')
 
 
+def resolve(token):
+    path, _ = resolve_record(token)
+    if not path.is_file():
+        raise Http404('录像不存在或已清理')
+    return path
+
+
+def _extract_side_summaries(result_detail):
+    sides = result_detail.get('sides') if isinstance(result_detail, dict) else None
+    if not isinstance(sides, dict):
+        return []
+    side_labels = {'left': '左侧', 'right': '右侧'}
+    state_labels = {'NORMAL': '正常 (OK)', 'FALLEN': '倒伏 (NG)', 'UNKNOWN': '未判定'}
+    rows = []
+    for key, info in sides.items():
+        if not isinstance(info, dict):
+            continue
+        state = info.get('state') or info.get('observation') or ''
+        rows.append({
+            'side': side_labels.get(key, str(key)),
+            'state': state_labels.get(state, state or '—'),
+            'is_ng': state == 'FALLEN',
+            'is_ok': state == 'NORMAL',
+            'reason': info.get('reason') or '',
+        })
+    return rows
+
+
 @require_GET
 def player(request, token):
-    path = resolve(token)
-    return render(request, 'vision/video_history_player.html', {'token': token, 'filename': path.name})
+    path, meta_path = resolve_record(token)
+    available = path.is_file() and not path.is_symlink()
+    record = None
+    if meta_path.is_file():
+        try:
+            record = _parse_record(meta_path)
+        except (OSError, ValueError, TypeError, AttributeError):
+            record = None
+    side_summaries = _extract_side_summaries(record.get('result_detail') if record else None)
+    registration = (record.get('result_detail') or {}).get('registration') if record else None
+    registration_reason = registration.get('reason', '') if isinstance(registration, dict) else ''
+    return render(request, 'vision/video_history_player.html', {
+        'token': token,
+        'filename': path.name,
+        'available': available,
+        'record': record,
+        'side_summaries': side_summaries,
+        'registration_reason': registration_reason,
+    })
 
 
 @require_GET

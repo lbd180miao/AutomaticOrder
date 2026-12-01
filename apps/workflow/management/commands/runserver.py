@@ -5,6 +5,8 @@ from django.contrib.staticfiles.management.commands.runserver import Command as 
 class Command(StaticfilesRunserver):
     def on_bind(self, server_port):
         super().on_bind(server_port)
+        from apps.devices.plc_io import clear_stale_heartbeat_pause
+        clear_stale_heartbeat_pause()
         from apps.workflow.listener import start_listener
         start_listener()
         from apps.vision.foam_live import start_automatic

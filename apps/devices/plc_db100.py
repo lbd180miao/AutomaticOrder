@@ -367,9 +367,9 @@ def _build_sim_profile_from_dict(raw: dict[str, Any]) -> DBMappingProfile:
 def load_sim_db_mapping(*, force: bool = False) -> DBMappingProfile:
     """Load the page-scoped DB mapping profile from DATA_DIR/plc_sim_db_mapping.json."""
     global _sim_profile, _sim_loaded_signature
-    path = sim_mapping_file_path()
-    sig = _file_signature(path)
     with _sim_lock:
+        path = sim_mapping_file_path()
+        sig = _file_signature(path)
         if not force and _sim_loaded_signature == sig:
             return _sim_profile
         if not sig[1] or path is None:
@@ -411,8 +411,8 @@ def save_sim_db_mapping(
 ) -> DBMappingProfile:
     """Validate (no overlaps, distinct from outer DB2.DBB0..69), persist, and activate."""
     global _sim_profile, _sim_loaded_signature
-    current = load_sim_db_mapping()
     with _sim_lock:
+        current = load_sim_db_mapping()
         merged_points = {
             pt.name: {'offset': pt.offset, 'bit': pt.bit}
             for pt in current.points

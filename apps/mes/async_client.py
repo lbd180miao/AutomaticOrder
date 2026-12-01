@@ -17,12 +17,18 @@ class AsyncDirectMesClient(RemoteMesClient):
         key = (self.context_cycle, self.context_request, method,
                json.dumps(args, sort_keys=True, default=str))
         if key not in self._jobs:
+            if len(self._jobs) > 256:
+                for old_key in [k for k, fut in list(self._jobs.items()) if fut.done()][:-128]:
+                    self._jobs.pop(old_key, None)
             self._jobs[key] = self._executor.submit(getattr(self.client, method), *args)
         future = self._jobs[key]
         if not future.done():
             raise RemotePending()
         # Retain completed response so a resumed handler never repeats HTTP.
         return future.result()
+
+    def close(self):
+        self._executor.shutdown(wait=False, cancel_futures=True)
 
     def get_rack_recipe(self, rack_code):
         return self._invoke('get_rack_recipe', rack_code)

@@ -238,7 +238,8 @@ class RvcCameraService:
             img_abs = meta.get("image_2d", "")
             if not img_abs or not Path(img_abs).is_file():
                 raise RvcCameraError("相机服务未返回有效的 2D 图像文件")
-            result["data"] = np.asarray(Image.open(img_abs).convert("RGB"))
+            with Image.open(img_abs) as pil_img:
+                result["data"] = np.asarray(pil_img.convert("RGB"))
             result["width"] = int(meta.get("image_width") or result["data"].shape[1])
             result["height"] = int(meta.get("image_height") or result["data"].shape[0])
 

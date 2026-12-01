@@ -978,20 +978,29 @@ def pulse_input_value(key: str, *, duration_ms: int = 350) -> dict[str, Any]:
     }
 
 
-def _refresh_sim_listener_after_remap():
+def _remap_with_listener_paused(mutate_fn):
+    """Stop active simulation listener before rebuilding buffer to prevent spurious edge reads."""
     global _generation
-    with _state_lock:
-        active = _enabled and not _real_plc_auto
-        _generation += 1
-    if active:
+    from apps.workflow import listener
+    with _transition_lock:
+        with _state_lock:
+            active_sim = _enabled and not _real_plc_auto
+        was_running = False
+        if active_sim and listener.listener_running():
+            listener.switch_listener_mode(start_after=False)
+            was_running = True
         try:
-            from apps.workflow import listener
-            if listener.listener_running():
-                listener.switch_listener_mode(start_after=False)
-                listener.switch_listener_mode(start_after=True, manual=True)
-                _wait_for_baseline()
-        except Exception:
-            logger.debug('重建模拟监听跳过', exc_info=True)
+            with _state_lock:
+                result = mutate_fn()
+                _generation += 1
+        finally:
+            if was_running:
+                try:
+                    listener.switch_listener_mode(start_after=True, manual=True)
+                    _wait_for_baseline()
+                except Exception:
+                    logger.debug('重建模拟监听跳过', exc_info=True)
+    return result
 
 
 def update_db_addresses(
@@ -1001,7 +1010,7 @@ def update_db_addresses(
     outputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Update persistent page-scoped DB block number and offsets (distinct from outer DB2.DBB0..69)."""
-    with _state_lock:
+    def _mutate():
         if _enabled and _real_plc_auto:
             raise RuntimeError('当前正在自动读取真实 PLC，请先取消「自动读取真实 PLC」后再修改 DB 地址')
         saved_inputs = _transport.read_all_inputs()
@@ -1033,8 +1042,9 @@ def update_db_addresses(
 
         profile = save_sim_db_mapping(target_db, point_updates, reserved_updates)
         _transport.rebuild_for_mapping(saved_inputs, saved_outputs)
+        return profile
 
-    _refresh_sim_listener_after_remap()
+    profile = _remap_with_listener_paused(_mutate)
     _record_audit(
         '人工修改本页 PLC DB 地址配置',
         f'更新本页 DB 块号为 DB{profile.db_number}（输入区 {input_range_summary(profile)}），与外边自动 DB2.DBB0～69 隔离',
@@ -1053,7 +1063,7 @@ def update_db_addresses(
 
 def shift_db_addresses(*, base_offset: Any, db_number: Any = None) -> dict[str, Any]:
     """Shift standard point offsets uniformly by base_offset on the page DB profile."""
-    with _state_lock:
+    def _mutate():
         if _enabled and _real_plc_auto:
             raise RuntimeError('当前正在自动读取真实 PLC，请先取消「自动读取真实 PLC」后再平移 DB 地址')
         saved_inputs = _transport.read_all_inputs()
@@ -1061,8 +1071,9 @@ def shift_db_addresses(*, base_offset: Any, db_number: Any = None) -> dict[str, 
         target_db = None if db_number is None or str(db_number).strip() == '' else db_number
         profile = shift_sim_db_mapping(base_offset, db_number=target_db)
         _transport.rebuild_for_mapping(saved_inputs, saved_outputs)
+        return profile
 
-    _refresh_sim_listener_after_remap()
+    profile = _remap_with_listener_paused(_mutate)
     _record_audit(
         '人工批量平移本页 PLC DB 地址',
         f'按起始偏移 +{int(base_offset)} 平移本页 DB{profile.db_number} 全部点位地址',
@@ -1082,15 +1093,16 @@ def shift_db_addresses(*, base_offset: Any, db_number: Any = None) -> dict[str, 
 
 def reset_db_addresses() -> dict[str, Any]:
     """Restore default page DB profile (DB2 inputs 102..171, outputs 70..101)."""
-    with _state_lock:
+    def _mutate():
         if _enabled and _real_plc_auto:
             raise RuntimeError('当前正在自动读取真实 PLC，请先取消「自动读取真实 PLC」后再恢复默认地址')
         saved_inputs = _transport.read_all_inputs()
         saved_outputs = _transport.read_all_outputs()
         profile = reset_sim_db_mapping(delete_file=True)
         _transport.rebuild_for_mapping(saved_inputs, saved_outputs)
+        return profile
 
-    _refresh_sim_listener_after_remap()
+    profile = _remap_with_listener_paused(_mutate)
     _record_audit(
         '恢复本页默认 DB2 调试地址',
         '重置本页 DB 地址为默认 DB2（输入 102.0～171.0，输出 70.0～100）',

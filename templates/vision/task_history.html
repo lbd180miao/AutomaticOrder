@@ -67,11 +67,64 @@
 .vision-history-filters input, .vision-history-filters select { min-height: 40px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111827; font: inherit; }
 .vision-filter-error { color: #b91c1c; }
 .vision-history .table-wrap { overflow-x: auto; }
-.task-actions {
+.bulk-delete-bar {
   display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.vision-task-table th:last-child,
+.vision-task-table td:last-child {
+  width: auto;
+  min-width: 156px;
+  text-align: right;
+  white-space: nowrap;
+}
+.vision-task-table td.empty {
+  text-align: center;
+  width: auto;
+}
+.task-actions {
+  display: inline-flex;
+  justify-content: flex-end;
   gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+.record-time-main {
+  font-weight: 500;
+  white-space: nowrap;
+  color: #111827;
+}
+.record-meta {
+  font-size: calc(12px + var(--ui-font-increase, 0px));
+  color: #64748b;
+  margin-top: 2px;
+  line-height: 1.45;
+}
+.video-thumb-box {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 88px;
+  height: 64px;
+  border-radius: 5px;
+  border: 1px solid #1e293b;
+  background: #0f1623;
+  color: #f8fafc;
+  font-size: calc(11.5px + var(--ui-font-increase, 0px));
+  font-weight: 600;
+  text-decoration: none;
+}
+.video-thumb-box:hover {
+  border-color: var(--primary, #2563eb);
+  background: #172554;
+}
+.video-thumb-icon {
+  font-size: 14px;
+  line-height: 1;
 }
 
 .inline-delete-form {
@@ -89,7 +142,7 @@
 }
 </style><section class="vision-history" aria-labelledby="vision-history-title">
   <div class="vision-history-heading">
-    <p>2D 录像按次记录，支持回放与下载，录像保留 48 小时。录像与图片任务各显示符合条件的最近 200 条记录。</p>
+    <p>视觉记录按实际时间倒序合并展示（最新数据在最上方），显示符合条件的最近 200 条记录；2D 录像支持详情回放与下载，保留 48 小时。</p>
   </div>
   <form method="get" class="vision-history-filters">
     <label for="vision-type">视觉类型
@@ -104,96 +157,130 @@
     <a href="{% url 'vision:task_history' %}" class="btn btn-secondary">重置</a>
   </form>
   {% if filter_error %}<p class="vision-filter-error" role="alert">{{ filter_error }}</p>{% endif %}
-  {% if vision_type != '3d' %}
-  <h2>2D 视频记录</h2>
-  <div class="table-wrap"><table class="data-table">
-    <thead><tr><th>录制时间</th><th>来源</th><th>配方</th><th>时长</th><th>检测结果</th><th>操作</th></tr></thead>
-    <tbody>{% for video in video_records %}<tr>
-      <td>{{ video.time|date:"Y-m-d H:i:s" }}</td><td>{{ video.source }}</td><td>{{ video.recipe }}</td>
-      <td>{{ video.duration|default_if_none:"—" }} 秒</td>
-      <td>{{ video.result }}{% if video.error %}<details><summary>失败原因</summary>{{ video.error }}</details>{% endif %}</td>
-      <td>{% if video.available %}<a class="btn btn-sm btn-primary" href="{% url 'vision:video_history_player' video.token %}">播放视频</a>
-      <a class="btn btn-sm" href="{% url 'vision:video_history_download' video.token %}">下载原始视频</a>
-      {% else %}<span class="muted">视频未生成或已清理</span>{% endif %}</td>
-    </tr>{% empty %}<tr><td colspan="6">暂无符合条件的 2D 视频记录</td></tr>{% endfor %}</tbody>
-  </table></div>
-  {% endif %}
-  <h2>图片任务记录（含旧版 2D）</h2>
-<form id="bulk-delete" method="post" action="{% url 'vision:delete_selected_tasks' %}?vision_type={{ vision_type|urlencode }}&amp;date_from={{ date_from|urlencode }}">
-  {% csrf_token %}
-  <button type="submit" class="btn btn-danger" disabled>删除所选记录</button>
-  <span role="status" id="selected-count">已选 0 条</span>
-</form>
-<div class="table-wrap vision-task-table-wrap">
-  <table class="data-table vision-task-table">
-    <thead>
-      <tr><th><label><input type="checkbox" id="select-page"> 全选本页</label></th><th>画面</th><th>类型</th><th>产品</th><th>料框</th><th>状态</th><th>结果</th><th>开始</th><th>结束</th><th>操作</th></tr>
-    </thead>
-    <tbody>
-      {% for t in tasks %}
-      <tr>
-        <td><input type="checkbox" form="bulk-delete" name="task_ids" value="{{ t.pk }}" aria-label="选择视觉记录 #{{ t.pk }}"></td>
-        <td>
-          {% if t.history_image_url %}
-            <a class="thumb-link" href="{% url 'vision:task_detail' t.pk %}">
-              <img class="thumb" src="{{ t.history_image_url }}" alt="检测画面" loading="lazy">
-            </a>
-          {% else %}<span class="muted">暂无图片</span>{% endif %}
-        </td>
-        <td>{{ t.get_task_type_display|default:"未知" }}</td>
-        <td>
-          {% if t.product %}
-            {{ t.product.product_code }}
-          {% else %}-{% endif %}
-        </td>
-        <td>
-          {% if t.rack %}
-            {{ t.rack.rack_code }}
-          {% else %}-{% endif %}
-        </td>
-        <td>
-          {% if t.status == 'SUCCESS' %}<span class="badge badge-ok">{{ t.get_status_display }}</span>
-          {% elif t.status == 'FAILED' %}<span class="badge badge-fail">{{ t.get_status_display }}</span>
-          {% else %}<span class="badge badge-running">{{ t.get_status_display }}</span>{% endif %}
-          {% if t.stage %}<div>阶段：{{ t.stage_label }} · 耗时 {{ t.elapsed_seconds }} 秒</div>{% endif %}
-          {% if t.plc_status %}<div>PLC：{% if t.plc_status == 'VERIFIED' %}补偿已回读确认{% elif t.plc_status == 'CLEARED' %}失败清零已回读确认{% elif t.plc_status == 'CLEAR_FAILED' %}失败清零未确认{% else %}正在回写{% endif %}{% if t.plc_error %} · {{ t.plc_error }}{% endif %}</div>{% endif %}
-          {% if t.archive_job %}<div {% if t.archive_job.status == 'WAITING' or t.archive_job.status == 'PENDING' or t.archive_job.status == 'RUNNING' %}data-archive-active="true"{% endif %}>归档：{{ t.archive_job.status_label }}{% if t.archive_job.elapsed_ms != None %} · {{ t.archive_job.elapsed_ms }} ms{% endif %}</div>
-          {% if t.archive_job.error_message %}<div>归档错误：{{ t.archive_job.error_message }}</div>{% endif %}{% endif %}
-          {% if t.error_message %}<details><summary>失败原因</summary><p style="white-space:pre-wrap;max-width:420px;">{{ t.error_message }}</p></details>{% endif %}
-        </td>
-        <td>
-          {% with foam_result=t.foam_results.all|first rack_result=t.rack_results.all|first %}
-            {% if foam_result %}
-              {% if foam_result.is_passed %}<span class="badge badge-ok">OK</span>
-              {% else %}<span class="badge badge-fail">NG</span>{% endif %}
-            {% elif rack_result %}
-              {% if rack_result.is_success %}<span class="badge badge-ok">OK</span>
-              {% else %}<span class="badge badge-fail">NG</span>{% endif %}
-            {% elif t.status == 'SUCCESS' %}
-              <span class="badge badge-ok">OK</span>
-            {% elif t.status == 'FAILED' %}
-              <span class="badge badge-fail">NG</span>
-            {% else %}
-              -
+  <form id="bulk-delete" class="bulk-delete-bar" method="post" action="{% url 'vision:delete_selected_tasks' %}?vision_type={{ vision_type|urlencode }}&amp;date_from={{ date_from|urlencode }}">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-danger" disabled>删除所选记录</button>
+    <span role="status" id="selected-count">已选 0 条</span>
+  </form>
+  <div class="table-wrap vision-task-table-wrap">
+    <table class="data-table vision-task-table">
+      <thead>
+        <tr>
+          <th><label><input type="checkbox" id="select-page"> 全选本页</label></th>
+          <th>记录时间</th>
+          <th>画面</th>
+          <th>类型</th>
+          <th>配方 / 对象</th>
+          <th>状态</th>
+          <th>结果</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in history_records %}
+        {% if item.kind == 'video' %}
+        {% with video=item.video %}
+        <tr data-record-kind="video">
+          <td><span class="muted" title="2D 录像保留 48 小时自动清理">—</span></td>
+          <td>
+            <div class="record-time-main">{{ item.time|date:"Y-m-d H:i:s" }}</div>
+            {% if video.duration != None %}<div class="record-meta">时长 {{ video.duration }} 秒</div>{% endif %}
+          </td>
+          <td>
+            {% if video.available %}
+              <a class="thumb-link" href="{{ item.detail_url }}" title="查看 2D 视频详情">
+                <span class="video-thumb-box"><span class="video-thumb-icon" aria-hidden="true">▶</span><span>2D 视频</span></span>
+              </a>
+            {% else %}<span class="muted">视频已清理</span>{% endif %}
+          </td>
+          <td>
+            <div>{{ item.type_label }}</div>
+            {% if item.type_sublabel %}<div class="record-meta">{{ item.type_sublabel }}</div>{% endif %}
+          </td>
+          <td>
+            {% if item.recipe_name %}<div>配方：{{ item.recipe_name }}</div>{% else %}<span class="muted">-</span>{% endif %}
+          </td>
+          <td>
+            {% if item.status_code == 'SUCCESS' %}<span class="badge badge-ok">{{ item.status_label }}</span>
+            {% elif item.status_code == 'FAILED' %}<span class="badge badge-fail">{{ item.status_label }}</span>
+            {% else %}<span class="badge badge-running">{{ item.status_label }}</span>{% endif %}
+            {% if not video.available %}<div class="record-meta">视频未生成或已清理</div>{% endif %}
+            {% if video.error %}<details><summary>失败原因</summary><p style="white-space:pre-wrap;max-width:420px;">{{ video.error }}</p></details>{% endif %}
+          </td>
+          <td>
+            {% if item.result_level == 'ok' %}<span class="badge badge-ok">{{ item.result_label }}</span>
+            {% elif item.result_level == 'fail' %}<span class="badge badge-fail">{{ item.result_label }}</span>
+            {% else %}<span class="badge badge-muted">{{ item.result_label }}</span>{% endif %}
+          </td>
+          <td>
+            <div class="task-actions">
+              <a href="{{ item.detail_url }}" class="btn btn-sm btn-primary">查看详情</a>
+            </div>
+          </td>
+        </tr>
+        {% endwith %}
+        {% else %}
+        {% with t=item.task %}
+        <tr data-record-kind="task">
+          <td><input type="checkbox" form="bulk-delete" name="task_ids" value="{{ t.pk }}" aria-label="选择视觉记录 #{{ t.pk }}"></td>
+          <td>
+            <div class="record-time-main">{{ item.time|date:"Y-m-d H:i:s"|default:"-" }}</div>
+            {% if item.end_time_text %}
+              <div class="record-meta">结束 {{ item.end_time_text }}{% if t.elapsed_seconds != None %} · {{ t.elapsed_seconds }} 秒{% endif %}</div>
+            {% elif t.elapsed_seconds != None %}
+              <div class="record-meta">耗时 {{ t.elapsed_seconds }} 秒</div>
             {% endif %}
-          {% endwith %}
-        </td>
-        <td>{{ t.started_at|date:"Y-m-d H:i:s"|default:"-" }}</td>
-        <td>{{ t.finished_at|date:"Y-m-d H:i:s"|default:"-" }}</td>
-        <td class="task-actions">
-          <a href="{% url 'vision:task_detail' t.pk %}" class="btn btn-sm">查看画面</a>
-          <form method="post" action="{% url 'vision:delete_task' t.pk %}" class="inline-delete-form" onsubmit="return confirm('确定删除这条视觉记录吗？相关检测结果会一起从列表中删除。');">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-danger btn-sm">删除记录</button>
-          </form>
-        </td>
-      </tr>
-      {% empty %}
-      <tr><td colspan="10" class="empty">暂无符合条件的视觉记录</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+          </td>
+          <td>
+            {% if t.history_image_url %}
+              <a class="thumb-link" href="{{ item.detail_url }}">
+                <img class="thumb" src="{{ t.history_image_url }}" alt="检测画面" loading="lazy">
+              </a>
+            {% else %}<span class="muted">暂无图片</span>{% endif %}
+          </td>
+          <td>
+            <div>{{ item.type_label }}</div>
+            {% if item.type_sublabel %}<div class="record-meta">{{ item.type_sublabel }}</div>{% endif %}
+          </td>
+          <td>
+            {% if item.recipe_name %}<div>配方：{{ item.recipe_name }}</div>{% endif %}
+            {% if t.product %}<div>产品：{{ t.product.product_code }}</div>{% endif %}
+            {% if t.rack %}<div>料框：{{ t.rack.rack_code }}</div>{% endif %}
+            {% if not item.recipe_name and not t.product and not t.rack %}<span class="muted">-</span>{% endif %}
+          </td>
+          <td>
+            {% if t.status == 'SUCCESS' %}<span class="badge badge-ok">{{ t.get_status_display }}</span>
+            {% elif t.status == 'FAILED' %}<span class="badge badge-fail">{{ t.get_status_display }}</span>
+            {% else %}<span class="badge badge-running">{{ t.get_status_display }}</span>{% endif %}
+            {% if t.stage %}<div class="record-meta">阶段：{{ t.stage_label }}{% if t.elapsed_seconds != None %} · 耗时 {{ t.elapsed_seconds }} 秒{% endif %}</div>{% endif %}
+            {% if t.plc_status %}<div class="record-meta">PLC：{% if t.plc_status == 'VERIFIED' %}补偿已回读确认{% elif t.plc_status == 'CLEARED' %}失败清零已回读确认{% elif t.plc_status == 'CLEAR_FAILED' %}失败清零未确认{% else %}正在回写{% endif %}{% if t.plc_error %} · {{ t.plc_error }}{% endif %}</div>{% endif %}
+            {% if t.archive_job %}<div class="record-meta" {% if t.archive_job.status == 'WAITING' or t.archive_job.status == 'PENDING' or t.archive_job.status == 'RUNNING' %}data-archive-active="true"{% endif %}>归档：{{ t.archive_job.status_label }}{% if t.archive_job.elapsed_ms != None %} · {{ t.archive_job.elapsed_ms }} ms{% endif %}</div>
+            {% if t.archive_job.error_message %}<div class="record-meta">归档错误：{{ t.archive_job.error_message }}</div>{% endif %}{% endif %}
+            {% if t.error_message %}<details><summary>失败原因</summary><p style="white-space:pre-wrap;max-width:420px;">{{ t.error_message }}</p></details>{% endif %}
+          </td>
+          <td>
+            {% if item.result_level == 'ok' %}<span class="badge badge-ok">{{ item.result_label }}</span>
+            {% elif item.result_level == 'fail' %}<span class="badge badge-fail">{{ item.result_label }}</span>
+            {% else %}-{% endif %}
+          </td>
+          <td>
+            <div class="task-actions">
+              <form method="post" action="{% url 'vision:delete_task' t.pk %}" class="inline-delete-form" onsubmit="return confirm('确定删除这条视觉记录吗？相关检测结果会一起从列表中删除。');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger btn-sm">删除记录</button>
+              </form>
+              <a href="{{ item.detail_url }}" class="btn btn-sm btn-primary">查看详情</a>
+            </div>
+          </td>
+        </tr>
+        {% endwith %}
+        {% endif %}
+        {% empty %}
+        <tr><td colspan="8" class="empty">暂无符合条件的视觉记录</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
 <script>
 (() => {
@@ -220,7 +307,7 @@
     }
   });
   // Do not interrupt record selection or an open failure explanation.
-  const hasRunning = {% if tasks %}[{% for t in tasks %}'{{ t.status }}'{% if not forloop.last %},{% endif %}{% endfor %}].includes('RUNNING'){% else %}false{% endif %};
+  const hasRunning = {% if has_running_tasks %}true{% else %}false{% endif %};
   if (hasRunning || document.querySelector('[data-archive-active]')) setInterval(() => {
     if (!document.hidden && !count() && !document.querySelector('details[open]') &&
         !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) window.location.reload();

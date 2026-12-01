@@ -15,6 +15,8 @@ from .client import MesClient
 _wake = threading.Event()
 _lock = threading.Lock()
 _started = False
+_schema_lock = threading.Lock()
+_schema_initialized_paths = set()
 
 
 class RemotePending(Exception):
@@ -27,17 +29,25 @@ def config():
 
 @contextmanager
 def database():
-    connection = sqlite3.connect(Path(settings.DATA_DIR) / 'mes_outbox.sqlite3', timeout=20)
+    db_path = (Path(settings.DATA_DIR) / 'mes_outbox.sqlite3').resolve()
+    connection = sqlite3.connect(db_path, timeout=20)
     connection.row_factory = sqlite3.Row
-    connection.execute('PRAGMA journal_mode=WAL')
-    connection.execute('''CREATE TABLE IF NOT EXISTS tasks (
-        id TEXT PRIMARY KEY, business_key TEXT UNIQUE, action TEXT, payload TEXT,
-        state TEXT, result TEXT, error TEXT, created REAL, updated REAL)''')
-    connection.execute('''CREATE TABLE IF NOT EXISTS communication_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, direction TEXT,
-        kind TEXT, data TEXT, created REAL)''')
-    connection.execute('CREATE INDEX IF NOT EXISTS communication_task_idx ON communication_events(task_id)')
-    connection.execute('CREATE TABLE IF NOT EXISTS task_traces (task_id TEXT PRIMARY KEY, trace_id TEXT NOT NULL)')
+    connection.execute('PRAGMA busy_timeout=20000')
+    path_key = str(db_path)
+    if path_key not in _schema_initialized_paths or not db_path.is_file():
+        with _schema_lock:
+            if path_key not in _schema_initialized_paths or not db_path.is_file():
+                connection.execute('PRAGMA journal_mode=WAL')
+                connection.execute('''CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY, business_key TEXT UNIQUE, action TEXT, payload TEXT,
+                    state TEXT, result TEXT, error TEXT, created REAL, updated REAL)''')
+                connection.execute('''CREATE TABLE IF NOT EXISTS communication_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, direction TEXT,
+                    kind TEXT, data TEXT, created REAL)''')
+                connection.execute('CREATE INDEX IF NOT EXISTS communication_task_idx ON communication_events(task_id)')
+                connection.execute('CREATE TABLE IF NOT EXISTS task_traces (task_id TEXT PRIMARY KEY, trace_id TEXT NOT NULL)')
+                connection.commit()
+                _schema_initialized_paths.add(path_key)
     try:
         with connection:
             yield connection
@@ -112,11 +122,10 @@ def submit(action, payload, business_key=None):
 def result(task_id):
     with database() as db:
         row = db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
-    if not row:
-        raise ValueError('任务不存在')
-    data = json.loads(row['result'])
-    with database() as db:
+        if not row:
+            raise ValueError('任务不存在')
         trace = db.execute('SELECT trace_id FROM task_traces WHERE task_id=?', (task_id,)).fetchone()
+    data = json.loads(row['result'])
     return {**data, 'trace_id': trace['trace_id'] if trace else task_id, 'success': row['state'] == 'succeeded', 'gateway_request_id': task_id,
             'gateway_state': row['state'],
             'error': data.get('error') or row['error'] or
@@ -124,9 +133,13 @@ def result(task_id):
 
 
 def deliver_once():
+    import logging
     cfg = config()
     with database() as db:
-        pending = db.execute("SELECT * FROM tasks WHERE state != 'succeeded' ORDER BY CASE WHEN state='pending' THEN 0 ELSE 1 END, updated LIMIT 50").fetchall()
+        pending = db.execute(
+            "SELECT * FROM tasks WHERE state IN ('pending', 'accepted', 'waiting_manual', 'running') "
+            "ORDER BY CASE WHEN state='pending' THEN 0 ELSE 1 END, updated LIMIT 50"
+        ).fetchall()
     with requests.Session() as session:
         session.trust_env = False
         session.headers['Authorization'] = 'Bearer ' + cfg['token']
@@ -138,6 +151,22 @@ def deliver_once():
                     json={'id': task['id'], 'trace_id': trace['trace_id'] if trace else task['id'],
                           'action': task['action'], 'payload': json.loads(task['payload'])},
                     timeout=(3, 5))
+                if 400 <= response.status_code < 500 and response.status_code not in (401, 403, 408, 429):
+                    try:
+                        err_body = response.json()
+                        err_msg = err_body.get('error') or f'HTTP {response.status_code}'
+                    except Exception:
+                        err_msg = f'HTTP {response.status_code}'
+                    err_result = {'success': False, 'error': err_msg}
+                    with database() as db:
+                        log_event(db, task['id'], 'gateway_response', {'id': task['id'], 'state': 'failed', 'result': err_result})
+                        db.execute('UPDATE tasks SET state=?,result=?,error=?,updated=? WHERE id=?',
+                            ('failed', json.dumps(err_result, ensure_ascii=False), err_msg, time.time(), task['id']))
+                    try:
+                        reconcile(task['id'])
+                    except Exception:
+                        logging.getLogger(__name__).warning('对账失败 task=%s', task['id'], exc_info=True)
+                    continue
                 response.raise_for_status()
                 body = response.json()
                 if body.get('id') != task['id'] or body.get('state') not in {
@@ -149,7 +178,10 @@ def deliver_once():
                     db.execute('UPDATE tasks SET state=?,result=?,error=?,updated=? WHERE id=?',
                         (body['state'], json.dumps(body.get('result', {}), ensure_ascii=False), '', time.time(), task['id']))
                 if body['state'] in {'succeeded', 'failed', 'unknown'}:
-                    reconcile(task['id'])
+                    try:
+                        reconcile(task['id'])
+                    except Exception:
+                        logging.getLogger(__name__).warning('对账失败 task=%s', task['id'], exc_info=True)
             except Exception as exc:
                 with database() as db:
                     if task['error'] != str(exc):
@@ -173,13 +205,13 @@ def _run():
     import logging
     from django.db import close_old_connections
     while True:
+        _wake.clear()
         try:
             close_old_connections()
             deliver_once()
         except Exception:
             logging.getLogger(__name__).exception('MES 网关后台通信异常')
         _wake.wait(2)
-        _wake.clear()
 
 
 def start_worker():

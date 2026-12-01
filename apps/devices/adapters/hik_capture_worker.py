@@ -384,15 +384,30 @@ def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
             yield str(image_path)
     finally:
         if cam is not None and frame is not None and getattr(frame, 'pBufAddr', None):
-            cam.MV_CC_FreeImageBuffer(frame)
+            try:
+                cam.MV_CC_FreeImageBuffer(frame)
+            except Exception:
+                pass
         if cam is not None and grabbing:
-            cam.MV_CC_StopGrabbing()
+            try:
+                cam.MV_CC_StopGrabbing()
+            except Exception:
+                pass
         if cam is not None and opened:
-            cam.MV_CC_CloseDevice()
+            try:
+                cam.MV_CC_CloseDevice()
+            except Exception:
+                pass
         if cam is not None and handle_created:
-            cam.MV_CC_DestroyHandle()
+            try:
+                cam.MV_CC_DestroyHandle()
+            except Exception:
+                pass
         if initialized:
-            mvs.MvCamera.MV_CC_Finalize()
+            try:
+                mvs.MvCamera.MV_CC_Finalize()
+            except Exception:
+                pass
 
 
 def capture(payload):

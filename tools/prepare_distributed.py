@@ -8,8 +8,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / 'build' / 'distributed_seed'
 STAGE.mkdir(parents=True, exist_ok=True)
+for suffix in ('', '-wal', '-shm'):
+    (STAGE / f'db.sqlite3{suffix}').unlink(missing_ok=True)
 with sqlite3.connect(ROOT / 'db.sqlite3') as source, sqlite3.connect(STAGE / 'db.sqlite3') as dest:
     source.backup(dest)
+    dest.execute('PRAGMA journal_mode=DELETE')
 
 spec = (ROOT / 'MyApp.spec').read_text(encoding='utf-8')
 spec = spec.replace("('db.sqlite3', '.')", "('build/distributed_seed/db.sqlite3', '.')")

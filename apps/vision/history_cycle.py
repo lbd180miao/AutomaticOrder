@@ -22,9 +22,12 @@ _timer_stop = threading.Event()
 @contextmanager
 def locked_state():
     path = Path(settings.DATA_DIR) / '.vision-history-cycle.sqlite3'
-    with closing(sqlite3.connect(path, timeout=120)) as db, db:
-        db.execute('BEGIN IMMEDIATE')
-        yield db
+    with closing(sqlite3.connect(path, timeout=120)) as db:
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA busy_timeout=120000')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            yield db
 
 
 def publish(staging, destination):
@@ -48,15 +51,18 @@ def clean_if_due(now=None):
                 if not root.exists():
                     continue
                 for entry in root.iterdir():
-                    if entry.is_symlink():
-                        entry.unlink()
-                    elif entry.is_dir() and (getattr(entry.lstat(), 'st_file_attributes', 0)
-                                             & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                        entry.rmdir()
-                    elif entry.is_dir():
-                        shutil.rmtree(entry)
-                    else:
-                        entry.unlink()
+                    try:
+                        if entry.is_symlink():
+                            entry.unlink()
+                        elif entry.is_dir() and (getattr(entry.lstat(), 'st_file_attributes', 0)
+                                                 & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                            entry.rmdir()
+                        elif entry.is_dir():
+                            shutil.rmtree(entry)
+                        else:
+                            entry.unlink()
+                    except OSError:
+                        pass
             from .recipe_paths import HISTORY_PACKAGE_NAME_RE, configured_custom_history_3d_dirs
             for custom_root in configured_custom_history_3d_dirs():
                 try:

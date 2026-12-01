@@ -43,13 +43,14 @@ def _make_zeep_client(wsdl_url: str, timeout: int = 8,
     from zeep.transports import Transport
 
     session = req_lib.Session()
+    session.trust_env = False
     # Content-Type 由 zeep 自动设置为 text/xml; charset=utf-8
     if authorization:
         session.headers['Authorization'] = authorization
     if custom_headers:
         session.headers.update({str(k): str(v) for k, v in custom_headers.items()})
 
-    transport = Transport(session=session, timeout=timeout)
+    transport = Transport(session=session, timeout=timeout, operation_timeout=timeout)
     settings  = Settings(strict=False, xml_huge_tree=True)
     return Client(wsdl_url, transport=transport, settings=settings)
 
@@ -73,16 +74,20 @@ class YfpoSoapMesClient(MesClient):
         self.authorization  = authorization or ''
         self.custom_headers = dict(custom_headers or {})
         self._zeep_client   = None              # 懒加载，首次调用时初始化
+        import threading
+        self._client_lock   = threading.Lock()
 
     def _get_client(self):
         """懒加载 zeep Client（WSDL 只解析一次）。"""
         if self._zeep_client is None:
-            logger.warning('[MES-SOAP] 正在加载 WSDL: %s', self.wsdl_url)
-            self._zeep_client = _make_zeep_client(
-                self.wsdl_url, self.timeout,
-                self.authorization, self.custom_headers,
-            )
-            logger.warning('[MES-SOAP] WSDL 加载完成，endpoint: %s', self.endpoint)
+            with self._client_lock:
+                if self._zeep_client is None:
+                    logger.warning('[MES-SOAP] 正在加载 WSDL: %s', self.wsdl_url)
+                    self._zeep_client = _make_zeep_client(
+                        self.wsdl_url, self.timeout,
+                        self.authorization, self.custom_headers,
+                    )
+                    logger.warning('[MES-SOAP] WSDL 加载完成，endpoint: %s', self.endpoint)
         return self._zeep_client
 
     # ── 统一调用 ──────────────────────────────────────────────────────

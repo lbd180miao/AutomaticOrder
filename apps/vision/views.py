@@ -5,6 +5,7 @@ import tempfile
 import time
 import uuid
 from copy import deepcopy
+from datetime import datetime as dt_datetime, timezone as dt_timezone
 from pathlib import Path
 
 import cv2
@@ -14,6 +15,8 @@ from django.contrib import messages
 from django.core import signing
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -90,14 +93,130 @@ def task_list(request):
     return render(request, 'vision/task_list.html')
 
 
+_MIN_HISTORY_TIME = dt_datetime.min.replace(tzinfo=dt_timezone.utc)
+
+
+def _normalize_history_time(value):
+    if value is None:
+        return None
+    if settings.USE_TZ:
+        if timezone.is_naive(value):
+            value = timezone.make_aware(value, timezone.get_current_timezone())
+        return timezone.localtime(value)
+    return value
+
+
+def _history_sort_time(value):
+    if value is None:
+        return _MIN_HISTORY_TIME
+    if timezone.is_naive(value):
+        return value.replace(tzinfo=dt_timezone.utc)
+    return value.astimezone(dt_timezone.utc)
+
+
+def _build_history_records(tasks, video_records, *, limit=200):
+    items = []
+    for task in tasks:
+        foam_result = next(iter(task.foam_results.all()), None)
+        rack_result = next(iter(task.rack_results.all()), None)
+        actual_time = _normalize_history_time(task.started_at or task.created_at)
+        end_time = _normalize_history_time(task.finished_at)
+        if end_time and actual_time and end_time.date() == actual_time.date():
+            end_time_text = end_time.strftime('%H:%M:%S')
+        elif end_time:
+            end_time_text = end_time.strftime('%Y-%m-%d %H:%M:%S')
+        else:
+            end_time_text = ''
+
+        recipe_name = ''
+        if rack_result and rack_result.recipe_id:
+            try:
+                recipe_name = rack_result.recipe.recipe_name or ''
+            except Exception:
+                recipe_name = ''
+        elif foam_result and isinstance(foam_result.result_data, dict):
+            recipe_name = (foam_result.result_data.get('recipe') or {}).get('name') or ''
+
+        if foam_result:
+            result_label, result_level = ('OK', 'ok') if foam_result.is_passed else ('NG', 'fail')
+        elif rack_result:
+            result_label, result_level = ('OK', 'ok') if rack_result.is_success else ('NG', 'fail')
+        elif task.status == 'SUCCESS':
+            result_label, result_level = 'OK', 'ok'
+        elif task.status == 'FAILED':
+            result_label, result_level = 'NG', 'fail'
+        else:
+            result_label, result_level = '-', 'none'
+
+        if task.task_type == 'RACK_LOCATING':
+            type_sublabel = '3D 定位'
+        elif task.task_type == 'FOAM_INSPECTION':
+            type_sublabel = '2D 图片'
+        else:
+            type_sublabel = '视觉任务'
+
+        items.append({
+            'kind': 'task',
+            'time': actual_time,
+            'end_time': end_time,
+            'end_time_text': end_time_text,
+            'task': task,
+            'type_label': task.get_task_type_display() or '未知',
+            'type_sublabel': type_sublabel,
+            'recipe_name': recipe_name,
+            'result_label': result_label,
+            'result_level': result_level,
+            'detail_url': reverse('vision:task_detail', args=[task.pk]),
+        })
+
+    for video in video_records:
+        actual_time = _normalize_history_time(video.get('time'))
+        status_code = video.get('status_code') or (
+            'FAILED' if video.get('status') == 'failed'
+            else ('RUNNING' if video.get('status') == 'recording' else 'SUCCESS')
+        )
+        status_label = video.get('status_label') or {
+            'FAILED': '失败',
+            'RUNNING': '录制中',
+            'SUCCESS': '成功',
+        }.get(status_code, '成功')
+        result_label = video.get('result') or '未判定'
+        result_level = video.get('result_level') or (
+            'ok' if result_label == 'OK'
+            else ('fail' if result_label in ('NG', '检测失败') else 'muted')
+        )
+        raw_recipe = video.get('recipe') or ''
+        recipe_name = '' if raw_recipe == '—' else raw_recipe
+        items.append({
+            'kind': 'video',
+            'time': actual_time,
+            'end_time': None,
+            'end_time_text': '',
+            'video': video,
+            'type_label': '2D 视频',
+            'type_sublabel': video.get('source') or '',
+            'recipe_name': recipe_name,
+            'status_code': status_code,
+            'status_label': status_label,
+            'result_label': result_label,
+            'result_level': result_level,
+            'detail_url': reverse('vision:video_history_player', args=[video['token']]),
+        })
+
+    items.sort(
+        key=lambda item: (
+            _history_sort_time(item['time']),
+            1 if item['kind'] == 'task' else 0,
+            item['task'].pk or 0 if item['kind'] == 'task' else 0,
+            '' if item['kind'] == 'task' else item['video'].get('name', ''),
+        ),
+        reverse=True,
+    )
+    return items[:limit]
+
+
 def task_history(request):
-    """视觉任务列表页面，显示最近200条任务记录
-    
-    优化查询性能并处理可能的数据库错误：
-    1. 使用 select_related 预加载外键关联（product, rack）
-    2. 使用 prefetch_related 预加载反向关联（images, foam_results, rack_results）
-    3. 限制返回最近 200 条记录
-    """
+    """视觉历史记录页面：将 2D 视频与图片/3D 视觉任务按实际时间合并倒序显示（最近 200 条）。"""
     vision_type = request.GET.get('vision_type', '')
     if vision_type not in ('2d', '3d'):
         vision_type = ''
@@ -114,47 +233,47 @@ def task_history(request):
         query_date = None
     if raw and query_date is None:
         filter_error = '请输入有效日期。'
-    if query_date:
-        filters['created_at__date'] = query_date
     base_tasks = VisionTask.objects.filter(**filters)
+    if query_date:
+        base_tasks = base_tasks.filter(
+            Q(started_at__date=query_date)
+            | Q(started_at__isnull=True, created_at__date=query_date)
+        )
     if filter_error:
         base_tasks = base_tasks.none()
     try:
         # 尝试标准查询
-        tasks = (
+        tasks = list(
             base_tasks
             .select_related('product', 'rack', 'archive_job')
-            .prefetch_related('images', 'foam_results', 'rack_results')
-            .order_by('-created_at')[:200]
+            .prefetch_related('images', 'foam_results', 'rack_results__recipe')
+            .annotate(actual_time=Coalesce('started_at', 'created_at'))
+            .order_by('-actual_time', '-pk')[:200]
         )
-        # 强制执行查询以检测错误
-        list(tasks[:1])
     except Exception as e:
         # 如果 select_related 失败（可能是外键表问题），尝试不使用它
         import logging
         logger = logging.getLogger(__name__)
         logger.warning(f'VisionTask query with select_related failed: {str(e)}')
-        
+
         try:
-            tasks = (
+            tasks = list(
                 base_tasks
                 .prefetch_related('images', 'foam_results', 'rack_results')
-                .order_by('-created_at')[:200]
+                .annotate(actual_time=Coalesce('started_at', 'created_at'))
+                .order_by('-actual_time', '-pk')[:200]
             )
-            # 强制执行查询
-            list(tasks[:1])
         except Exception as e2:
             # 最后尝试：只查询基本字段
             logger.error(f'VisionTask query with prefetch_related also failed: {str(e2)}')
             try:
-                tasks = base_tasks.order_by('-created_at')[:200]
-                list(tasks[:1])
+                tasks = list(base_tasks.order_by('-created_at', '-pk')[:200])
             except Exception as e3:
                 # 完全失败，返回空列表并显示错误
                 logger.error(f'All VisionTask queries failed: {str(e3)}')
                 messages.error(request, f'数据库查询错误：{str(e3)}。请检查数据库迁移状态。')
                 tasks = []
-    
+
     for task in tasks:
         task.elapsed_seconds = round(((task.finished_at or timezone.now()) - task.started_at).total_seconds(), 1) if task.started_at else None
         task.history_image_url = ''
@@ -173,10 +292,19 @@ def task_history(request):
 
     from .video_history import recordings
     video_records = recordings(query_date) if vision_type != '3d' and not filter_error else []
+    history_records = _build_history_records(tasks, video_records, limit=200)
+    has_running_tasks = any(
+        item['kind'] == 'task' and item['task'].status == 'RUNNING'
+        for item in history_records
+    )
     return render(request, 'vision/task_history.html', {
+        'history_records': history_records,
         'video_records': video_records,
-        'tasks': tasks, 'vision_type': vision_type, 'filter_error': filter_error,
+        'tasks': tasks,
+        'vision_type': vision_type,
+        'filter_error': filter_error,
         'date_from': request.GET.get('date_from', ''),
+        'has_running_tasks': has_running_tasks,
     })
 
 

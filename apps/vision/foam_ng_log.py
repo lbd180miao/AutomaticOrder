@@ -7,7 +7,9 @@ from django.utils import timezone
 
 
 def database():
-    db = sqlite3.connect(Path(settings.DATA_DIR) / 'foam_ng.sqlite3', timeout=5)
+    db = sqlite3.connect(Path(settings.DATA_DIR) / 'foam_ng.sqlite3', timeout=10)
+    db.execute('PRAGMA journal_mode=WAL')
+    db.execute('PRAGMA busy_timeout=10000')
     db.execute('''CREATE TABLE IF NOT EXISTS ng_results (
         event_key TEXT PRIMARY KEY, created TEXT NOT NULL, result TEXT NOT NULL)''')
     return db

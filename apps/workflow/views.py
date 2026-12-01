@@ -72,7 +72,15 @@ def unlock(request, pk):
             from apps.alarms.models import Alarm
             from apps.core.constants import AlarmStatus
             from .station_service import StationWorkflowService
-            StationWorkflowService().unlock(station_cycle, operator_note=note)
+            service = StationWorkflowService()
+            try:
+                service.unlock(station_cycle, operator_note=note)
+            finally:
+                service.close()
+                try:
+                    service.plc.disconnect()
+                except Exception:
+                    pass
             alarm_service = AlarmService()
             for alarm in Alarm.objects.filter(
                 workflow=workflow, locked_workstation=True,

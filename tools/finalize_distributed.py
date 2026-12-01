@@ -20,6 +20,8 @@ if (agv / 'media').exists():
 for file in agv.rglob('*'):
     if file.is_file() and is_visual_data(file) and not is_ui_asset(file.relative_to(agv)):
         raise RuntimeError(f'Deployment output contains an excluded file: {file.relative_to(agv)}')
+for sidecar in ('db.sqlite3-wal', 'db.sqlite3-shm', 'db.sqlite3-journal'):
+    (agv / sidecar).unlink(missing_ok=True)
 copy_resources(agv)
 if not agv_only:
     shutil.copytree(agv, external)
@@ -32,6 +34,11 @@ for folder, role in ([(agv, 'agv')] if agv_only else [(agv, 'agv'), (external, '
         db.execute('DELETE FROM workflow_stationcycle')
         db.execute('DELETE FROM devices_plclistenerlog')
         db.execute('DELETE FROM devices_plclogwindow')
+        db.commit()
+        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        db.execute('PRAGMA journal_mode=DELETE')
+    for suffix in ('-wal', '-shm'):
+        (folder / f'db.sqlite3{suffix}').unlink(missing_ok=True)
     executable_name = 'AGVControl.exe' if role == 'agv' else 'ExternalControl.exe'
     (folder / '使用原数据启动.cmd').write_text(
         '@echo off\n'

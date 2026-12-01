@@ -23,4 +23,10 @@ with connection.cursor() as cursor:
     cursor.execute('PRAGMA foreign_key_check')
     if cursor.fetchall():
         raise RuntimeError('Deployment snapshot has broken foreign keys')
+    # Convert snapshot back to single-file DELETE journal before PyInstaller bundles db.sqlite3.
+    cursor.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    cursor.execute('PRAGMA journal_mode=DELETE')
+connection.close()
+for suffix in ('-wal', '-shm'):
+    (expected.parent / (expected.name + suffix)).unlink(missing_ok=True)
 print(f'Removed {tasks} visual task/result/image rows and {measurements} measurement rows from build snapshot.')

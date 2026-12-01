@@ -12,7 +12,18 @@ from pathlib import Path
 from django.conf import settings
 
 
-_lock = threading.RLock()
+_locks_guard = threading.Lock()
+_endpoint_locks = {}
+
+
+def _get_endpoint_lock(purpose, key):
+    lock_key = (purpose, key)
+    with _locks_guard:
+        lock = _endpoint_locks.get(lock_key)
+        if lock is None:
+            lock = threading.RLock()
+            _endpoint_locks[lock_key] = lock
+        return lock
 
 
 def read_shared_state(handle):
@@ -61,13 +72,13 @@ def _lock_windows(handle, timeout=15):
 
 @contextmanager
 def plc_io(transport, *, purpose='io'):
-    # Memory transports are independent PLCs; real connections share a lock by endpoint.
-    with _lock:
-        if not hasattr(transport, 'address'):
-            yield None
-            return
-        endpoint = (transport.address, transport.tcp_port, transport.rack, transport.slot)
-        key = hashlib.sha256(repr(endpoint).encode()).hexdigest()[:24]
+    # Memory transports are independent PLCs; never block them behind real S7 endpoints.
+    if not hasattr(transport, 'address'):
+        yield None
+        return
+    endpoint = (transport.address, transport.tcp_port, transport.rack, transport.slot)
+    key = hashlib.sha256(repr(endpoint).encode()).hexdigest()[:24]
+    with _get_endpoint_lock(purpose, key):
         path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / f'plc_{purpose}_{key}.lock'
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('a+b') as initial:
@@ -96,11 +107,12 @@ def clear_stale_heartbeat_pause():
     if not log_dir.is_dir():
         return 0
     cleared = 0
-    with _lock:
-        for path in log_dir.glob('plc_io_*.lock'):
-            if not path.is_file():
-                continue
-            try:
+    for path in log_dir.glob('plc_io_*.lock'):
+        if not path.is_file():
+            continue
+        key = path.stem[len('plc_io_'):]
+        try:
+            with _get_endpoint_lock('io', key):
                 with path.open('r+b', buffering=0) as handle:
                     if os.name == 'nt':
                         import msvcrt
@@ -118,8 +130,8 @@ def clear_stale_heartbeat_pause():
                             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                         else:
                             fcntl.flock(handle, fcntl.LOCK_UN)
-            except Exception:
-                logging.getLogger(__name__).warning('启动清理 PLC 心跳暂停标记失败：%s', path, exc_info=True)
+        except Exception:
+            logging.getLogger(__name__).warning('启动清理 PLC 心跳暂停标记失败：%s', path, exc_info=True)
     return cleared
 
 

@@ -39,6 +39,7 @@ class RvcCameraClient:
         self.base_url = (base_url or cfg.get("SERVICE_URL") or "http://127.0.0.1:8001").rstrip("/")
         self.timeout = timeout or cfg.get("TIMEOUT", 30)
         self._session = requests.Session()
+        self._session.trust_env = False
 
     # ── 内部工具 ────────────────────────────────────────────────────────
     def _request(

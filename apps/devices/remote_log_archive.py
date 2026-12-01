@@ -8,8 +8,10 @@ from django.conf import settings
 
 @contextmanager
 def database():
-    db = sqlite3.connect(Path(settings.DATA_DIR) / 'remote_inspection_logs.sqlite3', timeout=2)
+    db = sqlite3.connect(Path(settings.DATA_DIR) / 'remote_inspection_logs.sqlite3', timeout=10)
     try:
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA busy_timeout=10000')
         db.execute('''CREATE TABLE IF NOT EXISTS communication_events (
             id INTEGER PRIMARY KEY, origin TEXT, remote_id INTEGER, task_id TEXT,
             direction TEXT, kind TEXT, data TEXT, created REAL, UNIQUE(origin,remote_id))''')

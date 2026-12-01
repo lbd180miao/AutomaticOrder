@@ -28,6 +28,7 @@ class _RecordingEncoder:
                      else first_frame.nbytes)
         self.frames = queue.Queue(maxsize=max(1, min(64, (256 * 1024**2) // max(1, raw_bytes))))
         self.done = threading.Event()
+        self.cancelled = threading.Event()
         self.error = None
         self.size = None
         self.count = 0
@@ -52,16 +53,21 @@ class _RecordingEncoder:
         if self.error is not None:
             raise self.error
 
+    def cancel(self):
+        self.cancelled.set()
+        self.done.set()
+        self.thread.join(timeout=5)
+
     def _run(self, path, adapter, runtime, generation):
         writer = None
         last_preview_at = 0.0
         try:
-            while not self.done.is_set() or not self.frames.empty():
+            while not self.cancelled.is_set() and (not self.done.is_set() or not self.frames.empty()):
                 try:
                     raw = self.frames.get(timeout=0.05)
                 except queue.Empty:
                     continue
-                if runtime.halt.is_set() or generation != runtime.generation:
+                if self.cancelled.is_set() or runtime.halt.is_set() or generation != runtime.generation:
                     raise RuntimeError('本次 2D 录像已取消')
                 tick = time.perf_counter()
                 frame = adapter.decode_frame(raw)
@@ -192,6 +198,8 @@ def record_and_analyze(runtime, adapter, generation):
         if not capture.isOpened():
             raise RuntimeError('无法读取本次 2D 录像')
         with runtime.lock:
+            if runtime.halt.is_set() or generation != runtime.generation:
+                raise RuntimeError('本次 2D 分析已取消')
             runtime.trigger_phase = 'analyzing'
         detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
         result = preview = None
@@ -228,12 +236,17 @@ def record_and_analyze(runtime, adapter, generation):
                     runtime.ng_event += 1
     except Exception as exc:
         metadata.update(status='failed', error=str(exc))
-        path.with_suffix('.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
+        try:
+            path.with_suffix('.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
+        except OSError:
+            logger.warning('保存 2D 失败元数据失败：%s', path, exc_info=True)
         raise
     finally:
         if encoder is not None:
-            encoder.done.set()
-            encoder.thread.join()
+            if not encoder.done.is_set():
+                encoder.cancel()
+            else:
+                encoder.thread.join(timeout=5)
         if writer is not None:
             writer.release()
         if capture is not None:

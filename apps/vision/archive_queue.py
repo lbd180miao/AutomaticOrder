@@ -113,10 +113,10 @@ def run_one():
             if not waiting.payload:
                 waiting.delete()
                 continue
-            waiting.payload['result'] = {'task_id': waiting.task_id, 'is_success': False,
-                'error_message': waiting.task.error_message or '任务中断'}
-            waiting.status = 'PENDING'
-            waiting.save(update_fields=['payload','status'])
+            waiting_payload = {**waiting.payload, 'result': {'task_id': waiting.task_id, 'is_success': False,
+                'error_message': waiting.task.error_message or '任务中断'}}
+            VisionArchiveJob.objects.filter(pk=waiting.pk, status='WAITING').update(
+                payload=waiting_payload, status='PENDING', updated_at=timezone.now())
         job = jobs.filter(status__in=['PENDING','RUNNING']).filter(
             Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)).order_by('id').first()
         if job is None:
@@ -195,6 +195,7 @@ def stop_worker(timeout=2.0):
 
 def _loop():
     while not _stop.is_set():
+        _wake.clear()
         try:
             close_old_connections()
             if run_one():
@@ -206,4 +207,3 @@ def _loop():
         finally:
             close_old_connections()
         _wake.wait(5)
-        _wake.clear()

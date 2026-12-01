@@ -49,6 +49,7 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+a.datas = [entry for entry in a.datas if not str(entry[0]).lower().endswith(('.sqlite3-wal', '.sqlite3-shm', '.sqlite3-journal'))]
 if not bundle_visual_data:
     import sys
     sys.path.insert(0, str(Path('tools').resolve()))

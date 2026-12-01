@@ -89,14 +89,22 @@ class Snap7Transport:
     def read(self, db_number, offset, size):
         # Heartbeat byte reads must not inherit the input scan's rate limit.
         # The adapter still serializes this read/modify/write with all PLC I/O.
-        if db_number == self.heartbeat_db and offset == self.heartbeat_offset and size == 1:
-            return bytes(self.client.db_read(db_number, offset, size))
-        from apps.devices.plc_io import plc_read_interval
-        with plc_read_interval(self):
-            return bytes(self.client.db_read(db_number, offset, size))
+        try:
+            if db_number == self.heartbeat_db and offset == self.heartbeat_offset and size == 1:
+                return bytes(self.client.db_read(db_number, offset, size))
+            from apps.devices.plc_io import plc_read_interval
+            with plc_read_interval(self):
+                return bytes(self.client.db_read(db_number, offset, size))
+        except Exception:
+            self.connected = False
+            raise
 
     def write(self, db_number, offset, data):
-        self.client.db_write(db_number, offset, bytearray(data))
+        try:
+            self.client.db_write(db_number, offset, bytearray(data))
+        except Exception:
+            self.connected = False
+            raise
 
 
 class MemoryPLCTransport:
@@ -177,9 +185,11 @@ class PLCAdapter(BaseDeviceAdapter):
         return self.transport.connect()
 
     def disconnect(self):
+        from apps.devices.plc_io import plc_io
         self._scan_complete = None
         self.last_decode_warnings = {}
-        self.transport.disconnect()
+        with plc_io(self.transport):
+            self.transport.disconnect()
         return True
 
     def is_online(self):
@@ -455,7 +465,7 @@ class PLCAdapter(BaseDeviceAdapter):
             yield
         finally:
             stop.set()
-            thread.join()
+            thread.join(timeout=max(2.0, float(self.heartbeat_interval or 0.5) * 4.0))
         if errors:
             raise ConnectionError(f'PLC 心跳失败：{errors[0]}') from errors[0]
 

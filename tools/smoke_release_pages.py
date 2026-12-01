@@ -82,7 +82,8 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             assert all(f'id="rp-default-{slot}"' in recipe_page.text for slot in (1,2))
             defaults = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
             assert defaults['success'] and 'rack_recipe_2_id' in defaults and 'active_rack_slot' in defaults
-            enabled = [r for r in recipes['recipes'] if r['enabled']]
+            ready = [r for r in recipes['recipes'] if r['enabled'] and (r.get('rivet_template') or {}).get('ready')]
+            enabled = ready or [r for r in recipes['recipes'] if r['enabled']]
             assert enabled, 'Need an enabled seed recipe to verify independent default persistence'
             headers = {'X-CSRFToken': http.cookies.get('csrftoken', ''), 'Referer': base + '/vision/recipes/'}
             chosen = [enabled[0]['id'], enabled[-1]['id']]
@@ -100,6 +101,12 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             assert invalid.status_code == 400 and not invalid.json()['success']
             js = http.get(base + '/static/devices/foam_live_status.js', timeout=5)
             assert js.status_code == 200 and 'processing_error' in js.text
+            wb_js = http.get(base + '/static/vision/js/rack_locator_workbench.js', timeout=5)
+            assert wb_js.status_code == 200 and 'releaseManualDebugOnLeave' in wb_js.text
+            hb_js = http.get(base + '/static/devices/inspection_status.js', timeout=5)
+            assert hb_js.status_code == 200 and 'data-heartbeat-resume' in hb_js.text
+            fs_js = http.get(base + '/static/vision/js/foam_stream.js', timeout=5)
+            assert fs_js.status_code == 200 and 'showPendingUi' in fs_js.text
             assert http.get(base + '/devices/status/?section=log', timeout=5).status_code == 200
             report[role] = {'page':200, 'live_api':True, 'camera_disabled':True, 'current_js':True,
                             'scan_complete_ui':True, 'dual_defaults_save_reload':True, 'four_layer_ui':True}

@@ -1,19 +1,95 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}2D 视频回放 - AutomaticBoxing{% endblock %}
+{% block title %}2D 视频记录详情 - AutomaticBoxing{% endblock %}
 {% block content %}
+<section class="page-header">
+  <h1>2D 视频记录详情</h1>
+  <a class="btn btn-secondary" href="{% url 'vision:task_history' %}">返回列表</a>
+</section>
+
+{% if record %}
+<section class="grid">
+  <div class="panel text-panel stat-info">
+    <h2>记录类型</h2>
+    <p>2D 视频（{{ record.source }}）</p>
+  </div>
+  <div class="panel text-panel">
+    <h2>录制时间</h2>
+    <p>{{ record.time|date:"Y-m-d H:i:s" }}</p>
+  </div>
+  <div class="panel text-panel">
+    <h2>使用配方</h2>
+    <p>{{ record.recipe }}{% if record.foam_color_label %} · {{ record.foam_color_label }}泡棉{% endif %}</p>
+  </div>
+  <div class="panel text-panel">
+    <h2>录制时长 / 检测结果</h2>
+    <p>
+      {{ record.duration|default_if_none:"—" }} 秒
+      {% if record.frame_count != None %}<span class="muted">（{{ record.frame_count }} 帧{% if record.recorded_fps %} · {{ record.recorded_fps }} fps{% endif %}）</span>{% endif %}
+      &nbsp;
+      {% if record.result_level == 'ok' %}<span class="badge badge-ok">{{ record.result }}</span>
+      {% elif record.result_level == 'fail' %}<span class="badge badge-fail">{{ record.result }}</span>
+      {% else %}<span class="badge badge-muted">{{ record.result }}</span>{% endif %}
+    </p>
+  </div>
+</section>
+{% if record.error %}
+<section class="panel">
+  <h2>失败原因</h2>
+  <p style="white-space:pre-wrap;color:#b42318;">{{ record.error }}</p>
+</section>
+{% endif %}
+{% if registration_reason %}
+<section class="panel">
+  <h2>定位说明</h2>
+  <p>{{ registration_reason }}</p>
+</section>
+{% endif %}
+{% if side_summaries %}
+<section class="panel">
+  <h2>泡棉判定明细</h2>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>区域</th><th>状态</th><th>判定说明</th></tr></thead>
+      <tbody>
+        {% for item in side_summaries %}
+        <tr>
+          <td>{{ item.side }}</td>
+          <td>
+            {% if item.is_ok %}<span class="badge badge-ok">{{ item.state }}</span>
+            {% elif item.is_ng %}<span class="badge badge-fail">{{ item.state }}</span>
+            {% else %}<span class="badge badge-muted">{{ item.state }}</span>{% endif %}
+          </td>
+          <td>{{ item.reason|default:"-" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+
+{% if available %}
 <section class="panel" id="video-history-player" data-url="{% url 'vision:video_history_frame' token %}">
-  <h1>2D 视频回放</h1><p style="overflow-wrap:anywhere">{{ filename }}</p>
-  <p>原始录像回放 · 检测结果以历史记录为准</p>
+  <h2>2D 录像回放</h2>
+  <p style="overflow-wrap:anywhere">{{ filename }}</p>
+  <p class="muted">原始录像回放 · 检测结果以历史记录为准</p>
   <img id="recording-image" alt="2D 录像画面" style="display:block;width:100%;max-height:65vh;object-fit:contain;background:#101827" hidden>
   <p id="recording-error" role="alert">正在加载录像…</p>
-  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px;">
     <button class="btn btn-primary" id="recording-play" disabled>播放</button>
     <input id="recording-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="视频进度" style="flex:1;min-width:180px" disabled>
     <span id="recording-time">0.0 / 0.0 秒</span>
     <a class="btn btn-secondary" href="{% url 'vision:video_history_download' token %}">下载原始视频</a>
-    <a class="btn btn-secondary" href="{% url 'vision:task_history' %}?vision_type=2d">返回历史记录</a>
   </div>
 </section>
 <script src="{% static 'vision/js/video_history.js' %}" defer></script>
+{% else %}
+<section class="panel">
+  <h2>2D 录像回放</h2>
+  <p style="overflow-wrap:anywhere">{{ filename }}</p>
+  <p class="muted">视频文件未生成或已超过 48 小时自动清理，当前仅展示本次记录详情。</p>
+</section>
+{% endif %}
 {% endblock %}

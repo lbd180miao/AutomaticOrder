@@ -78,6 +78,7 @@ class LiveFoamRuntime:
                     self.generation += 1
                     self.trigger_pending.clear()
                     self.trigger_phase = 'waiting'
+                    self.recording_source = 'DB2.DBX68.4 0→1'
                     self.recording_duration = None
                     self.result = self.image = None
                     self.result_at = 0
@@ -195,35 +196,41 @@ class LiveFoamRuntime:
                 if CameraAdapter._stream_active:
                     raise RuntimeError('2D 相机已有连续采集任务')
                 CameraAdapter._stream_active = True
-            self.detector = detector
-            self.selection = selection
-            self._cached_selection = selection
-            self._selection_checked_at = time.monotonic()
-            self.configured_duration = selection.get('foam_duration_seconds') if selection else None
-            self.configured_video_dir = selection.get('video_2d_dir') if selection else None
-            self.recording_duration = None
-            self.halt.clear()
-            self.trigger_pending.clear()
-            self.trigger_phase = 'waiting'
-            self.trigger_value = None
-            self.changed.clear()
-            self.latest = self.result = self.image = None
-            self.preview = None
-            self.preview_at = 0
-            self.processing_fps = 0
-            self.result_at = 0
-            self.error = ''
-            self.processing_error = processing_error
-            self._last_plc_passed = None
-            self._last_plc_sync_at = 0.0
-            self._last_init_retry_at = time.monotonic()
-            self.started_at = time.monotonic()
-            self.generation += 1
-            self.threads = [threading.Thread(target=self._capture,name='foam-live-capture',daemon=True),
-                            threading.Thread(target=self._process,name='foam-live-detect',daemon=True),
-                            threading.Thread(target=self._write_plc,name='foam-live-plc',daemon=True)]
-            for thread in self.threads:
-                thread.start()
+            try:
+                self.detector = detector
+                self.selection = selection
+                self._cached_selection = selection
+                self._selection_checked_at = time.monotonic()
+                self.configured_duration = selection.get('foam_duration_seconds') if selection else None
+                self.configured_video_dir = selection.get('video_2d_dir') if selection else None
+                self.recording_duration = None
+                self.halt.clear()
+                self.trigger_pending.clear()
+                self.trigger_phase = 'waiting'
+                self.trigger_value = None
+                self.changed.clear()
+                self.latest = self.result = self.image = None
+                self.preview = None
+                self.preview_at = 0
+                self.processing_fps = 0
+                self.result_at = 0
+                self.error = ''
+                self.processing_error = processing_error
+                self._last_plc_passed = None
+                self._last_plc_sync_at = 0.0
+                self._last_init_retry_at = time.monotonic()
+                self.started_at = time.monotonic()
+                self.generation += 1
+                self.threads = [threading.Thread(target=self._capture,name='foam-live-capture',daemon=True),
+                                threading.Thread(target=self._process,name='foam-live-detect',daemon=True),
+                                threading.Thread(target=self._write_plc,name='foam-live-plc',daemon=True)]
+                for thread in self.threads:
+                    thread.start()
+            except Exception:
+                with CameraAdapter._capture_lock:
+                    CameraAdapter._stream_active = False
+                self.halt.set()
+                raise
             self._audit('lifecycle', 'running', '收到 2D 泡棉触发检测启动请求', '启动触发监听与检测线程',
                         f'已启动；使用模板 {profile_path()}；自动模式等待 DB2.DBX68.4 上升沿并回写 DB2.DBX96.1')
 
@@ -244,6 +251,7 @@ class LiveFoamRuntime:
                 self.generation += 1
                 self.trigger_pending.clear()
                 self.trigger_phase = 'waiting'
+                self.recording_source = 'DB2.DBX68.4 0→1'
                 self.recording_duration = None
                 self.result = self.image = None
                 self.result_at = 0
@@ -290,6 +298,8 @@ class LiveFoamRuntime:
                             CameraAdapter.close_worker()
                         continue
                     with self.lock:
+                        if not self.trigger_pending.is_set() or self.trigger_phase != 'recording':
+                            continue
                         self.trigger_pending.clear()
                         generation = self.generation
                     try:
@@ -340,8 +350,10 @@ class LiveFoamRuntime:
         finally:
             close_old_connections()
             with CameraAdapter._capture_lock:
-                CameraAdapter.close_worker()
-                CameraAdapter._stream_active = False
+                try:
+                    CameraAdapter.close_worker()
+                finally:
+                    CameraAdapter._stream_active = False
 
     def _process(self):
         from django.db import close_old_connections
