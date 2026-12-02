@@ -1,3 +1,4 @@
+from .rack_robot_points import validate_capture_pose_slot
 import json
 import logging
 import shutil
@@ -1645,6 +1646,7 @@ def _serialize_rack_location_recipe(recipe):
         'camera_device_id': recipe.camera_device_id,
         'camera_config_id': recipe.camera_config_id,
         'capture_pose_name': recipe.capture_pose_name,
+        'capture_pose_slot': recipe.capture_pose_slot,
         'standard_x': float(recipe.standard_x),
         'standard_y': float(recipe.standard_y),
         'standard_z': float(recipe.standard_z),
@@ -1843,6 +1845,7 @@ def _save_rack_location_recipe_from_request(request, recipe=None):
     recipe.position_no = _as_int(data.get('position_no'), 1)
     recipe.layer_count = _as_int(data.get('layer_count'), 3)
     recipe.layer_no = _as_int(data.get('layer_no'), 1)
+    recipe.capture_pose_slot = validate_capture_pose_slot(data.get('capture_pose_slot', recipe.capture_pose_slot))
     recipe.capture_pose_name = data.get('capture_pose_name') or ''
     recipe.standard_x = _as_float(data.get('standard_x'), 0)
     recipe.standard_y = _as_float(data.get('standard_y'), 0)
@@ -1975,7 +1978,7 @@ def api_vision_3d_recipes(request):
         qs = RackLocationRecipe.objects.all().order_by('rack_type', 'recipe_name', '-updated_at')
         if request.GET.get('summary') == '1':
             return _api3d_success({'recipes': list(qs.values(
-                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled',
+                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled', 'capture_pose_slot',
                 'foam_algorithm', 'foam_color', 'foam_duration_seconds', 'history_3d_dir', 'video_2d_dir'))})
         recipe_id = request.GET.get('id')
         layer_no = request.GET.get('layer_no')
@@ -2005,6 +2008,8 @@ def api_vision_3d_recipes(request):
                 return _api3d_error('缺少配方ID')
             recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
             
+            if 'capture_pose_slot' in data:
+                recipe.capture_pose_slot = validate_capture_pose_slot(data['capture_pose_slot'])
             if 'foam_algorithm' in data:
                 recipe.foam_algorithm = validate_algorithm(data['foam_algorithm'])
             if 'foam_color' in data:
@@ -2104,6 +2109,7 @@ def api_vision_3d_recipes(request):
                 default_foam_algo = (
                     'rack_4' if layer_count == 4 and source.layer_count != 4 else source.foam_algorithm
                 )
+                recipe.capture_pose_slot = validate_capture_pose_slot(data.get('capture_pose_slot', source.capture_pose_slot))
                 recipe.foam_algorithm = validate_algorithm(data.get('foam_algorithm', default_foam_algo))
                 recipe.foam_color = validate_color(data.get('foam_color', source.foam_color))
                 recipe.foam_duration_seconds = validate_duration_seconds(
@@ -2158,6 +2164,7 @@ def api_vision_3d_recipes(request):
             return _api3d_error('料架层数必须为 2、3 或 4，检测层号不能超过层数')
         reference = None
         recipe = RackLocationRecipe.objects.create(
+            capture_pose_slot=validate_capture_pose_slot(data.get('capture_pose_slot', 1)),
             **_validated_3d_limits(data),
             foam_algorithm=validate_algorithm(
                 data.get('foam_algorithm', 'rack_4' if layer_count == 4 else 'rack_2_3')
@@ -2325,6 +2332,8 @@ def api_vision_3d_recipe_detail(request, recipe_id):
         return _api3d_success({'recipe': _serialize_3d_recipe(recipe)})
     try:
         data = _request_data(request)
+        if 'capture_pose_slot' in data:
+            recipe.capture_pose_slot = validate_capture_pose_slot(data['capture_pose_slot'])
         if 'foam_algorithm' in data:
             recipe.foam_algorithm = validate_algorithm(data['foam_algorithm'])
         if 'foam_color' in data:

@@ -184,12 +184,18 @@ def communication_message(kind, data):
         'mes_response': '外部电脑收到 MES 返回信息。',
         'http_return': '外部电脑已返回处理结果。',
         'gateway_response': '本机已收到外部电脑的处理结果。',
+        'agv_response_received': '外部电脑已收到 AGV 回执：AGV 已收到响应值并保存。',
         'transport_error': '暂时联系不上外部电脑，请求已保留，系统会自动重试。请检查外部电脑是否开机及网络是否正常。',
         'manual_reply': '工作人员已填写处理结果。',
         'mode_changed': '已切换处理方式。',
         'business_result': 'MES 业务处理结果。',
     }
     parts = [labels.get(kind, '通信状态已更新。')]
+    if kind == 'agv_response_received' and data.get('received_at'):
+        from datetime import datetime, timezone as utc
+        from django.utils import timezone
+        received = timezone.localtime(datetime.fromtimestamp(data['received_at'], utc.utc))
+        parts.append('AGV 接收时间：' + received.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3] + '。')
     action = data.get('action')
     if action in ACTIONS:
         parts.append(ACTIONS[action] + '。')

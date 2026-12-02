@@ -40,7 +40,7 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     event('3d', '当前帧已载入且配方匹配', '识别铆钉中心并计算相对补偿', '开始计算', event_code='vision.compute_started', **audit)
     result = match_rivets(cloud, metadata, reference, camera_image)
     matched = perf_counter()
-    robot = evaluate_robot_points(result, reference) if result['success'] else None
+    robot = evaluate_robot_points(result, reference, recipe) if result['success'] else None
     offsets = robot['offsets'] if robot and robot.get('success') else [[0, 0, 0], [0, 0, 0]]
     quality = result.get('registration') or {}
     payload = {

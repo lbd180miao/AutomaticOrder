@@ -117,6 +117,16 @@ class RackLocationRecipe(TimeStampedModel):
         related_name='rack_location_recipes',
     )
     capture_pose_name = models.CharField(max_length=128, blank=True)
+    CAPTURE_POSE_SLOT_CHOICES = (
+        (1, '料框1（左边料架）'),
+        (2, '料框2（右边料架）'),
+    )
+    capture_pose_slot = models.PositiveSmallIntegerField(
+        '机器人拍照位姿',
+        default=1,
+        choices=CAPTURE_POSE_SLOT_CHOICES,
+        help_text='选择该配方使用的手眼标定机器人拍照位姿：1=料框1（左边料架），2=料框2（右边料架）',
+    )
     
     # 手眼标定配置（外键关联）
     hand_eye_calibration = models.ForeignKey(

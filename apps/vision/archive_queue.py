@@ -53,7 +53,7 @@ def prepare(task, recipe, captured, metadata):
     from .rack_robot_points import workspace_context
     from .offline_data_views import _hand_eye_matrix, _robot_pose_matrix
     try:
-        context = workspace_context()
+        context = workspace_context(recipe)
         hand_eye = context['T_flange_camera']
         robot_pose = context['T_base_flange']
     except Exception:

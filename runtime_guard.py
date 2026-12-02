@@ -3,6 +3,8 @@
 The guardian never imports Django or camera SDKs and never retries production
 work. A native crash cannot be caught with Python's try/except in the worker.
 """
+from log_storage import log_path, LogOutput, cleanup
+import logging
 import faulthandler
 import os
 from pathlib import Path
@@ -35,18 +37,38 @@ def run_logged(main, argv):
     # Retain the descriptor for the entire process lifetime (including atexit).
     global _fault_log
     filename = 'rvc-native-crash.log' if argv[:1] == ['--rvc-service'] else 'native-crash.log'
-    _fault_log = (log_dir / filename).open('a', encoding='utf-8')
+    cleanup(log_dir)
+    _fault_log = log_path(log_dir, filename, logging.ERROR).open('a', encoding='utf-8')
     _fault_log.write(f'\n[{datetime.now().isoformat()}] pid={os.getpid()} start\n')
     _fault_log.flush()
     faulthandler.enable(file=_fault_log, all_threads=True)
+    stopped = threading.Event()
+    def maintain_logs():
+        global _fault_log
+        day = datetime.now().date()
+        while not stopped.wait(60):
+            try:
+                today = datetime.now().date()
+                if today != day:
+                    replacement = log_path(log_dir, filename, logging.ERROR).open('a', encoding='utf-8')
+                    faulthandler.enable(file=replacement, all_threads=True)
+                    old, _fault_log = _fault_log, replacement
+                    old.close()
+                    day = today
+                cleanup(log_dir, today)
+            except OSError:
+                pass
+    threading.Thread(target=maintain_logs, daemon=True, name='log-retention').start()
     try:
         return main(argv)
     except Exception:
         traceback.print_exc()
-        with (log_dir / 'startup-error.log').open('a', encoding='utf-8') as log:
+        with log_path(log_dir, 'startup-error.log', logging.ERROR).open('a', encoding='utf-8') as log:
             log.write(f'\n[{datetime.now().isoformat()}]\n')
             traceback.print_exc(file=log)
         return 1
+    finally:
+        stopped.set()
 
 
 def watch_guardian():
@@ -70,9 +92,9 @@ def supervise(argv):
             stream.reconfigure(errors='backslashreplace', line_buffering=True)
     log_dir = data_directory(argv) / 'logs'
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / 'server.log'
+    output_path = log_dir / '日期' / '级别' / 'server.log'
     env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
-    with log_path.open('a', encoding='utf-8', buffering=1) as log:
+    with LogOutput(log_dir, 'server.log') as log:
         def report(message):
             log.write(message + '\n')
             try:
@@ -80,7 +102,7 @@ def supervise(argv):
             except (OSError, UnicodeError):
                 pass
 
-        report(f'[{datetime.now().isoformat()}] Starting application; log: {log_path}')
+        report(f'[{datetime.now().isoformat()}] Starting application; log: {output_path}')
         process = subprocess.Popen(
             [sys.executable, '--web-server', *argv], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -100,7 +122,7 @@ def supervise(argv):
         finally:
             process.stdin.close()
             process.stdout.close()
-        report(f'[{datetime.now().isoformat()}] Application exited: {code} (0x{code & 0xffffffff:08X})')
+        report(f'[{datetime.now().isoformat()}] {"ERROR" if code else "INFO"} Application exited: {code} (0x{code & 0xffffffff:08X})')
         if code:
             report('程序异常退出，错误已保存到 logs。请保留日志用于排查。')
             # Batch checks must terminate; a user double-clicking the EXE gets

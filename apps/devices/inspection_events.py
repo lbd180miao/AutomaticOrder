@@ -68,6 +68,7 @@ EVENT_LABELS = {
     'mes_response': '外部电脑收到 MES 返回信息',
     'http_return': '因请求状态已更新，外部电脑向 AGV 返回状态和结果',
     'gateway_response': 'AGV 收到外部电脑返回的状态和结果',
+    'agv_response_received': '外部电脑已收到 AGV 回执：AGV 已收到响应值并保存',
     'transport_error': '因双机通信失败，请求保留并等待重试',
     'manual_reply': '因人工核对请求，外部电脑保存人工处理结果，等待 AGV 接收',
     'mode_changed': '因人工切换处理方式，后续新请求使用新模式',

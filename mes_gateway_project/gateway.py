@@ -230,6 +230,8 @@ class Gateway(CommunicationMixin):
                         db.execute('CREATE TABLE IF NOT EXISTS resolutions (task_id TEXT, resolution TEXT, note TEXT, previous_result TEXT, created REAL)')
                         audit=[dict(r) for r in db.execute('SELECT * FROM resolutions ORDER BY created DESC LIMIT 100')]
                     return reply('200 OK',{'tasks':tasks,'total':total,'page':page,'counts':counts,'audit':audit})
+                if path.startswith('/local/tasks/') and env['REQUEST_METHOD'] == 'GET':
+                    return reply('200 OK', self.communication_detail(path.rsplit('/', 1)[-1]))
                 if path == '/local/status' and env['REQUEST_METHOD'] == 'GET':
                     with self.db() as db:
                         tasks = [self.serialize(r) for r in db.execute('SELECT * FROM tasks ORDER BY created DESC LIMIT 100')]
@@ -291,6 +293,11 @@ class Gateway(CommunicationMixin):
                 result = (self.set_communication_mode(body.get('action'), body.get('mode'))
                           if path.endswith('/mode') else self.manual_reply(body))
                 return reply('200 OK', result)
+            if path == '/api/tasks/received' and env['REQUEST_METHOD'] == 'POST':
+                length = int(env.get('CONTENT_LENGTH') or 0)
+                if not 0 < length <= 1024 * 1024:
+                    raise ValueError('请求大小不合法')
+                return reply('200 OK', self.acknowledge_response(json.loads(env['wsgi.input'].read(length))))
             if path == '/api/tasks' and env['REQUEST_METHOD'] == 'POST':
                 length = int(env.get('CONTENT_LENGTH') or 0)
                 if not 0 < length <= 1024 * 1024:
@@ -324,8 +331,9 @@ def main():
     port = args.port or app.config.get('port', 8000)
     app.config['port'] = port
     (directory / 'logs').mkdir(exist_ok=True)
-    logging.basicConfig(filename=directory / 'logs' / 'gateway.log', level=logging.INFO,
-                        format='%(asctime)s %(levelname)s %(message)s', encoding='utf-8')
+    from log_storage import DailyLevelHandler
+    logging.basicConfig(handlers=[DailyLevelHandler(directory / 'logs', 'gateway.log')],
+                        level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     threading.Thread(target=app.worker, daemon=True).start()
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(f'http://127.0.0.1:{port}')).start()

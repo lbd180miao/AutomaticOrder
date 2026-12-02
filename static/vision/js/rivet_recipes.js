@@ -42,7 +42,7 @@
     const query=$('search').value.trim().toLowerCase(),open=new Set([...$('list').querySelectorAll('details[open]')].map(e=>e.dataset.id));
     const shown=recipes.filter(r=>`${r.recipe_name} ${r.rack_type}`.toLowerCase().includes(query));
     $('list').innerHTML=shown.map(r=>`<details class="rp-card ${r.enabled?'':'rp-disabled'}" data-id="${r.id}" ${open.has(String(r.id))?'open':''}>
-      <summary><strong class="rp-name">${esc(r.recipe_name)}</strong><span class="rp-layer">${r.layer_count} 层料架配方</span><span class="rp-badge">算法：${r.foam_algorithm==='rack_4'?'四层':'二/三层'}</span>${Number(r.layer_count)===4&&r.foam_algorithm!=='rack_4'?'<span class="rp-badge rp-missing">⚠ 4层建议切为四层算法</span>':''}<span class="rp-badge">泡棉：${r.foam_color==='white'?'白色':'灰色'}</span><span class="rp-badge">检测时间：${Number(r.foam_duration_seconds)||5} 秒</span><span class="rp-badge">料架号：${esc(r.rack_type||'未设置')}</span>
+      <summary><strong class="rp-name">${esc(r.recipe_name)}</strong><span class="rp-badge">拍照位姿：${Number(r.capture_pose_slot)===2?'料框2（右）':'料框1（左）'}</span><span class="rp-layer">${r.layer_count} 层料架配方</span><span class="rp-badge">算法：${r.foam_algorithm==='rack_4'?'四层':'二/三层'}</span>${Number(r.layer_count)===4&&r.foam_algorithm!=='rack_4'?'<span class="rp-badge rp-missing">⚠ 4层建议切为四层算法</span>':''}<span class="rp-badge">泡棉：${r.foam_color==='white'?'白色':'灰色'}</span><span class="rp-badge">检测时间：${Number(r.foam_duration_seconds)||5} 秒</span><span class="rp-badge">料架号：${esc(r.rack_type||'未设置')}</span>
       <span class="rp-status ${r.enabled?'enabled':''}">${r.enabled?'✔ 已启用':'✕ 已禁用'}</span><span class="rp-template ${r.rivet_template?.ready?'rp-ready':'rp-missing'}">${r.rivet_template?.ready?'模板就绪':'需示教'}</span>
       <div class="rp-actions rp-row-actions"><button type="button" data-action="edit" data-id="${r.id}">编辑配方 / 限值</button><button type="button" data-action="copy" data-id="${r.id}">增加（复制）</button><button type="button" data-action="export" data-id="${r.id}">导出 JSON</button><button type="button" data-action="delete" data-id="${r.id}">删除</button></div></summary>
       <div class="rp-body">${details(r)}<div class="rp-actions"><a class="btn btn-primary" href="${root.dataset.workbench}?recipe_id=${r.id}">进入 3D 工作台 · 示教 / 检测</a></div></div></details>`).join('')||'<div class="rp-empty">暂无匹配配方，请新增配方。</div>';
@@ -63,7 +63,7 @@
   }
   function edit(recipe=null,copy=false){
     editId=copy?null:recipe?.id;copyId=copy?recipe.id:null;$('form').reset();
-    const values={foam_algorithm:'rack_2_3',foam_color:'gray',foam_duration_seconds:5,recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,history_3d_dir:defaultHistory3d,video_2d_dir:defaultVideo2d,...recipe};
+    const values={capture_pose_slot:1,foam_algorithm:'rack_2_3',foam_color:'gray',foam_duration_seconds:5,recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,history_3d_dir:defaultHistory3d,video_2d_dir:defaultVideo2d,...recipe};
     if(!values.history_3d_dir)values.history_3d_dir=defaultHistory3d;
     if(!values.video_2d_dir)values.video_2d_dir=defaultVideo2d;
     if(copy)values.recipe_name+=' - 副本';
@@ -84,7 +84,7 @@
   };
   $('form').onsubmit=async e=>{
     e.preventDefault();const body=Object.fromEntries(new FormData($('form')));
-    for(const key of ['foam_duration_seconds','layer_count','layer_no','position_no','max_offset_x','max_offset_y','max_offset_z'])body[key]=Number(body[key]);
+    for(const key of ['capture_pose_slot','foam_duration_seconds','layer_count','layer_no','position_no','max_offset_x','max_offset_y','max_offset_z'])body[key]=Number(body[key]);
     body.history_3d_dir=String(body.history_3d_dir||'').trim();
     body.video_2d_dir=String(body.video_2d_dir||'').trim();
     if(!body.history_3d_dir||!body.video_2d_dir){note('请填写 3D 历史记录路径和 2D 视频保存路径',true);return;}

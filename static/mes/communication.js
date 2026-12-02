@@ -27,6 +27,7 @@
  const eventNames = {
   queued: 'AGV 已记录请求',
   gateway_response: 'AGV 收到返回结果',
+  agv_response_received: '外部电脑确认：AGV 已收到响应值并保存',
   transport_error: '通信异常',
   request_received: '外部电脑收到请求',
   mes_request: '开始查询 MES',
@@ -48,7 +49,8 @@
   if (!keyEvents.length) panel.append(node('p', '暂无已保存的关键时间日志。'));
   for (const event of keyEvents) {
    const error = event.kind === 'transport_error' ? '：' + (event.data?.error || '连接失败') : '';
-   panel.append(node('p', date(event.created) + ' · ' + eventNames[event.kind] + error));
+   const receipt = event.kind === 'agv_response_received' ? '；AGV 接收时间：' + date(event.data.received_at) : '';
+   panel.append(node('p', date(event.created) + ' · ' + eventNames[event.kind] + error + receipt));
   }
  }
  async function detail(task) {

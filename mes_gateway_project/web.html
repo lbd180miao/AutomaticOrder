@@ -16,7 +16,14 @@ let page=1,total=0,current=[],queryId=null,busy=false;
 const el=id=>document.getElementById(id);const tab=()=>location.hash.slice(1)||'overview';
 async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'请求失败');return d;}
 function message(t){el('feedback').textContent=t;}
-function showDetail(t){el('detail-text').textContent=JSON.stringify(t,null,2);el('detail').showModal();}
+async function showDetail(t){
+ el('detail-text').textContent='正在读取日志…';el('detail').showModal();
+ try{const d=await api('/local/tasks/'+encodeURIComponent(t.id));
+ const receipts=d.events.filter(e=>e.kind==='agv_response_received');
+ const lines=receipts.map(e=>'AGV 已收到响应值并保存\nAGV 接收时间：'+new Date(e.data.received_at*1000).toLocaleString('zh-CN')+'\n外部电脑收到确认时间：'+new Date(e.created*1000).toLocaleString('zh-CN')+'\n响应值：'+JSON.stringify(e.data.result,null,2));
+ el('detail-text').textContent=(lines.length?lines.join('\n\n'):'尚未收到 AGV 接收确认')+'\n\n'+JSON.stringify(d.task,null,2);
+ }catch(e){el('detail-text').textContent='日志读取失败：'+e.message;}
+}
 async function refresh(){if(busy)return;busy=true;try{const t=tab();el('query-panel').classList.toggle('hidden',t!=='query');el('settings-panel').classList.toggle('hidden',t!=='settings');el('records-panel').classList.toggle('hidden',['settings','audit'].includes(t));el('audit-panel').classList.toggle('hidden',t!=='audit');el('section-title').textContent=labels[t]||'接口记录';for(const b of el('tabs').children)b.classList.toggle('active',b.dataset.tab===t);
  const p=new URLSearchParams({page,q:el('keyword').value,state:el('state').value});if(t==='bindings')p.set('action','UPLOAD_PRODUCT_BARCODE');if(t==='seals')p.set('action','UPLOAD_BOXING_RESULT');if(t==='query')p.set('action','GET_RACK_RECIPE');if(t==='pending'&&!p.get('state'))p.set('state','attention');
  const d=await api('/local/records?'+p);current=d.tasks;total=d.total;const c=d.counts;el('total').textContent=Object.values(c).reduce((a,b)=>a+b,0);el('success').textContent=c.succeeded||0;el('pending').textContent=(c.accepted||0)+(c.running||0);el('failed').textContent=(c.failed||0)+(c.unknown||0);el('pagination').textContent=`第 ${page} 页 · ${total} 条`;

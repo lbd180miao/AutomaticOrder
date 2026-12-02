@@ -247,7 +247,7 @@ def recompute_robot_deviation(request):
         if not reference:
             raise ValueError('配方尚未保存标准模板，请先在工作台执行「保存为标准模板」')
 
-        context = workspace_context()
+        context = workspace_context(recipe)
         robot_result = robot_point_difference(stored_result, reference, context)
 
         fmt3 = lambda v: round(float(v), 3) if isinstance(v, (int, float)) else None
@@ -354,7 +354,7 @@ def cloud_match(request):
             else:
                 reference = build_template(package['cloud'], config, package['metadata'], image)
             try:
-                reference['measurement']['robot_transform_context'] = workspace_context()
+                reference['measurement']['robot_transform_context'] = workspace_context(recipe)
             except ValueError:
                 pass
             with transaction.atomic():
@@ -410,7 +410,7 @@ def cloud_match(request):
                 'is_success': payload['is_success'], 'failure_reason': payload['error_message'],
                 'error_message': payload['error_message'], 'error_code': payload['error_code'],
                 'result_id': payload['result_id'], 'task_id': payload['task_id']})
-        robot = evaluate_robot_points(result, reference) if result['success'] else None
+        robot = evaluate_robot_points(result, reference, recipe) if result['success'] else None
         # Experimental results stay separate from legacy edge-result history.
         return JsonResponse({'success': True, 'result': result,
             'reference': {'measurement': reference['measurement']}, 'robot_result': robot,

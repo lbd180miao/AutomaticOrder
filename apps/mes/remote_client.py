@@ -46,6 +46,8 @@ def database():
                     kind TEXT, data TEXT, created REAL)''')
                 connection.execute('CREATE INDEX IF NOT EXISTS communication_task_idx ON communication_events(task_id)')
                 connection.execute('CREATE TABLE IF NOT EXISTS task_traces (task_id TEXT PRIMARY KEY, trace_id TEXT NOT NULL)')
+                connection.execute('''CREATE TABLE IF NOT EXISTS response_receipts (
+                    task_id TEXT PRIMARY KEY, body TEXT NOT NULL)''')
                 connection.commit()
                 _schema_initialized_paths.add(path_key)
     try:
@@ -169,6 +171,7 @@ def deliver_once():
                     continue
                 response.raise_for_status()
                 body = response.json()
+                received_at = time.time()
                 if body.get('id') != task['id'] or body.get('state') not in {
                     'accepted', 'waiting_manual', 'running', 'succeeded', 'failed', 'unknown'}:
                     raise ValueError('网关响应格式不正确')
@@ -177,6 +180,11 @@ def deliver_once():
                         log_event(db, task['id'], 'gateway_response', body)
                     db.execute('UPDATE tasks SET state=?,result=?,error=?,updated=? WHERE id=?',
                         (body['state'], json.dumps(body.get('result', {}), ensure_ascii=False), '', time.time(), task['id']))
+                    if body['state'] in {'succeeded', 'failed', 'unknown'}:
+                        receipt = {'id': task['id'], 'state': body['state'],
+                                   'result': body.get('result', {}), 'received_at': received_at}
+                        db.execute('INSERT OR IGNORE INTO response_receipts VALUES (?,?)',
+                                   (task['id'], json.dumps(receipt, ensure_ascii=False)))
                 if body['state'] in {'succeeded', 'failed', 'unknown'}:
                     try:
                         reconcile(task['id'])
@@ -187,6 +195,23 @@ def deliver_once():
                     if task['error'] != str(exc):
                         log_event(db, task['id'], 'transport_error', {'error': str(exc)})
                     db.execute('UPDATE tasks SET error=?,updated=? WHERE id=?', (str(exc), time.time(), task['id']))
+                break
+        # Receipts are committed with the result and retried independently, even
+        # after the task is terminal or the AGV process has restarted.
+        with database() as db:
+            receipts = db.execute('SELECT * FROM response_receipts LIMIT 50').fetchall()
+        for receipt in receipts:
+            try:
+                response = session.post(cfg['gateway_url'].rstrip('/') + '/api/tasks/received',
+                                        json=json.loads(receipt['body']), timeout=(3, 5))
+                response.raise_for_status()
+                answer = response.json()
+                if answer.get('success') is not True or answer.get('id') != receipt['task_id']:
+                    raise ValueError('接收确认响应格式不正确')
+                with database() as db:
+                    db.execute('DELETE FROM response_receipts WHERE task_id=?', (receipt['task_id'],))
+            except Exception:
+                logging.getLogger(__name__).warning('AGV 接收回执发送失败，将自动重试 task=%s', receipt['task_id'])
                 break
 
 

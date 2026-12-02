@@ -10,4 +10,4 @@ def validate_automatic_recipe(recipe):
     if not 1 <= recipe.layer_no <= recipe.layer_count:
         raise ValueError('检测层号超出配方层数')
     reference = recipe.roi_config['cloud_center_reference']
-    robot_point_difference(reference['measurement'], reference, workspace_context())
+    robot_point_difference(reference['measurement'], reference, workspace_context(recipe))

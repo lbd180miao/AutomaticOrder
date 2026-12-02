@@ -464,7 +464,7 @@ class OfflineDataPackageService:
     @staticmethod
     def _recipe_metadata(recipe) -> Dict[str, Any]:
         fields = (
-            "recipe_name", "position_no", "rack_side", "standard_x", "standard_y", "standard_z",
+            "capture_pose_slot", "recipe_name", "position_no", "rack_side", "standard_x", "standard_y", "standard_z",
             "max_offset_x", "max_offset_y", "max_offset_z", "confidence_threshold",
         )
         data = {"recipe_id": getattr(recipe, "id", None)}

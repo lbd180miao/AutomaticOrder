@@ -306,6 +306,11 @@ LOGGING = {
         },
     },
     'handlers': {
+        'daily': {
+            'class': 'log_storage.DailyLevelHandler',
+            'root': DATA_DIR / 'logs',
+            'formatter': 'verbose',
+        },
         'console': {
             'class': 'logging.StreamHandler',
             'formatter': 'verbose',
@@ -313,18 +318,18 @@ LOGGING = {
     },
     'loggers': {
         'apps.mes': {
-            'handlers': ['console'],
-            'level': 'WARNING',
+            'handlers': ['console', 'daily'],
+            'level': 'INFO',
             'propagate': False,
         },
         'django': {
-            'handlers': ['console'],
+            'handlers': ['console', 'daily'],
             'level': 'INFO',
             'propagate': False,
         },
     },
     'root': {
-        'handlers': ['console'],
-        'level': 'WARNING',
+        'handlers': ['console', 'daily'],
+        'level': 'INFO',
     },
 }

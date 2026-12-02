@@ -149,6 +149,8 @@
         <span class="he-pill" id="robotPoseBadge">等待记录</span>
       </div>
       <div class="he-card-body">
+        <label for="robotPoseSlot">机器人拍照位姿</label>
+        <select id="robotPoseSlot" class="he-button"><option value="1">料框1（左边料架 / 轨迹1）</option><option value="2">料框2（右边料架 / 轨迹2）</option></select>
         <details class="he-import">
           <summary>粘贴导入机器人位姿</summary>
           <label for="robotPoseImportText">依次粘贴 X, Y, Z, RX, RY, RZ；位置单位 mm，角度单位 °，沿用当前 ZYX 欧拉角转换。</label>
@@ -200,6 +202,7 @@
 </div>
 
 {% if active_calibration %}{{ active_calibration.T_flange_camera|json_script:"activeCalibrationMatrix" }}{% endif %}
+{% if active_capture_pose_2 %}{{ active_capture_pose_2|json_script:"activeCapturePoseMatrix2" }}{% endif %}
 {% if active_capture_pose_matrix %}{{ active_capture_pose_matrix|json_script:"activeCapturePoseMatrix" }}{% endif %}
 
 <script src="{% static 'vision/js/rack_result_tables.js' %}?v=rivet-display-15"></script>
@@ -213,7 +216,7 @@
     compute: "{% url 'vision:compute_delta' %}",
     updateCalibration: "{% url 'vision:update_calibration' 0 %}"
   };
-  const state = {records:[],selectedId:null,handEyeMatrix:identity.map(r=>[...r]),robotPoseMatrix:identity.map(r=>[...r]),calibrationId:null};
+  const state = {poseSlot:1,savedPoses:{},records:[],selectedId:null,handEyeMatrix:identity.map(r=>[...r]),robotPoseMatrix:identity.map(r=>[...r]),calibrationId:null};
   const $ = id => document.getElementById(id);
   const csrf = () => document.querySelector('[name=csrfmiddlewaretoken]').value;
   const cloneMatrix = matrix => matrix.map(row => row.map(Number));
@@ -259,6 +262,7 @@
 
   function beginMatrixEdit(kind){
     const handEye=kind==='handEye',matrix=handEye?state.handEyeMatrix:state.robotPoseMatrix;
+    if(!handEye)$('robotPoseSlot').disabled=true;
     renderMatrix(handEye?'handEyeMatrix':'robotPoseMatrix',matrix,true);
     $(handEye?'editHandEyeButton':'editRobotPoseButton').disabled=true;
     $(handEye?'saveHandEyeButton':'saveRobotPoseButton').disabled=false;
@@ -284,6 +288,7 @@
         poseToMatrix(Object.fromEntries(keys.map((key,index)=>[key,values[index]])));
       if(handEye&&matrix[3].some((value,index)=>Math.abs(value-[0,0,0,1][index])>1e-8))throw new Error('手眼矩阵最后一行必须为 0, 0, 0, 1。');
       // Draft only: preserve the saved state until the existing save action succeeds.
+      if(!handEye)$('robotPoseSlot').disabled=true;
       renderMatrix(kind+'Matrix',matrix,true);
       $(handEye?'editHandEyeButton':'editRobotPoseButton').disabled=true;
       $(handEye?'saveHandEyeButton':'saveRobotPoseButton').disabled=false;
@@ -296,12 +301,12 @@
   async function saveMatrix(kind){
     if(!Number.isInteger(state.calibrationId)||state.calibrationId<=0)throw new Error('没有当前激活的手眼标定，无法保存矩阵');
     const handEye=kind==='handEye',containerId=handEye?'handEyeMatrix':'robotPoseMatrix';
-    const matrix=readEditedMatrix(containerId),payload=handEye?{T_flange_camera:{matrix}}:{T_base_flange:{matrix}};
+    const matrix=readEditedMatrix(containerId),payload=handEye?{T_flange_camera:{matrix}}:{['T_base_flange_'+state.poseSlot]:{matrix}};
     const saveButton=$(handEye?'saveHandEyeButton':'saveRobotPoseButton');saveButton.disabled=true;
     try{
       await requestJson(endpoints.updateCalibration.replace('/0/',`/${state.calibrationId}/`),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(handEye){state.handEyeMatrix=matrix;$('handEyeBadge').textContent='已保存';$('handEyeBadge').className='he-pill ok';$('handEyeNote').textContent='手眼标定矩阵已保存到当前激活配置。';}
-      else{state.robotPoseMatrix=matrix;$('robotPoseBadge').textContent='已保存';$('robotPoseBadge').className='he-pill ok';$('robotPoseNote').textContent='拍照位姿矩阵已保存为当前激活配置的默认值。';}
+      else{state.savedPoses[state.poseSlot]=matrix;$('robotPoseSlot').disabled=false;state.robotPoseMatrix=matrix;$('robotPoseBadge').textContent='已保存';$('robotPoseBadge').className='he-pill ok';$('robotPoseNote').textContent='当前料框的拍照位姿已保存；对应配方将在检测时使用。';}
       renderMatrix(containerId,matrix);
       $(handEye?'editHandEyeButton':'editRobotPoseButton').disabled=false;
     }catch(error){saveButton.disabled=false;throw error;}
@@ -399,6 +404,17 @@
     const active=$('activeCalibrationMatrix'),activePose=$('activeCapturePoseMatrix'),activeId=$('handEyeRecordPage').dataset.activeCalibrationId;
     if(active&&activeId){try{state.handEyeMatrix=matrixFrom(JSON.parse(active.textContent));state.calibrationId=Number(activeId);renderMatrix('handEyeMatrix',state.handEyeMatrix);$('handEyeBadge').textContent='当前激活';$('handEyeBadge').className='he-pill ok';}catch(error){$('handEyeNote').textContent=error.message;}}
     if(activePose){try{state.robotPoseMatrix=matrixFrom(JSON.parse(activePose.textContent));renderMatrix('robotPoseMatrix',state.robotPoseMatrix);$('robotPoseBadge').textContent='已保存默认值';$('robotPoseBadge').className='he-pill ok';}catch(error){$('robotPoseNote').textContent=error.message;}}
+    if(activePose)state.savedPoses[1]=matrixFrom(JSON.parse(activePose.textContent));
+    const pose2=$('activeCapturePoseMatrix2');
+    if(pose2)state.savedPoses[2]=matrixFrom(JSON.parse(pose2.textContent));
+    $('robotPoseSlot').addEventListener('change',()=>{
+      state.poseSlot=Number($('robotPoseSlot').value);
+      state.robotPoseMatrix=state.savedPoses[state.poseSlot]||cloneMatrix(identity);
+      renderMatrix('robotPoseMatrix',state.robotPoseMatrix);
+      $('robotPoseImportText').value='';$('robotPoseImportStatus').textContent='';
+      $('robotPoseBadge').textContent=state.savedPoses[state.poseSlot]?'已保存':'未配置';
+      $('robotPoseNote').textContent=`当前编辑料框${state.poseSlot}拍照位姿；单位 mm / °。`;
+    });
     $('editHandEyeButton').addEventListener('click',()=>beginMatrixEdit('handEye'));$('saveHandEyeButton').addEventListener('click',handle(()=>saveMatrix('handEye')));
     $('editRobotPoseButton').addEventListener('click',()=>beginMatrixEdit('robotPose'));$('saveRobotPoseButton').addEventListener('click',handle(()=>saveMatrix('robotPose')));
     $('importHandEyeButton').addEventListener('click',()=>importMatrix('handEye'));

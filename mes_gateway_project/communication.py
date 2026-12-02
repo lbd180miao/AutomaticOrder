@@ -3,6 +3,7 @@ import json
 import time
 import uuid
 import hashlib
+import math
 
 BUSINESS_ACTIONS = ('GET_RACK_RECIPE', 'UPLOAD_PRODUCT_BARCODE', 'UPLOAD_BOXING_RESULT')
 
@@ -28,6 +29,24 @@ def event(db, task_id, direction, kind, data, *, once=False):
 
 
 class CommunicationMixin:
+    def acknowledge_response(self, body):
+        task_id = str(uuid.UUID(body['id']))
+        received_at = body.get('received_at')
+        if (type(received_at) not in (int, float) or not math.isfinite(received_at)
+                or received_at <= 0):
+            raise ValueError('AGV 接收时间无效')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            sent = db.execute("SELECT data FROM communication_events WHERE task_id=? AND kind='http_return'",
+                              (task_id,)).fetchall()
+            if not any(json.loads(row['data']).get('state') == body.get('state') and
+                       json.loads(row['data']).get('result') == body.get('result') for row in sent):
+                raise ValueError('接收确认与已返回的响应不一致')
+            event(db, task_id, 'AGV → 外部电脑', 'agv_response_received',
+                  {'state': body['state'], 'result': body['result'], 'received_at': received_at,
+                   'message': 'AGV 已收到响应值并保存'}, once=True)
+        return {'success': True, 'id': task_id}
+
     def communication_events_since(self, after=0):
         after = max(0, int(after))
         with self.db() as db:

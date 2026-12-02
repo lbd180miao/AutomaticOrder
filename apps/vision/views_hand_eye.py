@@ -56,18 +56,21 @@ def hand_eye_page(request):
     
     # 获取历史记录
     history_list = HandEyeCalibration.objects.all().order_by('-created_at')[:20]
-    active_capture_pose_matrix = None
+    active_capture_pose_1 = None
+    active_capture_pose_2 = None
     if active_calibration:
-        active_capture_pose_matrix = (
-            (active_calibration.calibration_params or {}).get('T_base_flange')
-        )
-    
+        params = active_calibration.calibration_params or {}
+        active_capture_pose_1 = params.get('T_base_flange_1') or params.get('T_base_flange')
+        active_capture_pose_2 = params.get('T_base_flange_2')
+
     return render(request, 'vision/hand_eye_calibration.html', {
         'active_calibration': active_calibration,
         'robots': robots,
         'cameras': cameras,
         'history_list': history_list,
-        'active_capture_pose_matrix': active_capture_pose_matrix,
+        'active_capture_pose_matrix': active_capture_pose_1,
+        'active_capture_pose_1': active_capture_pose_1,
+        'active_capture_pose_2': active_capture_pose_2,
     })
 
 
@@ -215,19 +218,47 @@ def update_calibration(request, calibration_id):
             matrix = transform_service.parse_matrix_from_json(data['T_flange_camera'])
             _validate_homogeneous_matrix(matrix, 'T_flange_camera')
             calibration.T_flange_camera = {'matrix': matrix.tolist()}
-        if 'T_base_flange' in data:
-            matrix = transform_service.parse_matrix_from_json(data['T_base_flange'])
-            _validate_homogeneous_matrix(matrix, 'T_base_flange')
-            calibration_params = dict(calibration.calibration_params or {})
-            calibration_params['T_base_flange'] = {'matrix': matrix.tolist()}
+
+        calibration_params = dict(calibration.calibration_params or {})
+        params_changed = False
+
+        if 'T_base_flange_1' in data:
+            matrix_1, pose6d_1 = _parse_pose_matrix_payload(data['T_base_flange_1'], 'T_base_flange_1')
+            calibration_params['T_base_flange_1'] = matrix_1
+            calibration_params['robot_pose6d_1'] = pose6d_1
+            calibration_params['T_base_flange'] = matrix_1
+            calibration_params['robot_pose6d'] = pose6d_1
+            params_changed = True
+        elif 'T_base_flange' in data:
+            matrix_1, pose6d_1 = _parse_pose_matrix_payload(data['T_base_flange'], 'T_base_flange')
+            calibration_params['T_base_flange'] = matrix_1
+            calibration_params['T_base_flange_1'] = matrix_1
+            calibration_params['robot_pose6d'] = pose6d_1
+            calibration_params['robot_pose6d_1'] = pose6d_1
+            params_changed = True
+
+        if 'T_base_flange_2' in data:
+            matrix_2, pose6d_2 = _parse_pose_matrix_payload(data['T_base_flange_2'], 'T_base_flange_2')
+            calibration_params['T_base_flange_2'] = matrix_2
+            calibration_params['robot_pose6d_2'] = pose6d_2
+            params_changed = True
+
+        if params_changed:
+            calibration_params.setdefault('units', {'translation': 'mm', 'rotation': 'deg'})
             calibration.calibration_params = calibration_params
-        
+
         calibration.save()
-        
+
+        saved_params = calibration.calibration_params or {}
+        saved_pose_1 = saved_params.get('T_base_flange_1') or saved_params.get('T_base_flange')
         return api_response(data={
             'message': '矩阵保存成功',
             'T_flange_camera': calibration.T_flange_camera,
-            'T_base_flange': (calibration.calibration_params or {}).get('T_base_flange'),
+            'T_base_flange': saved_pose_1,
+            'T_base_flange_1': saved_pose_1,
+            'T_base_flange_2': saved_params.get('T_base_flange_2'),
+            'robot_pose6d_1': saved_params.get('robot_pose6d_1') or saved_params.get('robot_pose6d'),
+            'robot_pose6d_2': saved_params.get('robot_pose6d_2'),
         })
     
     except (json.JSONDecodeError, ValueError) as e:
@@ -687,6 +718,17 @@ def _parse_six_dof(value, field_name):
     if not np.isfinite(list(parsed.values())).all():
         raise ValueError(f'{field_name} 的所有字段都必须是有限数值')
     return parsed
+
+
+def _parse_pose_matrix_payload(raw_value, field_name):
+    """解析并校验机器人拍照位姿（4×4 矩阵或 6DOF 字典），返回 (matrix_dict, pose6d_list)。"""
+    if isinstance(raw_value, dict) and 'matrix' not in raw_value:
+        raw_value = _parse_six_dof(raw_value, field_name)
+    matrix = transform_service.parse_matrix_from_json(raw_value)
+    _validate_homogeneous_matrix(matrix, field_name)
+    pose = transform_service.matrix_to_pose(matrix)
+    pose6d = [round(pose[k], 6) for k in ('x', 'y', 'z', 'rx', 'ry', 'rz')]
+    return {'matrix': matrix.tolist()}, pose6d
 
 
 def _validate_homogeneous_matrix(matrix, field_name):

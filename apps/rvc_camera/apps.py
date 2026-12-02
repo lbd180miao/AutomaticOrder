@@ -153,15 +153,14 @@ def _ensure_rvc_service(cfg):
         kwargs = {}
         if sys.platform == 'win32':
             kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
-        # 直接落盘，避免 PIPE 无人读取导致相机进程阻塞。
-        with (log_dir / 'rvc-service.log').open('ab', buffering=0) as output:
-            from datetime import datetime
-            output.write(f"\n[{datetime.now().isoformat()}] Starting RVC service on port {port}\n".encode())
-            _rvc_proc = subprocess.Popen(
-                cmd, cwd=str(root), env=env, stdout=output,
-                stderr=subprocess.STDOUT, stdin=subprocess.PIPE, **kwargs,
-            )
-        logger.info("RVC 相机服务进程已启动 PID=%s（不代表相机已连接），日志：%s", _rvc_proc.pid, log_dir / 'rvc-service.log')
+        from log_storage import capture_output
+        _rvc_proc = subprocess.Popen(
+            cmd, cwd=str(root), env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, stdin=subprocess.PIPE, **kwargs,
+        )
+        capture_output(_rvc_proc, log_dir, 'rvc-service.log')
+        logger.info("RVC 相机服务进程已启动 PID=%s（不代表相机已连接）", _rvc_proc.pid)
+
 
 
 def _supervise_rvc_service(cfg):

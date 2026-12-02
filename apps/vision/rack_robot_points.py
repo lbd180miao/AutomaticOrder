@@ -5,21 +5,31 @@ from .coordinate_transform import CoordinateTransformService
 from .models_hand_eye import HandEyeCalibration
 
 
-def workspace_context():
+def validate_capture_pose_slot(value):
+    if isinstance(value, bool) or str(value) not in ('1', '2'):
+        raise ValueError('机器人拍照位姿只能选择料框1或料框2')
+    return int(value)
+
+
+def workspace_context(recipe=None):
     from .views_hand_eye import _validate_homogeneous_matrix
     calibration = HandEyeCalibration.objects.filter(is_active=True).first()
     if calibration is None:
         raise ValueError('请在手眼标定页面激活标定配置')
-    pose = (calibration.calibration_params or {}).get('T_base_flange')
+    slot = validate_capture_pose_slot(getattr(recipe, 'capture_pose_slot', 1))
+    params = calibration.calibration_params or {}
+    pose = params.get(f'T_base_flange_{slot}')
+    if slot == 1 and not pose:
+        pose = params.get('T_base_flange')
     if not pose:
-        raise ValueError('请在手眼标定页面保存拍照机器人姿态')
+        raise ValueError(f'请在手眼标定页面保存料框{slot}拍照机器人姿态')
     matrices = {}
     for key, value in [('T_flange_camera', calibration.T_flange_camera), ('T_base_flange', pose)]:
         matrix = CoordinateTransformService.parse_matrix_from_json(value)
         _validate_homogeneous_matrix(matrix, key)
         matrices[key] = matrix.tolist()
     return {**matrices, 'calibration_id': calibration.pk, 'calibration_name': calibration.name,
-            'pose_source': 'hand_eye_workspace_saved_pose'}
+            'capture_pose_slot': slot, 'pose_source': 'hand_eye_workspace_saved_pose'}
 
 
 def robot_point_difference(current, reference, context):
@@ -52,6 +62,8 @@ def robot_point_difference(current, reference, context):
     standard = (reference or {}).get('measurement')
     previous = (standard or {}).get('robot_transform_context')
     # Existing camera templates have no robot pose: show the explicit same-pose assumption.
+    if previous and 'capture_pose_slot' in previous and previous['capture_pose_slot'] != context.get('capture_pose_slot', 1):
+        raise ValueError('标准模板的拍照料框与当前配方不一致，请在对应料框重新示教标准模板')
     reference_context = previous or context
     if previous and not np.allclose(previous['T_flange_camera'], context['T_flange_camera'], atol=1e-8):
         raise ValueError('手眼矩阵与模板保存时不同，请重新示教标准模板')
@@ -64,9 +76,9 @@ def robot_point_difference(current, reference, context):
             'same_pose_assumed': previous is None, 'plc_publish_allowed': False}
 
 
-def evaluate_robot_points(current, reference):
+def evaluate_robot_points(current, reference, recipe=None):
     try:
-        context = workspace_context()
+        context = workspace_context(recipe)
         if current.get('success'):
             current['robot_transform_context'] = context
         return robot_point_difference(current, reference, context)

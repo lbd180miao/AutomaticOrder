@@ -1,7 +1,7 @@
 """Server-owned PLC polling; never starts during migrations or packaging."""
 import atexit
 import logging
-from logging.handlers import RotatingFileHandler
+from log_storage import DailyLevelHandler
 import threading
 import time
 import uuid
@@ -293,7 +293,7 @@ def _start_thread_locked():
     log_path = Path(settings.DATA_DIR) / 'logs' / 'plc-listener.log'
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if not logger.handlers:
-        handler = RotatingFileHandler(log_path, maxBytes=5_000_000, backupCount=3, encoding='utf-8')
+        handler = DailyLevelHandler(log_path.parent, log_path.name)
         handler.setFormatter(logging.Formatter('[%(asctime)s] %(levelname)s %(message)s'))
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
