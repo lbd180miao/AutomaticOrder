@@ -76,11 +76,11 @@
           ${index === 0 ? `<section class="plc-listener-records"><div class="plc-listener-heading"><h3>PLC 监听记录</h3><button type="button" id="plc-debug-toggle" class="plc-debug-toggle" aria-pressed="false" disabled>调试监听：读取中</button></div><p id="plc-debug-note" role="status">正常 PLC 逻辑</p>
           <p class="plc-log-state"></p>
           <div id="plc-input-status"></div>
-          <p class="device-note">十项监听：三路条码、七路触发/工作信号（含 68.4 2D 泡棉触发）。扫码完成 22.0 上升沿读取产品条码，允许重复码再次扫码绑定；料箱工作中触发对应产品绑定，封箱触发上传对应料框。输入由 PLC 自行复位。</p>
+          <p class="device-note">十项监听：三路条码、五路触发信号（含 68.4 2D 泡棉触发）与两路料箱工作状态位（68.7/69.0）。料箱 1/2 工作中只要为 true 即执行对应料箱流程与步骤；扫码完成 22.0 上升沿读取产品条码并绑定到当前工作料框，封箱触发上传对应料框。触发输入由 PLC 自行复位。</p>
           <p class="device-note">回写两组 XYZ：72/76/80/84/88/92，料架种类1/2：98/100，以及泡棉检测结果：96.1。两个料架共用 XYZ；泡棉由 68.4 上升沿触发，按配方检测时间（默认 5 秒）录制后检测。</p>
           <h4>最近记录</h4><div id="plc-log-rows">正在加载…</div>
           <details class="plc-diagnostics"><summary>诊断详情</summary>
-          <p>DB2 · 记录保留 48 小时。六个 Bool 启动或重连先读取基线，仅实际 False→True（0→1）触发。扫码完成 22.0 上升沿后读取并锁定 0.0 的 String[20] 产品条码；即使条码相同，每次新扫码也允许重新绑定并上传 MES。对应料箱工作中上升沿决定绑定料框，没有新扫码时不重复上传。空码/NoRead 扫码需重新触发；两路料框码仍按有效值变化查询 MES。</p>
+          <p>DB2 · 记录保留 48 小时。触发位（扫码完成 22.0、3D 68.3、2D 68.4、封箱 68.5/68.6）启动或重连先读取基线，仅实际 False→True（0→1）触发；料箱 1/2 工作中（68.7/69.0）为状态位，只要为 true 即执行对应料箱的绑定与 3D/2D 配方选择，无需每次复位再触发，两路同时为 true 时报冲突。扫码完成 22.0 上升沿读取并锁定 0.0 的 String[20] 产品条码（允许同码重扫）；空码/NoRead 扫码需重新触发；两路料框码按有效值变化查询 MES。</p>
           <pre id="plc-connection-logs"></pre></details></section>` : ''}
           ${index === 3 ? '<p class="device-note"><a href="{% url 'mes:communication' %}?configure=1">修改通信配置</a></p>' : ''}
           ${index === 2 ? '<p class="device-note">2D 相机在线仅表示设备可发现，不代表采集已验证。</p>' : ''}

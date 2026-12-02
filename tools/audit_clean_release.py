@@ -3,7 +3,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
-from packaging_resources import is_visual_data, UI_ASSET_PATHS, RIVET_ASSET
+from packaging_resources import is_visual_data, UI_ASSET_PATHS, RIVET_ASSET, FOAM_TEMPLATE_PATHS
 
 root = Path(__file__).resolve().parents[1]
 release = Path(sys.argv[1]).resolve()
@@ -19,7 +19,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
     manifest = json.loads((folder / 'resource-manifest.json').read_text(encoding='utf-8'))
     allowed = {entry['path'] for entry in manifest['files']}
     expected_assets = set(UI_ASSET_PATHS) | {RIVET_ASSET} | {
-        'media/vision/foam_stream_templates/pic2/' + name for name in ('profile.json','far.png','near.png')}
+        'media/' + name for name in FOAM_TEMPLATE_PATHS}
     assert allowed == expected_assets, 'Resource manifest differs from current runtime allowlist'
     assert not (folder / 'media/standard_masks').exists(), 'Retired foam assets must not ship'
     assert {p.relative_to(folder / '2d_SDK').suffix.lower() for p in (folder / '2d_SDK').rglob('*') if p.is_file()} <= {'.mfs'}, 'Unexpected 2D SDK resources'

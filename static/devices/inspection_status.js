@@ -59,13 +59,13 @@
     panel.querySelectorAll('[data-point]').forEach(cell => {
       const value = inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
       const isWorking = cell.dataset.point.startsWith('rack_working');
-      const isScanComplete = ['scan_complete', 'foam_trigger'].includes(cell.dataset.point);
+      const isTrigger = ['scan_complete', 'position_trigger', 'boxing_trigger', 'boxing_trigger_2'].includes(cell.dataset.point);
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';
       const inactive = value === false || value === 0 || value === '0' || value === 'False' || value === 'false';
       cell.textContent = value == null || value === '' ? '—'
-        : isScanComplete ? (active ? 'TRUE · 高电平' : inactive ? 'FALSE · 等待上升沿' : '未知')
+        : isTrigger ? (active ? 'TRUE · 高电平' : inactive ? 'FALSE · 等待上升沿' : '未知')
         : isWorking ? (active ? '是' : inactive ? '否' : '未知') : String(value);
-      cell.classList.toggle('is-working', (isWorking || isScanComplete) && active);
+      cell.classList.toggle('is-working', (isWorking || isTrigger) && active);
     });
   }
   async function poll() {

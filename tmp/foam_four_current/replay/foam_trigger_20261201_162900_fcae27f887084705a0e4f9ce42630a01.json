@@ -1,0 +1,972 @@
+{
+  "summary": {
+    "video": "foam_trigger_20261201_162900_fcae27f887084705a0e4f9ce42630a01.avi",
+    "frames": 24,
+    "teaching_clip": true,
+    "window_state": "NORMAL",
+    "single_frame_states": {
+      "NORMAL": 3,
+      "UNKNOWN": 21
+    },
+    "frame_states": {
+      "UNKNOWN": 23,
+      "NORMAL": 1
+    },
+    "registered_frames": 3,
+    "first_ng": {},
+    "defects": {
+      "left": null,
+      "right": null
+    },
+    "mean_algorithm_ms": 495.38,
+    "timestamps_source": "sidecar",
+    "window": {
+      "frames": 24,
+      "unknown_frames": 23,
+      "last_frame_state": "UNKNOWN",
+      "evidence_frame_id": 2,
+      "policy": "confirmed_ng_then_unresolved_ng_then_confirmed_normal"
+    }
+  },
+  "frames": [
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 1,
+          "ng_latched": false,
+          "reason": "符合四层半倾倒正常形态",
+          "defect_type": null,
+          "status": "PRESENT",
+          "slot_height_ratio": 0.1534,
+          "dark_gap_ratio": 0.2447,
+          "material_contrast": 51.69,
+          "changed_ratio": 0.0,
+          "upper_loss_ratio": 0.0,
+          "lower_retained_ratio": 1.0,
+          "body_ratio": 1.0,
+          "polygon": [
+            [
+              0.09,
+              0.57
+            ],
+            [
+              0.36,
+              0.57
+            ],
+            [
+              0.36,
+              0.79
+            ],
+            [
+              0.09,
+              0.79
+            ]
+          ]
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 1,
+          "ng_latched": false,
+          "reason": "符合四层半倾倒正常形态",
+          "defect_type": null,
+          "status": "PRESENT",
+          "slot_height_ratio": 0.0,
+          "dark_gap_ratio": 0.0,
+          "material_contrast": 10.39,
+          "changed_ratio": 0.0,
+          "upper_loss_ratio": 0.0,
+          "lower_retained_ratio": 1.0,
+          "body_ratio": 1.0,
+          "polygon": [
+            [
+              0.76,
+              0.57
+            ],
+            [
+              0.95,
+              0.57
+            ],
+            [
+              0.95,
+              0.77
+            ],
+            [
+              0.76,
+              0.77
+            ]
+          ]
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": true,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 0,
+      "timestamp": 0.125,
+      "registration": {
+        "inliers": 1029,
+        "scale": 1.0,
+        "angle": 0.0,
+        "status": "REGISTERED",
+        "view": "normal_02"
+      },
+      "elapsed_ms": 517.44
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 2,
+          "ng_latched": false,
+          "reason": "符合四层半倾倒正常形态",
+          "defect_type": null,
+          "status": "PRESENT",
+          "slot_height_ratio": 0.1648,
+          "dark_gap_ratio": 0.2878,
+          "material_contrast": 54.43,
+          "changed_ratio": 0.0014,
+          "upper_loss_ratio": 0.0,
+          "lower_retained_ratio": 0.997,
+          "body_ratio": 1.0,
+          "polygon": [
+            [
+              0.09679381052652995,
+              0.5711469650268555
+            ],
+            [
+              0.3638291931152344,
+              0.5702470016479492
+            ],
+            [
+              0.3641551208496094,
+              0.7878314208984375
+            ],
+            [
+              0.09711972554524739,
+              0.7887313842773438
+            ]
+          ]
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 2,
+          "ng_latched": false,
+          "reason": "符合四层半倾倒正常形态",
+          "defect_type": null,
+          "status": "PRESENT",
+          "slot_height_ratio": 0.0,
+          "dark_gap_ratio": 0.0,
+          "material_contrast": 10.39,
+          "changed_ratio": 0.0,
+          "upper_loss_ratio": 0.0,
+          "lower_retained_ratio": 1.0,
+          "body_ratio": 1.0,
+          "polygon": [
+            [
+              0.7594372049967448,
+              0.5689137268066407
+            ],
+            [
+              0.9473508707682292,
+              0.5682804489135742
+            ],
+            [
+              0.9476470947265625,
+              0.7660844421386719
+            ],
+            [
+              0.7597334798177083,
+              0.7667177581787109
+            ]
+          ]
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": true,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 1,
+      "timestamp": 0.3120000000017171,
+      "registration": {
+        "inliers": 399,
+        "scale": 0.9890224389207998,
+        "angle": -0.12873115610792987,
+        "status": "REGISTERED",
+        "view": "normal_02"
+      },
+      "elapsed_ms": 568.53
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "符合四层半倾倒正常形态",
+          "defect_type": null,
+          "status": "PRESENT",
+          "slot_height_ratio": 0.2614,
+          "dark_gap_ratio": 0.3363,
+          "material_contrast": 58.52,
+          "changed_ratio": 0.0073,
+          "upper_loss_ratio": 0.0,
+          "lower_retained_ratio": 0.9837,
+          "body_ratio": 1.0,
+          "polygon": [
+            [
+              0.103411496480306,
+              0.5738410949707031
+            ],
+            [
+              0.36808181762695313,
+              0.5714862060546875
+            ],
+            [
+              0.36893460591634114,
+              0.7871436309814454
+            ],
+            [
+              0.10426429112752279,
+              0.7894984436035156
+            ]
+          ]
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "符合四层半倾倒正常形态",
+          "defect_type": null,
+          "status": "PRESENT",
+          "slot_height_ratio": 0.0,
+          "dark_gap_ratio": 0.0,
+          "material_contrast": 10.5,
+          "changed_ratio": 0.0,
+          "upper_loss_ratio": 0.0,
+          "lower_retained_ratio": 1.0,
+          "body_ratio": 1.0,
+          "polygon": [
+            [
+              0.7601860555013021,
+              0.5679975128173829
+            ],
+            [
+              0.9464354451497395,
+              0.5663404083251953
+            ],
+            [
+              0.947210693359375,
+              0.7623925018310547
+            ],
+            [
+              0.7609613037109375,
+              0.7640496826171875
+            ]
+          ]
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 2,
+      "timestamp": 0.6559999999990396,
+      "registration": {
+        "inliers": 203,
+        "scale": 0.9802777568507656,
+        "angle": -0.339850081462375,
+        "status": "REGISTERED",
+        "view": "normal_02"
+      },
+      "elapsed_ms": 508.54
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 3,
+      "timestamp": 0.7030000000013388,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 501.2
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 4,
+      "timestamp": 1.0309999999990396,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 499.58
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 5,
+      "timestamp": 1.0930000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 502.19
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 6,
+      "timestamp": 1.4680000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 483.73
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 7,
+      "timestamp": 1.5309999999990396,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 487.46
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 8,
+      "timestamp": 1.8430000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 487.59
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 9,
+      "timestamp": 1.9059999999990396,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 471.23
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 10,
+      "timestamp": 2.2180000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 466.23
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 11,
+      "timestamp": 2.2809999999990396,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 469.17
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 12,
+      "timestamp": 2.5930000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 478.25
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 13,
+      "timestamp": 2.687000000001717,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 555.32
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 14,
+      "timestamp": 3.0309999999990396,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 477.81
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 15,
+      "timestamp": 3.0930000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 482.24
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 16,
+      "timestamp": 3.4209999999984575,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 485.87
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 17,
+      "timestamp": 3.4680000000007567,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 493.86
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 18,
+      "timestamp": 3.8280000000013388,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 460.82
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 19,
+      "timestamp": 3.889999999999418,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 469.57
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 20,
+      "timestamp": 4.203000000001339,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 494.23
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 21,
+      "timestamp": 4.264999999999418,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 494.0
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 22,
+      "timestamp": 4.375,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 484.66
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        },
+        "right": {
+          "observation": "UNKNOWN",
+          "state": "UNKNOWN",
+          "votes": 0,
+          "ng_latched": false,
+          "reason": "定位失败或不在示教观察范围"
+        }
+      },
+      "first_ng": {},
+      "frame_state": "UNKNOWN",
+      "confirmation_pending": false,
+      "version": "foam-four-layer-v3",
+      "foam_algorithm": "rack_4",
+      "foam_color": "gray",
+      "frame_id": 23,
+      "timestamp": 4.65599999999904,
+      "registration": {
+        "status": "INVALID",
+        "reason": "未找到可靠的产品/料架定位结构"
+      },
+      "elapsed_ms": 549.5
+    }
+  ]
+}

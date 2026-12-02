@@ -62,12 +62,12 @@
     <div class="cam-body">
       {% if original and rack_result.result_data.source == 'cloud_match' and rack_result.roi_data.imageSize and rack_result.roi_data.rois %}
       {% with cfg=rack_result.roi_data match=rack_result.result_data.result %}
-      <svg viewBox="0 0 {{ cfg.imageSize.0 }} {{ cfg.imageSize.1 }}" width="{{ original.width }}" style="max-width:100%;height:auto;display:block" role="img" aria-label="料框定位结果：模板区域与匹配中心">
+      <svg viewBox="0 0 {{ cfg.imageSize.0 }} {{ cfg.imageSize.1 }}" width="{{ original.width|default:cfg.imageSize.0 }}" style="max-width:100%;height:auto;display:block" role="img" aria-label="料框定位结果：模板区域与匹配中心">
         <image href="{{ original.file.url }}" width="100%" height="100%" preserveAspectRatio="none"/>
         {% for roi in cfg.rois %}
-        <g transform="translate({{ roi.x|unlocalize }} {{ roi.y|unlocalize }})" color="{% if roi.target == 'P1_cross' %}#facc15{% else %}#38bdf8{% endif %}">
+        <g transform="translate({{ roi.x|unlocalize }} {{ roi.y|unlocalize }})" color="{% if forloop.counter == 1 %}#facc15{% elif forloop.counter == 2 %}#38bdf8{% else %}#34d399{% endif %}">
           <rect width="{{ roi.width|unlocalize }}" height="{{ roi.height|unlocalize }}" fill="none" stroke="currentColor" stroke-width="4"/>
-          <text x="5" y="26" fill="currentColor" font-size="25">模板区域 {% if roi.target == 'P1_cross' %}1{% else %}2{% endif %}</text>
+          <text x="5" y="26" fill="currentColor" font-size="25">模板区域 {{ forloop.counter }}</text>
         </g>
         {% endfor %}
         {% for pixel in match.pixels %}{% if pixel|length == 2 %}
@@ -113,7 +113,7 @@ window.renderFoamSummary(document.getElementById('history-foam-summary'), JSON.p
 {% with dp=rack_result.result_data %}
 
 {% include 'vision/rack_history_tables.html' %}
-<script src="{% static 'vision/js/rack_result_tables.js' %}?v=rivet-display-13"></script>
+<script src="{% static 'vision/js/rack_result_tables.js' %}?v=rivet-display-15"></script>
 {{ dp|json_script:"rack-history-data" }}
 <script>window.rackResultTables.history(JSON.parse(document.getElementById('rack-history-data').textContent));</script>
 <div>
@@ -170,7 +170,9 @@ window.renderFoamSummary(document.getElementById('history-foam-summary'), JSON.p
       (data.rows || []).forEach(row => {
         const tr = document.createElement('tr');
         const offsets = row.offset || [null, null, null];
-        [data.robot_result?.meaning === 'crossbar_relative_to_fixed_rivet_3' ? ({P1:'上横杆 A', P2:'下横杆 B'}[row.name] || row.name) : row.name.replace(/^P(\d+)$/, '模板区域 $1'), fmtArr(row.standard), fmtArr(row.current),
+        const threeBar = (data.rows || []).length === 3;
+        const barLabels = threeBar ? {P1:'上横杆 A', P2:'中横杆 B', P3:'下横杆 C'} : {P1:'上横杆 A', P2:'下横杆 B'};
+        [barLabels[row.name] || row.name.replace(/^P(\d+)$/, '模板区域 $1'), fmtArr(row.standard), fmtArr(row.current),
          fmt(offsets[0]), fmt(offsets[1]), fmt(offsets[2])].forEach((text, i) => {
           const td = document.createElement(i === 0 ? 'th' : 'td');
           td.textContent = text;

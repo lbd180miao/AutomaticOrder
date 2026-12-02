@@ -1,0 +1,426 @@
+{
+  "profile_sha256": "ea83c0e16e5ff4a01ceaa47deff1770d7236466635c170323bb402d10d92b752",
+  "normal_label_source": "User confirmed all 20 videos NORMAL",
+  "scope": "Normal-source replay; teaching frames overlap this dataset; no real NG sensitivity claim.",
+  "videos": [
+    {
+      "video": "foam_trigger_20261201_162752_85c76265258543658e6608512a8445c9.avi",
+      "frames": 26,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 22,
+        "NORMAL": 4
+      },
+      "registered_frames": 6,
+      "first_ng": {},
+      "mean_algorithm_ms": 341.22,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 22,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 5,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_162900_fcae27f887084705a0e4f9ce42630a01.avi",
+      "frames": 24,
+      "teaching_clip": false,
+      "window_state": "UNKNOWN",
+      "frame_states": {
+        "UNKNOWN": 23,
+        "NORMAL": 1
+      },
+      "registered_frames": 5,
+      "first_ng": {},
+      "mean_algorithm_ms": 331.95,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 24,
+        "unknown_frames": 23,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 23,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163118_6557c08d52a54887bdb45ce0aa198eaf.avi",
+      "frames": 26,
+      "teaching_clip": true,
+      "window_state": "UNKNOWN",
+      "frame_states": {
+        "UNKNOWN": 16,
+        "NORMAL": 10
+      },
+      "registered_frames": 16,
+      "first_ng": {},
+      "mean_algorithm_ms": 385.63,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 16,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 25,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163227_e8ffdd65c21240209ba7b7b88c416334.avi",
+      "frames": 26,
+      "teaching_clip": false,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 18,
+        "NORMAL": 8
+      },
+      "registered_frames": 14,
+      "first_ng": {},
+      "mean_algorithm_ms": 336.0,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 18,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 10,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163336_e9a5613fd7484135914adc63ead5f198.avi",
+      "frames": 26,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 23,
+        "NORMAL": 3
+      },
+      "registered_frames": 8,
+      "first_ng": {},
+      "mean_algorithm_ms": 326.14,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 23,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 4,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163443_29337674c38348e9a4e152b5b8194c15.avi",
+      "frames": 26,
+      "teaching_clip": true,
+      "window_state": "UNKNOWN",
+      "frame_states": {
+        "UNKNOWN": 26
+      },
+      "registered_frames": 2,
+      "first_ng": {},
+      "mean_algorithm_ms": 318.95,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 26,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 25,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163549_b9f3253d02704dbc8bfdf8e061aaaaaa.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 21,
+        "NORMAL": 4
+      },
+      "registered_frames": 6,
+      "first_ng": {},
+      "mean_algorithm_ms": 313.66,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 21,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 5,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163656_525e49db15ef48949eb8ec6dbc716c3f.avi",
+      "frames": 25,
+      "teaching_clip": false,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 22,
+        "NORMAL": 3
+      },
+      "registered_frames": 5,
+      "first_ng": {},
+      "mean_algorithm_ms": 320.1,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 22,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 4,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_163901_6bc8c740901c4976abd153484c0da0b1.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 13,
+        "NORMAL": 12
+      },
+      "registered_frames": 14,
+      "first_ng": {},
+      "mean_algorithm_ms": 315.95,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 13,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 13,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164009_21b35a2b35ac4f9086fb788780a38c47.avi",
+      "frames": 25,
+      "teaching_clip": false,
+      "window_state": "UNKNOWN",
+      "frame_states": {
+        "UNKNOWN": 14,
+        "NORMAL": 11
+      },
+      "registered_frames": 15,
+      "first_ng": {},
+      "mean_algorithm_ms": 326.76,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 14,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 24,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164117_2457b1f9116c4371a1392a694003ea30.avi",
+      "frames": 25,
+      "teaching_clip": false,
+      "window_state": "UNKNOWN",
+      "frame_states": {
+        "UNKNOWN": 15,
+        "NORMAL": 10
+      },
+      "registered_frames": 13,
+      "first_ng": {},
+      "mean_algorithm_ms": 384.33,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 15,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 24,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164224_36a6033342aa4cd8ac683ae4712a123d.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 20,
+        "NORMAL": 5
+      },
+      "registered_frames": 8,
+      "first_ng": {},
+      "mean_algorithm_ms": 445.81,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 20,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 6,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164330_0623224514bf4e259fe8154a8f616060.avi",
+      "frames": 25,
+      "teaching_clip": false,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 21,
+        "NORMAL": 4
+      },
+      "registered_frames": 6,
+      "first_ng": {},
+      "mean_algorithm_ms": 418.9,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 21,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 5,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164505_583dc78edd1e489086ac8d113cbe7bc2.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 22,
+        "NORMAL": 3
+      },
+      "registered_frames": 5,
+      "first_ng": {},
+      "mean_algorithm_ms": 437.71,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 22,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 4,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164732_10c1087bc2034064b049bd6f3767bf5e.avi",
+      "frames": 26,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 14,
+        "NORMAL": 12
+      },
+      "registered_frames": 17,
+      "first_ng": {},
+      "mean_algorithm_ms": 391.32,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 14,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 13,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164840_2c5bc4963bbf4d06ac1cc8710b409e6e.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 17,
+        "NORMAL": 8
+      },
+      "registered_frames": 17,
+      "first_ng": {},
+      "mean_algorithm_ms": 391.15,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 17,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 9,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_164948_22f38d35615a40bda0f4e22ee0291495.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 14,
+        "NORMAL": 11
+      },
+      "registered_frames": 16,
+      "first_ng": {},
+      "mean_algorithm_ms": 388.43,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 14,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 12,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_165054_a362fee397b84f97a470b5fae56962ee.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 22,
+        "NORMAL": 3
+      },
+      "registered_frames": 5,
+      "first_ng": {},
+      "mean_algorithm_ms": 384.35,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 22,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 4,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_165200_e1a4377552fb4e8da0ba06f875f1211b.avi",
+      "frames": 26,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 24,
+        "NORMAL": 2
+      },
+      "registered_frames": 4,
+      "first_ng": {},
+      "mean_algorithm_ms": 450.54,
+      "timestamps_source": "recorded_fps",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 24,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 3,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    },
+    {
+      "video": "foam_trigger_20261201_165304_9406fba3e57d4405915fbce5b2e9c090.avi",
+      "frames": 25,
+      "teaching_clip": true,
+      "window_state": "NORMAL",
+      "frame_states": {
+        "UNKNOWN": 20,
+        "NORMAL": 5
+      },
+      "registered_frames": 7,
+      "first_ng": {},
+      "mean_algorithm_ms": 385.31,
+      "timestamps_source": "sidecar",
+      "window": {
+        "frames": 25,
+        "unknown_frames": 20,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 6,
+        "policy": "confirmed_fall_first_then_confirmed_normal"
+      }
+    }
+  ]
+}

@@ -23,6 +23,16 @@ UI_ASSET_PATHS = frozenset(f'{base}/devices/icons/{name}'
                            for base in ('static', 'staticfiles') for name in UI_ICON_NAMES)
 
 
+FOAM_TEMPLATE_PATHS = frozenset(
+    [f'vision/foam_stream_templates/pic2/{name}' for name in ('profile.json', 'far.png', 'near.png')] +
+    ['vision/foam_stream_templates/rack4/profile.json',
+     'vision/foam_stream_templates/rack4/normal_06_moving.png',
+     'vision/foam_stream_templates/rack4/normal_11_mid.png',
+     'vision/foam_stream_templates/rack4/normal_14_moving.png'] +
+    [f'vision/foam_stream_templates/rack4/normal_{number:02d}.png'
+     for number in (1, 2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20)]
+)
+
 RIVET_ASSET = 'apps/vision/algorithms/rivet_vendor/assets/head_patterns.npz'
 
 
@@ -51,8 +61,7 @@ def strings(value):
 def copy_resources(destination):
     destination = Path(destination)
     source_root = (ROOT / 'media').resolve()
-    required = {Path('vision/foam_stream_templates/pic2') / name
-                for name in ('profile.json', 'far.png', 'near.png')}
+    required = {Path(name) for name in FOAM_TEMPLATE_PATHS}
     for relative in required:
         if not (source_root / relative).is_file():
             raise FileNotFoundError(f'Required continuous foam template missing: {relative}')

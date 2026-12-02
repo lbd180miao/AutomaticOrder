@@ -203,7 +203,8 @@ class StationContractTests(SimpleTestCase):
         service._position_trigger(cycle, {'position_trigger':True})
         for a,v in zip(('x','y','z','x2','y2','z2'),range(1,7)):
             self.assertEqual(service.plc.read_point(f'layer_delta_{a}'),v)
-        self.assertNotIn('position_done', POINTS_BY_NAME)
+        self.assertTrue(service.plc.read_point('position_done'))
+        self.assertTrue(service.plc.read_point('position_success'))
         self.assertEqual(cycle.positioning_matrix,[[1,2,3],[4,5,6]])
 
     def test_retired_foam_trigger_does_not_capture_or_write(self):

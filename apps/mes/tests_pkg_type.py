@@ -77,3 +77,16 @@ class PkgTypeTests(TestCase):
         response = self.service.upload_boxing_result({'rack_code': 'RK1'})
         self.client._invoke.assert_called_with('20260803', {'RackCode': 'RK1'})
         self.assertEqual(response['bin_code'], 'BIN')
+
+    def test_four_layer_fallback_resolves_plc_rack_type(self):
+        from .rack_types import layer_count
+        from .services import resolve_plc_rack_type
+        self.assertEqual(layer_count('四层'), 4)
+        self.assertEqual(layer_count('4层'), 4)
+        PkgTypeMapping.objects.update_or_create(
+            pkg_type_code='4LayerRack',
+            defaults={'rack_type': '4层', 'plc_value': 3, 'enabled': True},
+        )
+        self.assertEqual(resolve_plc_rack_type({'rack_type': '四层'}), 3)
+        self.assertEqual(resolve_plc_rack_type({'rack_type': '4层'}), 3)
+        self.assertEqual(resolve_plc_rack_type({'recipe': {'rack_type': '四层'}}), 3)

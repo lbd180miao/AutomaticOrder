@@ -26,7 +26,7 @@
   <div class="mes-table-scroll"><table class="mes-binding-table">
     <thead><tr><th scope="col">料框码</th><th scope="col">物料号</th><th scope="col">包装量</th><th scope="col">已装箱</th><th scope="col">类型</th><th scope="col">全部产品条码</th><th scope="col">区位号</th><th scope="col">封箱状态</th><th scope="col">操作</th></tr></thead>
     <tbody>{% for row in binding_rows %}<tr data-row-id="{{ row.pk }}" data-seal-status="{{ row.seal_status }}" data-bound-count="{{ row.bound_product_codes|length }}">
-      <td class="binding-rack{% if row.is_sealed_ok or row.bound_product_codes %} is-locked{% endif %}">{{ row.rack_code }}</td>
+      <td class="binding-rack{% if row.is_sealed_ok or row.bound_product_codes %} is-locked{% endif %}">{% if row.rack_code %}{{ row.rack_code }}{% else %}<span class="mes-muted">{{ row.display_rack_code }}</span>{% endif %}</td>
       <td data-mes-field="mes_part_no">{{ row.mes_part_no|default:'—' }}</td>
       <td data-mes-field="mes_hu_max_qty">{{ row.mes_hu_max_qty|default_if_none:'—' }}</td>
       <td data-mes-field="mes_hu_qty">{{ row.mes_hu_qty|default_if_none:'—' }}</td>
@@ -43,10 +43,10 @@
           <button type="button" class="mes-link" disabled title="已封箱（OK）记录不可编辑">编辑</button>
           <button type="button" class="mes-link" disabled title="已完成封箱，禁止重复封箱">手动封箱</button>
         {% else %}
-          <button type="button" class="mes-link" data-edit="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-bin="{{ row.bin_code }}" data-expected="{{ row.expected_quantity }}" data-status="{{ row.seal_status }}">编辑</button>
-          <button type="button" class="mes-link mes-seal-trigger{% if row.seal_status == 'NG' %} is-ng{% endif %}" data-seal="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-status="{{ row.seal_status }}" data-status-label="{{ row.get_seal_status_display }}" data-expected="{{ row.expected_quantity }}" data-bound-count="{{ row.effective_bound_count }}" data-url="{% url 'mes:local_binding_seal' row.pk %}">手动封箱</button>
+          <button type="button" class="mes-link" data-edit="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-rack-label="{{ row.display_rack_code }}" data-bin="{{ row.bin_code }}" data-expected="{{ row.expected_quantity }}" data-status="{{ row.seal_status }}">编辑</button>
+          <button type="button" class="mes-link mes-seal-trigger{% if row.seal_status == 'NG' %} is-ng{% endif %}" data-seal="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-rack-label="{{ row.display_rack_code }}" data-status="{{ row.seal_status }}" data-status-label="{{ row.get_seal_status_display }}" data-expected="{{ row.expected_quantity }}" data-bound-count="{{ row.effective_bound_count }}" data-url="{% url 'mes:local_binding_seal' row.pk %}">手动封箱</button>
         {% endif %}
-        <button type="button" class="mes-link mes-danger" data-delete="{{ row.pk }}" data-rack="{{ row.rack_code }}">删除</button>
+        <button type="button" class="mes-link mes-danger" data-delete="{{ row.pk }}" data-rack="{{ row.rack_code }}" data-rack-label="{{ row.display_rack_code }}">删除</button>
       </div></td>
     </tr>{% empty %}<tr><td colspan="9" class="mes-empty">{% if keyword or seal_status %}没有匹配的记录，请调整查询条件。{% else %}暂无本地绑定，点击“新增绑定”开始维护。{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
@@ -95,4 +95,4 @@
 
 <dialog id="binding-delete-dialog" aria-labelledby="binding-delete-title"><form id="binding-delete-form" method="post" action="{% url 'mes:local_binding_save' %}">{% csrf_token %}<input type="hidden" name="id"><input type="hidden" name="operation" value="delete"><h2 id="binding-delete-title">删除本地绑定</h2><p>确定删除料框 <strong id="binding-delete-rack"></strong> 的本地绑定？</p><p class="mes-description">删除后无法恢复，不会删除 MES 数据或生产任务。</p><p class="mes-form-error" role="alert"></p><div class="mes-dialog-actions"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="submit" class="btn mes-delete-button">确认删除</button></div></form></dialog>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261201-mes-parameters"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261201-local-staging"></script>{% endblock %}

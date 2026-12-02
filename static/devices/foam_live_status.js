@@ -2,7 +2,7 @@
   'use strict';
   const root=document.getElementById('device-foam-live');if(!root)return;
   const field=name=>root.querySelector(`[data-foam="${name}"]`);
-  const labels={NORMAL:'正常展开',FALLEN:'倒伏 NG',UNKNOWN:'未确认'};
+  const labels={NORMAL:'正常展开',FALLEN:'泡棉 NG',UNKNOWN:'未确认'};
   let lastFrame='',lastResponse=0;
   function unavailable(message,keepPreview=false){
     field('verdict').hidden=true;field('sides').hidden=true;field('no-data').hidden=false;
@@ -40,8 +40,9 @@
     field('verdict').hidden=false;field('sides').hidden=false;field('no-data').hidden=true;
     field('verdict').textContent=result.state==='FALLEN'?'NG':result.state==='NORMAL'?'OK':'未确认';
     field('verdict').className='inspection-verdict '+(result.state==='FALLEN'?'fail':result.state==='NORMAL'?'pass':'');
-    for(const side of ['left','right'])field(side).textContent=labels[result.sides?.[side]?.state]||'未确认';
-    field('detail').textContent=result.state==='FALLEN'?'当前检出倒伏 NG，已记录日志，本次录像判为 NG。':result.state==='NORMAL'?'左右泡棉均通过多帧确认，正常展开。':'定位或形态证据不足，等待多帧确认，不判 OK。';
+    for(const side of ['left','right']){const item=result.sides?.[side];field(side).textContent=item?.state==='FALLEN'&&item.defect_type==='MISSING'?'缺棉 NG':labels[item?.state]||'未确认';}
+    const pendingText=result.foam_algorithm==='rack_4'&&result.confirmation_pending?`单帧 ${{NORMAL:'OK',FALLEN:'NG'}[result.frame_state]}；多帧确认中，尚不放行。`:null;
+    field('detail').textContent=pendingText||(result.state==='FALLEN'?'当前检出泡棉异常 NG，已记录日志，本次录像判为 NG。':result.state==='NORMAL'?'左右泡棉均通过多帧确认，正常展开。':'定位或形态证据不足，等待多帧确认，不判 OK。');
     field('metrics').textContent=`帧 ${result.frame_id} · 算法 ${result.elapsed_ms.toFixed(1)} ms · 结果距今 ${Math.round(data.age_seconds*1000)} ms`;
   }
   field('image').addEventListener('error',()=>unavailable('相机画面解码失败'));

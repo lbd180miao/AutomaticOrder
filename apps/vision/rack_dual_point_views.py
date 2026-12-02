@@ -372,12 +372,15 @@ def cloud_match(request):
         else:
             reference = (recipe.roi_config or {}).get(reference_key)
             config = data.get('config') or (recipe.roi_config or {}).get(config_key) or {}
-            if data.get('use_saved_config') and (not reference or reference.get('config') != config):
+            from .rack_rivet import teaching_reason
+            reason = teaching_reason(reference, config)
+            if data.get('use_saved_config') and reason:
                 validate_config(config, image.shape)
                 reference = build_template(package['cloud'], config, package['metadata'], image)
                 if task:
                     VisionTask.objects.filter(pk=task.pk).update(status='SUCCESS', finished_at=timezone.now())
                 return JsonResponse({'success': True, 'teaching_only': True, 'result': reference['measurement'],
+                    'teaching_reason': reason,
                     'reference': (recipe.roi_config or {}).get(reference_key), 'config': config,
                     'teach_token': _teaching_token(reference, recipe, data), 'plc_publish_allowed': False})
             if reference and required_targets(config) != required_targets(reference['config']):
@@ -400,6 +403,9 @@ def cloud_match(request):
                 'config': reference['config'], 'plc_publish_allowed': payload['plc_publish_allowed'],
                 'plc_payload': payload['plc_payload'],
                 'detection_only': payload.get('detection_only', False),
+                'plc_partial_groups': payload.get('plc_partial_groups', False),
+                'plc_note': payload.get('plc_note', ''),
+                'local_only_groups': payload.get('local_only_groups', []),
                 'plc_block_reason': payload.get('plc_block_reason', ''),
                 'is_success': payload['is_success'], 'failure_reason': payload['error_message'],
                 'error_message': payload['error_message'], 'error_code': payload['error_code'],

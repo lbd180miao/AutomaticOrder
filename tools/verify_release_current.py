@@ -26,6 +26,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                'apps.vision.migrations.0031_dual_rack_vision_defaults', 'apps.vision.foam_selection', 'apps.vision.plc_defaults', 'apps.vision.views_foam_stream',
                'apps.vision.foam_trigger_video', 'apps.vision.foam_video_sessions', 'apps.vision.views', 'apps.vision.models', 'apps.vision.foam_live', 'apps.vision.foam_ng_log', 'apps.vision.algorithms.foam_stream',
                'apps.workflow.station_service', 'apps.workflow.plc_inputs', 'apps.devices.views',
+               'apps.vision.recipe_readiness',
                'apps.devices.adapters.plc', 'apps.devices.plc_db100', 'apps.devices.plc_io',
                'apps.devices.inspection_events', 'apps.devices.plc_position_debug', 'deployment')
     for module in modules:

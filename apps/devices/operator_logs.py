@@ -55,6 +55,7 @@ def plain(text):
         '锁定输入并加入任务队列': '记录本次数据，准备处理',
         '已受理，新任务编号已保存': '请求已接收并保存',
         'position_trigger': '定位请求', 'mark_trigger': '产品绑定请求',
+        'local_stage': '产品条码本地暂存',
         'boxing_trigger': '装箱完成请求', 'rack_trigger': '料框查询请求',
     }.items():
         text = text.replace(before, after)
@@ -86,6 +87,22 @@ def _plc_point_label(point_name, fallback=''):
     if point is not None:
         return f'{point.description}（{point.name}）'
     return point_name or fallback
+
+
+def _plc_point_address(point_name, context):
+    if isinstance(context, dict) and context.get('address'):
+        return str(context['address'])
+    from .plc_db100 import POINTS_BY_NAME, format_db_address
+    point = POINTS_BY_NAME.get(point_name) if point_name else None
+    if point is None:
+        return ''
+    db_number = context.get('db') if isinstance(context, dict) else None
+    offset = context.get('offset', point.offset) if isinstance(context, dict) else point.offset
+    bit = context.get('bit', point.bit) if isinstance(context, dict) else point.bit
+    try:
+        return format_db_address(point.data_type, offset, bit, db_number=db_number)
+    except (TypeError, ValueError):
+        return ''
 
 
 def local_message(row):
@@ -123,10 +140,12 @@ def local_message(row):
     elif code in ('plc.output_written', 'plc.axis_written', 'plc.write_failed') or (
             row.cause == '业务流程要求更新输出' and 'value' in context):
         label = _plc_point_label(context.get('point'), action)
+        addr = _plc_point_address(context.get('point'), context)
+        suffix = f' [{addr}]' if addr else ''
         if row.level == 'ERROR':
-            message = f'PLC 写入失败：{label} = {_plc_value_text(context.get("value"))}；{outcome}'
+            message = f'PLC 写入失败：{label} = {_plc_value_text(context.get("value"))}{suffix}；{outcome}'
         else:
-            message = f'PLC 写入：{label} = {_plc_value_text(context.get("value"))}'
+            message = f'PLC 写入：{label} = {_plc_value_text(context.get("value"))}{suffix}'
     elif code == 'plc.write_verified':
         message = outcome or '补偿值已写入 PLC，并已读取核对。'
         values = context.get('values')

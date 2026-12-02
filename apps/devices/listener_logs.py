@@ -5,7 +5,8 @@ from django.utils import timezone
 from .models import PLCListenerLog, PLCLogWindow
 
 CATEGORIES = {'foam_trigger': '2d', 'position_trigger': '3d',
-              'rack_trigger': 'rack', 'mark_trigger': 'mes', 'boxing_trigger': 'mes'}
+              'rack_trigger': 'rack', 'mark_trigger': 'mes', 'local_stage': 'mes',
+              'boxing_trigger': 'mes'}
 
 
 def cleanup():

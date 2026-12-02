@@ -1,6 +1,6 @@
 def layer_count(value):
     value = str(value or '').strip()
-    known = {'两层': 2, '三层': 3, '五层': 5}
+    known = {'两层': 2, '三层': 3, '四层': 4, '五层': 5}
     if value in known:
         return known[value]
     number = value.removesuffix('层')

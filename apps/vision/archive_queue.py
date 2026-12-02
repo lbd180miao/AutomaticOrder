@@ -34,20 +34,37 @@ def reserve(task):
 
 def prepare(task, recipe, captured, metadata):
     from .offline_data_service import OfflineDataPackageService as Service
-    from .recipe_paths import resolve_history_3d_dir
+    from .recipe_paths import default_history_3d_dir, resolve_history_3d_dir
     root = Path(settings.MEDIA_ROOT).resolve()
     source = (root / captured['pointcloud_token']).resolve()
     if not source.is_relative_to(root) or not source.is_file():
         raise ValueError('归档源点云不存在或超出数据目录')
     snapshot = Service._recipe_metadata(recipe)
-    snapshot.update(id=recipe.pk, pk=recipe.pk, roi_config=recipe.roi_config)
+    recipe_pk = getattr(recipe, 'pk', None)
+    raw_roi = getattr(recipe, 'roi_config', None)
+    roi_config = raw_roi if isinstance(raw_roi, dict) else {}
+    snapshot.update(id=recipe_pk, pk=recipe_pk, roi_config=roi_config)
     image = source.with_name(source.stem + '_image2d.png')
+    try:
+        history_dir = resolve_history_3d_dir(recipe, create=True)
+    except ValueError:
+        history_dir = default_history_3d_dir()
+        history_dir.mkdir(parents=True, exist_ok=True)
     from .rack_robot_points import workspace_context
-    context = workspace_context()
+    from .offline_data_views import _hand_eye_matrix, _robot_pose_matrix
+    try:
+        context = workspace_context()
+        hand_eye = context['T_flange_camera']
+        robot_pose = context['T_base_flange']
+    except Exception:
+        hand_eye = _hand_eye_matrix(recipe).tolist()
+        robot_pose = _robot_pose_matrix(recipe).tolist()
+    raw_layer = getattr(recipe, 'layer_no', None)
+    layer = int(raw_layer) if isinstance(raw_layer, int) and not isinstance(raw_layer, bool) and raw_layer >= 1 else 1
     payload = Service._json_safe(dict(source=str(source), image=str(image) if image.is_file() else None,
-        preview=None, recipe=snapshot, directory=str(resolve_history_3d_dir(recipe, create=True)),
-        hand_eye=context['T_flange_camera'], robot_pose=context['T_base_flange'],
-        layer=recipe.layer_no, metadata=metadata, result={}))
+        preview=None, recipe=snapshot, directory=str(history_dir),
+        hand_eye=hand_eye, robot_pose=robot_pose,
+        layer=layer, metadata=metadata or {}, result={}))
     # Persist canonical references first; a crash while pinning is recoverable.
     VisionArchiveJob.objects.filter(task=task, status='WAITING').update(payload=payload)
     spool = Path(settings.DATA_DIR) / '.3d-archive-spool' / str(task.pk)

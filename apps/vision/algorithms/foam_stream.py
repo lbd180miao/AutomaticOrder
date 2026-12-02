@@ -1,6 +1,7 @@
 """Reference-guided foam collapse inspection, independent of Django and camera I/O.
 
-References must be taught on upright foam. Anchor boxes contain rigid product /
+Legacy references use upright foam; four-layer references label each side
+as PRESENT (half-folded normal) or MISSING (negative example). Anchor boxes contain rigid product /
 fixture features, never the foam itself. Each stream/window owns its own state.
 No first-frame self-learning: a clip may start with an already collapsed sheet.
 """
@@ -83,12 +84,19 @@ class TemporalDecision:
 
 class FoamStreamInspector:
     """One instance per clip or production window; process() performs no file writes."""
-    def __init__(self, profile_path, *, foam_color='gray'):
+    def __init__(self, profile_path, *, foam_color='gray', foam_algorithm='rack_2_3'):
+        if foam_algorithm not in ('rack_2_3', 'rack_4'):
+            raise ValueError('无效的泡棉算法')
+        self.foam_algorithm = foam_algorithm
         if foam_color not in ('gray', 'white'):
             raise ValueError('泡棉颜色只能为灰色或白色')
         self.foam_color = foam_color
         path = Path(profile_path)
         self.config = json.loads(path.read_text(encoding='utf-8'))
+        if foam_algorithm == 'rack_4' and self.config.get('foam_algorithm') != 'rack_4':
+            raise ValueError('四层算法必须使用半倾倒正常模板，不能使用二/三层直立模板')
+        if foam_algorithm == 'rack_4' and self.config.get('presence_version') != 2:
+            raise ValueError('请更新四层模板：需要逐侧标注有棉/缺棉，旧正常模板不可继续使用')
         self.width = int(self.config.get('width', 1200))
         if not 320 <= self.width <= 1600:
             raise ValueError('检测宽度须在 320~1600 之间')
@@ -109,6 +117,10 @@ class FoamStreamInspector:
                 mask[y1:y2, x1:x2] = 255
                 groups[y1:y2, x1:x2] = i
             rois = {s: box_pixels(b, gray.shape) for s, b in view['regions'].items()}
+            side_labels = view.get('side_labels', {})
+            if foam_algorithm == 'rack_4' and (set(side_labels) != set(rois) or
+                    any(label not in ('PRESENT', 'MISSING') for label in side_labels.values())):
+                raise ValueError('四层模板必须逐侧标注 PRESENT 或 MISSING')
             if not rois or any(min(x2-x1, y2-y1) < 20 for x1,y1,x2,y2 in rois.values()):
                 raise ValueError('泡棉检测区域过小或未配置')
             for x1, y1, x2, y2 in rois.values():
@@ -120,7 +132,7 @@ class FoamStreamInspector:
                 raise ValueError('不同观察位置的泡棉编号必须一致')
             names = set(rois)
             self.references.append(dict(name=view['name'], gray=gray, mask=mask, groups=groups,
-                                        keypoints=keypoints, descriptors=descriptors, rois=rois))
+                                        keypoints=keypoints, descriptors=descriptors, rois=rois, side_labels=side_labels))
         if not self.references:
             raise ValueError('请先示教正常泡棉与定位区域')
         self.temporal = TemporalDecision(sorted(names), **self.config.get('temporal', {}))
@@ -139,7 +151,14 @@ class FoamStreamInspector:
         self.last_frame_id = -1
 
     def _register(self, gray):
-        keypoints, descriptors = self.orb.detectAndCompute(gray, None)
+        search_mask = None
+        if self.foam_algorithm == 'rack_4':
+            # Four-layer views have few rigid features amid highly textured
+            # distant backgrounds. Reserve feature capacity for the fixture.
+            search_mask = np.zeros_like(gray)
+            h, w = gray.shape
+            search_mask[round(h*.25):round(h*.88), round(w*.30):round(w*.75)] = 255
+        keypoints, descriptors = self.orb.detectAndCompute(gray, search_mask)
         if descriptors is None or len(descriptors) < 2:
             return None
         best = None
@@ -168,8 +187,40 @@ class FoamStreamInspector:
             if (count < 12 or count/len(matches) < .35 or not .8 <= scale <= 1.25 or
                     abs(angle) > 10 or len(groups - {0}) < 2 or np.ptp(points, axis=0).max() < .12*self.width):
                 continue
-            if best is None or count > best['inliers']:
-                best = dict(ref=ref, matrix=matrix, inliers=count, scale=scale, angle=angle)
+            if self.foam_algorithm == 'rack_4':
+                # The fixture stays nearly level in this installation. A few
+                # matches on background rails must not rotate foam ROIs onto
+                # an empty shelf. Require distributed rigid-feature evidence.
+                group_counts = [sum(int(ref['groups'][round(y), round(x)]) == group
+                                    for x, y in points) for group in (1, 2)]
+                if count < 30 or abs(angle) > 3 or min(group_counts) < 5:
+                    continue
+            score = float(count)
+            if self.foam_algorithm == 'rack_4':
+                # Several explicitly taught half-folded normal shapes share
+                # this fixture. Choose the closest registered normal view.
+                aligned = cv2.warpAffine(gray, matrix, ref['gray'].shape[::-1],
+                    flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+                visible = cv2.warpAffine(np.full_like(gray, 255), matrix, ref['gray'].shape[::-1],
+                    flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP) > 0
+                anchor = (ref['mask'] > 0) & visible
+                if anchor.sum() < .95 * np.count_nonzero(ref['mask']):
+                    continue
+                a = cv2.GaussianBlur(aligned, (5, 5), 0)[anchor].astype(float)
+                b = cv2.GaussianBlur(ref['gray'], (5, 5), 0)[anchor].astype(float)
+                correlation = float(np.corrcoef(a, b)[0, 1]) if min(a.std(), b.std()) > 2 else 0.
+                strong_geometry = (count >= 70 and count / len(matches) >= .65 and
+                                   min(group_counts) >= 25 and abs(angle) <= 1.5 and .9 <= scale <= 1.12)
+                if not math.isfinite(correlation) or correlation < (.58 if strong_geometry else .65):
+                    continue
+                offset = np.median(aligned[anchor].astype(float) - ref['gray'][anchor])
+                differences = []
+                for x1, y1, x2, y2 in ref['rois'].values():
+                    delta = aligned[y1:y2, x1:x2].astype(float) - offset - ref['gray'][y1:y2, x1:x2]
+                    differences.append(float(np.minimum(np.abs(delta), 80).mean()))
+                score = -float(np.mean(differences))
+            if best is None or score > best['score']:
+                best = dict(ref=ref, matrix=matrix, inliers=count, scale=scale, angle=angle, score=score)
         return best
 
     def process(self, image, *, timestamp, frame_id):
@@ -197,7 +248,12 @@ class FoamStreamInspector:
                 region = aligned[y1:y2, x1:x2].astype(np.float32) - offset
                 standard = ref['gray'][y1:y2, x1:x2].astype(np.float32)
                 visible = valid[y1:y2, x1:x2]
-                details[side] = (self._measure_white(aligned_color[y1:y2, x1:x2], visible)
+                details[side] = (self._measure_four_layer(region, standard, visible,
+                                     raw_region=aligned[y1:y2, x1:x2],
+                                     reference_present=ref['side_labels'][side] == 'PRESENT',
+                                     upper_border_changed=self._upper_border_change(
+                                         aligned, ref['gray'], valid, (x1, y1, x2, y2), offset))
+                                 if self.foam_algorithm == 'rack_4' else self._measure_white(aligned_color[y1:y2, x1:x2], visible)
                                  if self.foam_color == 'white' else self._measure(region, standard, visible))
                 corners = np.float32([[x1,y1],[x2,y1],[x2,y2],[x1,y2]])
                 mapped = cv2.transform(corners[None], matrix)[0]
@@ -210,9 +266,117 @@ class FoamStreamInspector:
         self.last_frame_id = frame_id
         for side, state in decision['sides'].items():
             state.update(details.get(side, {'reason': '定位失败或不在示教观察范围'}))
-        decision.update(version=VERSION, foam_color=self.foam_color, frame_id=frame_id, timestamp=timestamp, registration=pose,
+        if self.foam_algorithm == 'rack_4':
+            # A clear first image has a valid visual verdict even before the
+            # independent temporal decision is ready to release the PLC.
+            decision['frame_state'] = frame_observation(decision)
+            decision['confirmation_pending'] = (decision['state'] == UNKNOWN and
+                                                 decision['frame_state'] != UNKNOWN)
+        decision.update(version=('foam-four-layer-v3' if self.foam_algorithm == 'rack_4' else VERSION), foam_algorithm=self.foam_algorithm, foam_color=self.foam_color, frame_id=frame_id, timestamp=timestamp, registration=pose,
                         elapsed_ms=round((time.perf_counter()-started)*1000, 2))
         return decision
+
+    @staticmethod
+    def _upper_border_change(aligned, standard, valid, box, offset):
+        """Measure change in the rigid strip immediately above a four-layer ROI."""
+        x1, y1, x2, y2 = box
+        band_h = max(12, round((y2 - y1) * .25))
+        ay1 = max(0, y1 - band_h)
+        if ay1 >= y1:
+            return 0.0
+        vis = valid[ay1:y1, x1:x2]
+        if vis.mean() < .5:
+            return 0.0
+        cur = cv2.GaussianBlur(aligned[ay1:y1, x1:x2].astype(np.float32) - offset, (9, 9), 0)
+        ref = cv2.GaussianBlur(standard[ay1:y1, x1:x2].astype(np.float32), (9, 9), 0)
+        return float(((np.abs(cur - ref) > 40) & vis).sum() / vis.sum())
+
+    def _measure_four_layer(self, region, standard, valid, *, raw_region=None, reference_present=True,
+                            upper_border_changed=0.0):
+        """Compare the hanging body against a taught half-folded NORMAL sheet.
+
+        No upright-height assumption or learning from the current clip.
+        Presence is checked before template similarity. A missing upper body needs a retained lower body
+        before it can be called collapse; occlusion remains UNKNOWN.
+        """
+        if valid.mean() < .95:
+            return {'observation': UNKNOWN, 'reason': '四层泡棉区域不完整'}
+        presence = self._four_layer_presence(region if raw_region is None else raw_region, valid)
+        if presence['status'] == 'MISSING':
+            return {'observation': FALLEN, 'defect_type': 'MISSING',
+                    'reason': '泡棉主体缺失：检测区露出连续暗色空隙/料架结构', **presence}
+        if presence['status'] != 'PRESENT' or not reference_present:
+            return {'observation': UNKNOWN, 'defect_type': None,
+                    'reason': '无法确认泡棉主体；缺棉对照不能作为正常通过依据', **presence}
+        current = cv2.GaussianBlur(region, (9, 9), 0)
+        reference = cv2.GaussianBlur(standard, (9, 9), 0)
+        delta = np.abs(current - reference)
+        changed = (delta > 40) & valid
+        top_end = max(1, round(len(region) * .55))
+        change = float(changed.sum() / valid.sum())
+        upper_loss = float(changed[:top_end].sum() / max(1, valid[:top_end].sum()))
+        lower_retained = 1 - float(changed[top_end:].sum() / max(1, valid[top_end:].sum()))
+        visible_body = float(((current > 25) & (current < 245) & valid).sum() / valid.sum())
+        if visible_body < .3:
+            state, reason = UNKNOWN, '四层泡棉过暗、过曝或被遮挡'
+        elif upper_loss >= .65 and lower_retained >= .65:
+            if upper_border_changed >= .45:
+                state, reason = UNKNOWN, '四层泡棉上边界外同步变化，疑似料架横梁或运动遮挡待确认'
+            else:
+                state, reason = FALLEN, '相对半倾倒标准，上部主体大面积丢失且下部保留'
+        elif change <= .35:
+            state, reason = NORMAL, '符合四层半倾倒正常形态'
+        else:
+            state, reason = UNKNOWN, '四层形态变化或遮挡待确认'
+        return {'observation': state, 'reason': reason,
+                'defect_type': 'COLLAPSED' if state == FALLEN else None, **presence,
+                'changed_ratio': round(change, 4), 'upper_loss_ratio': round(upper_loss, 4),
+                'lower_retained_ratio': round(lower_retained, 4), 'body_ratio': round(visible_body, 4),
+                'upper_border_changed_ratio': round(float(upper_border_changed), 4)}
+
+    @staticmethod
+    def _four_layer_presence(region, valid):
+        """Require material evidence independently of template similarity.
+
+        A wide, continuous low-intensity slot exposes the fixture on the
+        reviewed missing-foam example. Relative contrast tolerates exposure
+        changes; a globally dark/flat field stays UNKNOWN, never missing/OK.
+        Local folds and partial dark patches do not span the required width.
+        A true missing-foam slot is bounded by brighter structure both above
+        and below, preventing a bright descending shelf bar from turning
+        uniform gray foam below it into a false dark gap.
+        This check is identical for left and right and uses no clip identity.
+        """
+        smooth = cv2.GaussianBlur(np.asarray(region, np.float32), (5, 5), 0)
+        values = smooth[valid]
+        low, upper, high = np.percentile(values, [10, 75, 90])
+        threshold = min(upper * .70, upper - 12)
+        dark = (smooth < threshold) & valid
+        row_width = dark.sum(axis=1) / np.maximum(1, valid.sum(axis=1))
+        run = longest = start = end = 0
+        for index, gap in enumerate(row_width >= .70):
+            run = run + 1 if gap else 0
+            if run > longest:
+                longest, start, end = run, index - run + 1, index + 1
+        slot = longest / len(region)
+        bounded_slot = False
+        if longest and start / len(region) >= .20 and end / len(region) <= .95:
+            above = smooth[:start][valid[:start]]
+            inside = smooth[start:end][valid[start:end]]
+            below = smooth[end:][valid[end:]]
+            if above.size and inside.size and below.size:
+                wall = min(float(np.median(above)), float(np.median(below)))
+                valley = float(np.median(inside))
+                bounded_slot = valley <= wall * .75 and wall - valley >= 9
+        if upper < 35 or low > 245 or high - low < 5:
+            status = UNKNOWN
+        elif slot >= .18 and upper - low >= 12 and bounded_slot:
+            status = 'MISSING'
+        else:
+            status = 'PRESENT'
+        return {'status': status, 'slot_height_ratio': round(slot, 4),
+                'dark_gap_ratio': round(float(dark.sum() / valid.sum()), 4),
+                'material_contrast': round(float(high - low), 2)}
 
     def _measure_white(self, region, valid):
         """White foam: retain a lower body and require loss of the upright top.
@@ -283,21 +447,77 @@ class FoamStreamInspector:
                 'foam_area_ratio': round(float(area),4)}
 
 
+class FourLayerWindowDecision:
+    """Keep confirmed evidence while a four-layer rack leaves the camera view.
+
+    This is a recording verdict, never a replacement for the current frame's
+    visibility. Any confirmed NG wins, including after a normal observation.
+    Unresolved NG evidence prevents an earlier normal frame from passing
+    the window; confirmed normal can clear a transient unconfirmed suspicion.
+    """
+    def __init__(self):
+        self.normal = self.fallen = self.last = None
+        self.frames = self.unknown_frames = 0
+        self.pending_ng = None
+
+    def update(self, result, preview=None):
+        self.frames += 1
+        self.last = (result, preview)
+        self.unknown_frames += result['state'] == UNKNOWN
+        if result['state'] == FALLEN:
+            self.fallen = (result, preview)
+        elif result['state'] == NORMAL:
+            self.normal = (result, preview)
+            self.pending_ng = None
+        elif any(side.get('observation') == FALLEN for side in result.get('sides', {}).values()):
+            # Do not let an earlier OK hide a later unresolved missing sheet.
+            self.pending_ng = (result, preview)
+
+    def finish(self):
+        if self.last is None:
+            raise ValueError('录像没有有效帧')
+        result, preview = self.fallen or self.pending_ng or self.normal or self.last
+        result = dict(result)
+        result['window'] = {'frames': self.frames, 'unknown_frames': self.unknown_frames,
+                            'last_frame_state': self.last[0]['state'],
+                            'evidence_frame_id': result.get('frame_id'),
+                            'policy': 'confirmed_ng_then_unresolved_ng_then_confirmed_normal'}
+        return result, preview
+
+
+def frame_observation(result):
+    """Aggregate single-frame evidence without changing confirmed state."""
+    sides = result.get('sides', {})
+    observations = [sides.get(name, {}).get('observation', UNKNOWN) for name in ('left', 'right')]
+    if FALLEN in observations:
+        return FALLEN
+    return NORMAL if all(state == NORMAL for state in observations) else UNKNOWN
+
+
 def annotate(image, result):
     frame = image.copy()
     if frame.ndim == 2:
         frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
     h, w = frame.shape[:2]
     colors = {NORMAL:(80,210,70), FALLEN:(40,40,240), UNKNOWN:(0,190,245)}
+    four_layer = result.get('foam_algorithm') == 'rack_4'
+    display_state = result.get('frame_state', frame_observation(result)) if four_layer else result['state']
     for side, data in result.get('sides', {}).items():
-        color = colors[data['state']]
+        side_state = data.get('observation', UNKNOWN) if four_layer else data['state']
+        color = colors[side_state]
         if 'polygon' in data:
             points = np.int32(np.array(data['polygon'])*[w,h])
             cv2.polylines(frame, [points], True, color, 2)
             x, y = points[0]
-            cv2.putText(frame, f"{side}: {data['state']}", (max(5,x), max(60,y-8)),
+            label = 'MISSING NG' if side_state == FALLEN and data.get('defect_type') == 'MISSING' else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'UNKNOWN'}[side_state] if four_layer else side_state)
+            cv2.putText(frame, f"{side}: {label}", (max(5,x), max(60,y-8)),
                         cv2.FONT_HERSHEY_SIMPLEX, .65, color, 2)
     cv2.rectangle(frame,(0,0),(w,38),(20,25,30),-1)
-    cv2.putText(frame, f"{result['state']} | {result['timestamp']:.2f}s | {result['elapsed_ms']:.0f}ms",
-                (12,26), cv2.FONT_HERSHEY_SIMPLEX, .7, colors[result['state']], 2)
+    label = 'MISSING NG' if display_state == FALLEN and any(
+        side.get('defect_type') == 'MISSING' and side.get('observation' if four_layer else 'state') == FALLEN
+        for side in result.get('sides', {}).values()) else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'UNKNOWN'}[display_state] if four_layer else result['state'])
+    if four_layer:
+        label = f"FRAME {label} | CONFIRM { {NORMAL:'OK', FALLEN:'NG', UNKNOWN:'PENDING'}[result['state']]}"
+    cv2.putText(frame, f"{label} | {result['timestamp']:.2f}s | {result['elapsed_ms']:.0f}ms",
+                (12,26), cv2.FONT_HERSHEY_SIMPLEX, .7, colors[display_state], 2)
     return frame

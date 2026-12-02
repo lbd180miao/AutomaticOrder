@@ -174,6 +174,13 @@ def step(state, plc, capture, save=lambda: None):
 
                 result = capture(state['recipe_id'], state['layer_no'], on_captured=captured)
                 state['result_id'] = result.get('result_id')
+                if result.get('detection_only'):
+                    state.update(phase='WAIT_ACK', ok=bool(result.get('is_success')), done=True,
+                                 error=result.get('error_message', ''), values=None,
+                                 count=state.get('count', 0) + 1,
+                                 message='四层本机检测完成：' + ('OK' if result.get('is_success') else 'NG') + '；未写入 PLC')
+                    save()
+                    return
                 if not result.get('is_success'):
                     raise ValueError(result.get('error_message') or '3D 定位失败')
                 from .plc_db100 import position_values
@@ -223,13 +230,14 @@ def step(state, plc, capture, save=lambda: None):
 
 
 @traced
-def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=None, is_production=False, task=None):
+def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=None, is_production=False, task=None, recipe_error=None):
     from apps.vision.models import VisionTask
     from django.utils import timezone
     task = task or VisionTask.objects.create(task_type='RACK_LOCATING', status='RUNNING',
                                      started_at=timezone.now(), is_production=is_production)
     try:
-        result = _capture_position(recipe_id, layer_no, on_captured=on_captured, task=task, captured_payload=captured_payload)
+        result = _capture_position(recipe_id, layer_no, on_captured=on_captured, task=task,
+                                   captured_payload=captured_payload, recipe_error=recipe_error)
         if not result.get('is_success'):
             task.status = 'FAILED'
             task.error_message = result.get('error_message') or '3D 定位失败'
@@ -246,23 +254,45 @@ def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=
             task.save(update_fields=['status', 'error_message', 'finished_at', 'updated_at'])
 
 
-def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captured_payload=None):
+def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captured_payload=None, recipe_error=None):
     from apps.vision.models import RackLocationRecipe
     from .listener_logs import record
     record('3d', f'自动采集：检查配方 ID={recipe_id}，层号={layer_no}')
-    recipe = RackLocationRecipe.objects.get(pk=recipe_id, enabled=True)
-    if not 1 <= layer_no <= recipe.layer_count:
-        raise ValueError('当前层号超出配方范围')
+    recipe = None
+    error = recipe_error
+    if recipe_id:
+        try:
+            recipe = RackLocationRecipe.objects.get(pk=recipe_id, enabled=True)
+        except RackLocationRecipe.DoesNotExist:
+            if not error:
+                error = f'3D 定位配方不存在或已禁用（ID={recipe_id}）'
+        except (ValueError, TypeError) as exc:
+            if not error:
+                error = f'3D 定位配方参数无效：{exc}'
+    elif not error:
+        error = '未选择有效的 3D 定位配方'
+    if not error and recipe is not None:
+        try:
+            valid_layer = isinstance(layer_no, int) and not isinstance(layer_no, bool) and 1 <= layer_no <= recipe.layer_count
+        except (TypeError, ValueError):
+            valid_layer = False
+        if not valid_layer:
+            error = '当前层号超出配方范围'
     from apps.vision.rack_location import Rack3DLocator, RackLocationService
-    record('3d', f'自动采集：{"复用已采集帧" if captured_payload is not None else "开始调用 RVC 相机"}，配方 ID={recipe_id}')
+    capture_recipe_id = recipe_id if (recipe is not None and not error) else None
+    capture_layer = layer_no if (isinstance(layer_no, int) and not isinstance(layer_no, bool) and layer_no >= 1) else 1
+    if error:
+        record('3d', f'自动采集：配方异常（{error}），仍{"复用已采集帧" if captured_payload is not None else "调用 RVC 相机拍照"}并判定 NG')
+    else:
+        record('3d', f'自动采集：{"复用已采集帧" if captured_payload is not None else "开始调用 RVC 相机"}，配方 ID={recipe_id}')
     try:
-        captured = captured_payload if captured_payload is not None else Rack3DLocator().capture(recipe_id=recipe_id, layer_no=layer_no)
+        captured = captured_payload if captured_payload is not None else Rack3DLocator().capture(recipe_id=capture_recipe_id, layer_no=capture_layer)
     except Exception as exc:
         record('3d', f'[报警] 自动相机采集失败：{exc}')
         raise
     record('3d', f'自动采集完成：点云={captured.get("pointcloud_token", "")}')
     # Save the acquired previews before PLC feedback or calculation can fail.
-    token = captured['pointcloud_token']
+    token = captured.get('pointcloud_token', '')
     service = RackLocationService()
 
     def archive_failure(message):
@@ -271,26 +301,47 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
             from apps.vision.archive_queue import enqueue
             enqueue(task, {'task_id': task.pk, 'is_success': False, 'error_message': message})
             return
-        if task is None or not (Path(settings.MEDIA_ROOT) / token).is_file():
+        if task is None or not token or not (Path(settings.MEDIA_ROOT) / token).is_file():
             return
         cloud = service._load_workbench_pointcloud(token)
         original = task.images.filter(image_type='ORIGINAL').first()
-        archive_history(task, recipe, layer_no, cloud, service._frame_metadata(token, cloud),
+        archive_history(task, recipe, capture_layer, cloud, service._frame_metadata(token, cloud),
                         {'task_id': task.pk, 'is_success': False, 'error_message': message},
                         original.file.path if original else None)
 
-    try:
+    if error:
         if task is not None:
-            _attach_capture_images(task, captured, recipe=None if (recipe.roi_config or {}).get('cloud_center_reference') else recipe)
+            try:
+                _attach_capture_images(task, captured, recipe=recipe, mark_ng=True)
+            except Exception as img_exc:
+                record('3d', f'[报警] 附加 NG 采集画面失败：{img_exc}')
         if on_captured is not None:
             on_captured()
-        if (recipe.roi_config or {}).get('cloud_center_reference'):
+        message = f'3D 相机已完成拍照，判定 NG：{error}'
+        try:
+            archive_failure(message)
+        except Exception as archive_exc:
+            record('3d', f'[报警] NG 历史归档失败：{archive_exc}')
+        return {'is_success': False, 'error_message': message}
+
+    try:
+        has_ref = isinstance(recipe.roi_config, dict) and bool(recipe.roi_config.get('cloud_center_reference'))
+        if task is not None:
+            _attach_capture_images(task, captured, recipe=None if has_ref else recipe, mark_ng=not has_ref)
+        if on_captured is not None:
+            on_captured()
+        if has_ref:
             record('3d', '自动采集：开始定位计算')
             result = service.calculate_workbench(
                 token=token, recipe_id=recipe_id, layer_no=layer_no, save_record=True, task=task,
                 acquired=captured.get("_acquired"),
             )
-            return dual_group_position(result, recipe)
+            converted = dual_group_position(result, recipe)
+            if result.get('detection_only'):
+                converted.update(detection_only=True, plc_publish_allowed=False)
+            else:
+                converted['plc_publish_allowed'] = bool(converted.get('is_success'))
+            return converted
     except Exception as exc:
         from apps.vision.models import RackLocationResult
         if task and not RackLocationResult.objects.filter(vision_task=task).exists():
@@ -301,7 +352,7 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
     return {'is_success': False, 'error_message': message}
 
 
-def _attach_capture_images(task, captured, *, recipe=None):
+def _attach_capture_images(task, captured, *, recipe=None, mark_ng=False):
     """Link already persisted camera frames even when later processing fails."""
     from urllib.parse import urlsplit, unquote
     from apps.vision.models import VisionImage
@@ -322,7 +373,7 @@ def _attach_capture_images(task, captured, *, recipe=None):
         VisionImage.objects.create(vision_task=task, image_type=kind, file=relative,
                                    width=captured.get('image_width', 0),
                                    height=captured.get('image_height', 0), captured_at=timezone.now())
-        if kind == 'ORIGINAL' and recipe is not None:
+        if kind == 'ORIGINAL' and (recipe is not None or mark_ng):
             import cv2
             import numpy as np
             from django.core.files.base import ContentFile
@@ -330,8 +381,17 @@ def _attach_capture_images(task, captured, *, recipe=None):
             image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
             if image is None:
                 raise ValueError('已采集的 2D 原图无法读取')
-            config = (recipe.roi_config or {}).get('cloud_center_config') or {}
-            annotated = annotate_camera_rois(image, config)
+            annotated = image.copy()
+            if recipe is not None:
+                roi_cfg = getattr(recipe, 'roi_config', None)
+                config = (roi_cfg.get('cloud_center_config') if isinstance(roi_cfg, dict) else None) or {}
+                if isinstance(config, dict) and config:
+                    try:
+                        annotated = annotate_camera_rois(image, config)
+                    except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError):
+                        annotated = image.copy()
+            if mark_ng:
+                cv2.putText(annotated, 'NG', (12, 28), cv2.FONT_HERSHEY_SIMPLEX, .8, (0, 0, 255), 2)
             ok, encoded = cv2.imencode('.png', annotated)
             if not ok:
                 raise ValueError('2D ROI 标注图保存失败')
@@ -369,8 +429,6 @@ def dual_group_position(result, recipe, *, detection_only=False):
             if not measured.get('success') or [p.get('name') for p in measured.get('points', [])] != names:
                 raise ValueError('铆钉测量点与所选料架不一致')
         layers = config.get('rack_layers', getattr(recipe, 'layer_count', 3 if 'B' in groups else 2))
-        if layers == 4 and not detection_only:
-            raise ValueError('四层料架仅支持检测和显示三组偏差，暂不发送 PLC')
         if layers not in (2, 3, 4):
             layers = 3 if 'B' in groups else 2
         values = {}
@@ -393,7 +451,8 @@ def dual_group_position(result, recipe, *, detection_only=False):
             if not math.isfinite(rz):
                 raise ValueError(f'{name}组 Rz 数值无效')
         return {'result_id': result.get('result_id'), 'is_success': True,
-                'error_message': '', 'compensation_group': 'A+B+C' if layers == 4 else 'A+B', **values}
+                'error_message': '', 'compensation_group': 'A+B+C' if layers == 4 else 'A+B',
+                'plc_groups': 'A+B', 'plc_omitted_groups': ['C'] if layers == 4 else [], **values}
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         return {'result_id': result.get('result_id'), 'is_success': False,
                 'error_message': str(exc), 'compensation_group': 'A+B'}

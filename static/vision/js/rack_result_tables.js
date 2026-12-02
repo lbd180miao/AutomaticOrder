@@ -70,21 +70,25 @@
     camera(document.getElementById('dpXyzBody'), result, reference, names);
     robotOffsets(document.getElementById('dpRobotBody'), result, robot, names);
     const help = document.getElementById('dpHistoryMeaning');
-    if (help) help.textContent = (data.is_success === false || data.locate_ok === false ? '本次补偿无效，数值仅供诊断。' : '') + '相机差值为当前坐标减本配方标准坐标；机器人偏差按保存的检测记录显示。' + (data.detection_only ? '四层仅显示三组偏差，暂不发送 PLC。' : '');
+    if (help) help.textContent = (data.is_success === false || data.locate_ok === false ? '本次补偿无效，数值仅供诊断。' : '') + '相机差值为当前坐标减本配方标准坐标；机器人偏差按保存的检测记录显示。' + (data.plc_partial_groups ? '四层料架前两组（A/B）写入 PLC，第三组（C）仅本机保留。' : data.detection_only ? '四层仅显示三组偏差，暂不发送 PLC。' : '');
   }
   function render(root, evaluation, reference, names) {
     const $ = id => root.querySelector("#" + id);
     const result = evaluation?.result;
+    const teaching = evaluation?.teaching_only === true;
     const rivet = isRivet(result, reference);
-    window.rackResultTables.camera($('dp-point-results'), result, reference, names);
+    // A newly measured ROI is not comparable with the old saved template.
+    window.rackResultTables.camera($('dp-point-results'), result, teaching ? null : reference, names);
     const quality = result?.registration;
-    const robot = evaluation?.robot_result;
+    const robot = teaching ? null : evaluation?.robot_result;
     window.rackResultTables.robotOffsets($('dp-robot-results'), result, robot, names);
     $('dp-robot-status').textContent = !quality ? '铆钉检测通过且标定有效后，显示横杆当前坐标与本配方标准坐标在机器人基坐标系中的差值。'
         : !quality.quality_passed ? '当前定位未通过筛选，不输出机器人坐标系偏差。'
+          : teaching ? [evaluation.teaching_reason, '铆钉坐标已计算，等待保存标准模板；本阶段尚未进行机器人坐标转换。请确认当前帧为标准位置，保存模板后再点击「开始计算」。'].filter(Boolean).join('；')
+          : robot?.success === false ? (robot.errorMessage || '机器人坐标转换失败，接口未提供具体原因，请查看设备日志。')
           : evaluation?.is_success === false || evaluation?.locate_ok === false ? '偏差仅供诊断，本次补偿校验未通过，禁止作为有效补偿发送。'
-          : robot?.success ? ((rivet ? (names.includes('P3') && !isLegacy(result, reference) ? 'A/B/C 分别对应上/中/下横杆；暂不发送 PLC。' : names.includes('P2') ? 'A 对应上横杆，B 对应下横杆；' : 'A 对应横杆，B 组清零；') + '正值沿机器人基坐标轴正方向。' : '') + (robot.same_pose_assumed ? '基准模板未保存拍照姿态，当前按相同拍照姿态计算。' : ''))
-            : robot?.errorMessage || '机器人坐标转换不可用，请检查手眼标定和拍照姿态。';
+          : robot?.success ? ((rivet ? (names.includes('P3') && !isLegacy(result, reference) ? 'A/B/C 分别对应上/中/下横杆；前两组（A/B）可写入 PLC，第三组（C）仅本机保留。' : names.includes('P2') ? 'A 对应上横杆，B 对应下横杆；' : 'A 对应横杆，B 组清零；') + '正值沿机器人基坐标轴正方向。' : '') + (robot.same_pose_assumed ? '基准模板未保存拍照姿态，当前按相同拍照姿态计算。' : ''))
+            : '本次未返回机器人坐标转换结果，请重新点击「开始计算」；若仍无结果，请查看设备日志。';
     const failed = !!evaluation && (result?.success === false || quality?.quality_passed === false
       || evaluation.is_success === false || evaluation.locate_ok === false || robot?.success === false);
     const reasons = [];
@@ -124,6 +128,7 @@
         : result?.success ? '已计算' : `${({'3d':'三维测量失败', input:'输入校验失败', configuration:'配置校验失败', calibration:'标定校验失败'})[result?.stage] || '计算失败'}：${result?.errorMessage || result?.errorCode || '未知原因'}`
       : '待检测';
     if (failed) $('dp-result-state').textContent = 'NG · 检测未通过';
+    else if (teaching && result?.success) $('dp-result-state').textContent = '铆钉检测通过 · 待保存标准模板';
     if (!failed && !quality && !evaluation?.result?.errorMessage) {
       $('dp-result-state').textContent = reference ? '基准已就绪 · 待检测' : '待建立基准模板';
     }

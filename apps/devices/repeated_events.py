@@ -11,7 +11,7 @@ class RepeatedEvents:
         self.states = {}
         self.lock = threading.RLock()
 
-    def observe(self, key, state, category, cause, action, outcome, *, level='INFO', trace_id=None, **context):
+    def observe(self, key, state, category, cause, action, outcome, *, level='INFO', trace_id=None, event_code=None, **context):
         now = self.clock()
         with self.lock:
             previous = self.states.get(key)
@@ -21,8 +21,8 @@ class RepeatedEvents:
                     return
                 previous['reported'] = now
                 event(category, cause, action, outcome, level=level, trace_id=previous['trace'],
-                      event_code=key + '.summary', count=previous['count'],
-                      duration_seconds=round(now-previous['start'], 3), **context)
+                      event_code=(event_code + '.summary') if event_code else (key + '.summary'),
+                      count=previous['count'], duration_seconds=round(now-previous['start'], 3), **context)
                 return
             if previous and previous['level'] != 'INFO':
                 event(category, '上一状态已结束', '汇总上一状态',
@@ -33,4 +33,4 @@ class RepeatedEvents:
             trace = trace_id or (previous['trace'] if previous and previous['level'] != 'INFO' and level == 'INFO' else new_trace())
             self.states[key] = dict(state=state, count=1, start=now, reported=now, level=level, trace=trace)
             event(category, cause, action, outcome, level=level, trace_id=trace,
-                  event_code=key + '.changed', count=1, duration_seconds=0, **context)
+                  event_code=event_code or (key + '.changed'), count=1, duration_seconds=0, **context)

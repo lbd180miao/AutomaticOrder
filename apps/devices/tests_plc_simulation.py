@@ -770,3 +770,92 @@ class ManualPlcSimulationTests(TestCase):
             self.assertTrue(body['real_plc_auto'])
             self.assertEqual(body['mode'], 'real_plc_auto')
             self.assertIsInstance(get_plc_adapter().transport, Snap7Transport)
+
+    def test_real_plc_debug_124_sustained_working_binds_and_logs_actual_address(self):
+        from apps.devices.adapters.plc import PLCAdapter
+        from apps.devices.models import PLCListenerLog
+        from apps.devices.plc_db100 import DEFAULT_SIM_PROFILE, _build_sim_profile_from_dict
+
+        Device.objects.create(code='PLC-REAL-124', name='PLC', device_type='PLC', address='192.0.2.10')
+        PkgTypeMapping.objects.update_or_create(
+            pkg_type_code='2LayerRack',
+            defaults={'rack_type': canonical_rack_type(2), 'plc_value': 1, 'enabled': True},
+        )
+        PLCListenerLog.objects.all().delete()
+
+        # Real PLC debug block DB2.DBB102..171: rack_working (170.7) is ALREADY True continuously.
+        transport = MemoryPLCTransport(size=DEFAULT_SIM_PROFILE.db_size)
+        transport.connect()
+        plc = PLCAdapter(transport=transport, db_profile=DEFAULT_SIM_PROFILE)
+        plc.write_point('rack_barcode', 'RK-DBG-01')
+        plc.write_point('rack_working', True)
+
+        mes = Mock()
+        mes.client = None
+        mes.get_rack_recipe.return_value = {
+            'success': True,
+            'pkg_type_code': '2LayerRack',
+            'mes_data': {'PkgTypeCode': '2LayerRack'},
+        }
+        mes.upload_product_barcode.return_value = {'success': True}
+
+        service = StationWorkflowService(plc=plc, mes_service=mes, vision_gateway=Mock())
+        # Baseline poll: rack_working is already True, scan_complete (124.0) is False.
+        service.poll_once()
+        mes.upload_product_barcode.assert_not_called()
+
+        # Product 1: only scan_complete (124.0) rises while rack_working (170.7) stays True.
+        plc.write_point('product_barcode', 'PROD-DBG-01')
+        plc.write_point('scan_complete', True)
+        service.poll_once()
+        service.poll_once()  # sustained high must not duplicate MES call
+        self.assertEqual(mes.upload_product_barcode.call_count, 1)
+        self.assertEqual(mes.upload_product_barcode.call_args.args[:2], ('PROD-DBG-01', 'RK-DBG-01'))
+
+        # Log must display actual debug address 124.0 instead of hardcoded 22.0.
+        self.assertTrue(
+            PLCListenerLog.objects.filter(category='mes', message__contains='扫码完成 124.0 0→1').exists()
+        )
+        self.assertFalse(
+            PLCListenerLog.objects.filter(category='mes', message__contains='扫码完成 22.0 0→1').exists()
+        )
+
+        # Product 2: reset 124.0 -> False, then True again with 170.7 never reset.
+        plc.write_point('scan_complete', False)
+        service.poll_once()
+        plc.write_point('product_barcode', 'PROD-DBG-02')
+        plc.write_point('scan_complete', True)
+        service.poll_once()
+        self.assertEqual(mes.upload_product_barcode.call_count, 2)
+        self.assertEqual(mes.upload_product_barcode.call_args.args[:2], ('PROD-DBG-02', 'RK-DBG-01'))
+
+        # Custom DB block (DB100) logs DB100.DBX124.0 cleanly.
+        PLCListenerLog.objects.all().delete()
+        custom_profile = _build_sim_profile_from_dict({'db_number': 100})
+        t100 = MemoryPLCTransport(size=custom_profile.db_size)
+        t100.connect()
+        plc100 = PLCAdapter(transport=t100, db_profile=custom_profile)
+        plc100.write_point('rack_barcode', 'RK-DB100-01')
+        plc100.write_point('rack_working', True)
+        svc100 = StationWorkflowService(plc=plc100, mes_service=mes, vision_gateway=Mock())
+        svc100.poll_once()
+        plc100.write_point('product_barcode', 'PROD-DB100-01')
+        plc100.write_point('scan_complete', True)
+        svc100.poll_once()
+        self.assertTrue(
+            PLCListenerLog.objects.filter(category='mes', message__contains='扫码完成 DB100.DBX124.0 0→1').exists()
+        )
+
+    def test_rack_working_state_bits_do_not_expose_pulse_buttons(self):
+        snapshot = plc_simulation.get_snapshot()
+        by_key = {item['key']: item for item in snapshot['inputs']}
+        self.assertFalse(by_key['rack_working']['supports_pulse'])
+        self.assertFalse(by_key['rack_working_2']['supports_pulse'])
+        for trigger_key in ('scan_complete', 'position_trigger', 'foam_trigger', 'boxing_trigger', 'boxing_trigger_2'):
+            self.assertTrue(by_key[trigger_key]['supports_pulse'], trigger_key)
+
+        sim_resp = self.client.get('/devices/plc-simulation/')
+        self.assertEqual(sim_resp.status_code, 200)
+        self.assertNotContains(sim_resp, 'data-action="pulse" data-key="rack_working"')
+        self.assertNotContains(sim_resp, 'data-action="pulse" data-key="rack_working_2"')
+        self.assertContains(sim_resp, 'data-action="pulse" data-key="scan_complete"')

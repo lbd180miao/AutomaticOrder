@@ -117,7 +117,7 @@ def _extract_side_summaries(result_detail):
     if not isinstance(sides, dict):
         return []
     side_labels = {'left': '左侧', 'right': '右侧'}
-    state_labels = {'NORMAL': '正常 (OK)', 'FALLEN': '倒伏 (NG)', 'UNKNOWN': '未判定'}
+    state_labels = {'NORMAL': '正常 (OK)', 'FALLEN': '泡棉异常 (NG)', 'UNKNOWN': '未判定'}
     rows = []
     for key, info in sides.items():
         if not isinstance(info, dict):
@@ -125,7 +125,7 @@ def _extract_side_summaries(result_detail):
         state = info.get('state') or info.get('observation') or ''
         rows.append({
             'side': side_labels.get(key, str(key)),
-            'state': state_labels.get(state, state or '—'),
+            'state': '缺棉 (NG)' if state == 'FALLEN' and info.get('defect_type') == 'MISSING' else state_labels.get(state, state or '—'),
             'is_ng': state == 'FALLEN',
             'is_ok': state == 'NORMAL',
             'reason': info.get('reason') or '',

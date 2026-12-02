@@ -53,6 +53,7 @@ class SimInputPoint:
     db2_address: str
     active_in_workflow: bool
     note: str
+    supports_pulse: bool = True
 
     def as_db_point(self) -> DB100Point:
         return DB100Point(
@@ -91,7 +92,7 @@ SIM_INPUT_POINTS: tuple[SimInputPoint, ...] = (
         db_size=1,
         db2_address='DB2.DBX22.0',
         active_in_workflow=True,
-        note='false → true 上升沿读取并锁定当前产品条码（允许同码重扫）',
+        note='false → true 上升沿读取并锁定当前产品条码（允许同码重扫）；按当前为 true 的料箱工作状态立即绑定并上传 MES',
     ),
     SimInputPoint(
         key='rack_barcode',
@@ -221,7 +222,8 @@ SIM_INPUT_POINTS: tuple[SimInputPoint, ...] = (
         db_size=1,
         db2_address='DB2.DBX68.7',
         active_in_workflow=True,
-        note='false → true 上升沿绑定产品到料框 1，并设为当前 3D 配方槽位',
+        note='料箱 1 工作状态位（非触发脉冲）：只要为 true 即执行料箱 1 流程（扫码完成即绑定料框 1，3D/2D 选用料框 1 默认配方）',
+        supports_pulse=False,
     ),
     SimInputPoint(
         key='rack_working_2',
@@ -234,7 +236,8 @@ SIM_INPUT_POINTS: tuple[SimInputPoint, ...] = (
         db_size=1,
         db2_address='DB2.DBX69.0',
         active_in_workflow=True,
-        note='false → true 上升沿绑定产品到料框 2，并设为当前 3D 配方槽位',
+        note='料箱 2 工作状态位（非触发脉冲）：只要为 true 即执行料箱 2 流程（扫码完成即绑定料框 2，3D/2D 选用料框 2 默认配方）',
+        supports_pulse=False,
     ),
 )
 
@@ -266,6 +269,7 @@ def _live_input_points(profile: DBMappingProfile | None = None) -> tuple[SimInpu
             db2_address=format_db_address(base.codec_type, offset, bit, db_number=db_number),
             active_in_workflow=base.active_in_workflow,
             note=base.note,
+            supports_pulse=base.supports_pulse and base.active_in_workflow and base.codec_type == 'BOOL',
         ))
     return tuple(resolved)
 
@@ -1220,6 +1224,7 @@ def get_snapshot() -> dict[str, Any]:
             'default_address': default_addr,
             'is_custom': db_number != DEFAULT_SIM_PROFILE.db_number or (point.db_offset, point.db_bit) != (default_off, default_bit),
             'active_in_workflow': point.active_in_workflow,
+            'supports_pulse': point.supports_pulse,
             'note': point.note,
             'value': input_values[point.key],
         })

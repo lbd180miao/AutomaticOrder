@@ -119,7 +119,7 @@ class OfflineDataPackageService:
             "source": camera_info.get("source", "workbench"),
             "description": str(description or ""),
             "recipe": self._recipe_metadata(recipe),
-            "layer": {"layer_no": int(layer_no)},
+            "layer": {"layer_no": int(layer_no or 1)},
             "camera": {
                 **self._json_safe(camera_info),
                 "pointcloud_unit": "mm",
@@ -406,7 +406,7 @@ class OfflineDataPackageService:
         return {
             "package_name": package_name,
             "created_at": metadata.get("created_at", ""),
-            "recipe_name": recipe.get("recipe_name", "未关联配方"),
+            "recipe_name": recipe.get("recipe_name") or "未关联配方",
             "recipe_id": recipe.get("recipe_id"),
             "position_no": recipe.get("position_no"),
             "layer_no": layer.get("layer_no"),

@@ -1,5 +1,9 @@
 # 三铆钉料架定位
 
+2026-12-01 检测补充：`rack_rivet_detection.py` 在原厂算法外增加多灰度圆环边界检测，用于亮环与绑带粘连、Hough 漏种子和暗色圆环。候选需具有完整圆形外边界、居中孔洞，并跨至少三个灰度阈值保持稳定；不扩大 ROI、不放宽三维取点或补偿门限。原厂实现及外观模板保持不变。工作台 ROI 草稿未保存时阻止计算，避免彩色草稿框与实际计算的旧 ROI 不一致。改变点数或 ROI 后仍须重新示教，旧标准不自动覆盖。
+
+回归验证：`python manage.py test apps.vision.tests_rivet_annular apps.vision.tests_rack_rivet apps.vision.tests_manual_teaching`；`node tools/test_roi_manual_calculation.cjs`。合成测试覆盖暗环、绑带粘连、残缺圆环、噪声、越界、多个候选和缺失深度，不将现场图像作为发布资源。
+
 适用工况：料架底部机械限位，整体位置固定。不求解整架位姿，不加入整架平移补偿。
 
 1. 在同帧二维原图上分别框选 P1（上横杆）、P2（下横杆）、P3（竖杆固定参照）。框内尽量只含一个铆钉，三个编号不能互换。两层/三层配置均需三个铆钉，并输出两组补偿。

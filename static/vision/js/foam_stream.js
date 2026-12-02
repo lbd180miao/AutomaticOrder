@@ -11,7 +11,7 @@
   const setText=(id,value)=>{const el=$(id);if(el&&el.textContent!==value)el.textContent=value;};
   const recipeId=()=>selectedRecipe?Number(selectedRecipe):null;
   const durationLabel=r=>r?.foam_duration_seconds?` · ${r.foam_duration_seconds}秒`:'';
-  const recipeLabel=r=>`${r.recipe_name} · ${r.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(r)}`;
+  const recipeLabel=r=>`${r.recipe_name} · ${r.foam_algorithm==='rack_4'?'四层':'二/三层'} · ${r.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(r)}`;
   function updateRecipeHint(){
     $('recipe').disabled=recipeBusy||opening;
     $('recipe-hint').textContent=mode==='live'&&!manual
@@ -19,7 +19,7 @@
       : '此处选择仅用于调试；退出相机调试后，自动恢复使用默认视觉配方。';
   }
   const waitForFrame=async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,20));};
-  const labels={NORMAL:'正常展开',FALLEN:'倒伏 NG',UNKNOWN:'未确认'};
+  const labels={NORMAL:'正常展开',FALLEN:'泡棉 NG',UNKNOWN:'未确认'};
   const clock=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}`;
   function error(message='') { setText('error',message); $('error').hidden=!message; }
   async function request(path, body, method='POST') {
@@ -35,7 +35,7 @@
   function pause() {playing=false;clearTimeout(timer);$('play').textContent='播放并检测';$('overlay').hidden=!token;$('overlay').textContent='已暂停';}
   function resetDisplay() {
     events={}; previousFrameAt=0; lastImageSrc='';
-    $('events').replaceChildren();$('events').textContent='本次尚未确认倒伏。';setText('event-count','0 次');
+    $('events').replaceChildren();$('events').textContent='本次尚未确认泡棉异常。';setText('event-count','0 次');
     $('verdict').className='fs-verdict unknown';setText('verdict-text','待检测');setText('verdict-reason','等待有效画面');
     for(const side of ['left','right']) {setText(side,'未确认');setText(`${side}-detail`,'等待有效画面');}
     setText('view','—');setText('latency','—');setText('fps','—');
@@ -44,8 +44,8 @@
     const r=data.result;
     const selection=data.selection||r;
     if(selection?.foam_color){
-      setText('profile-name',`${selection.recipe_name} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(selection)}`);
-      const key=`${selection.recipe_id}:${selection.foam_color}:${selection.foam_duration_seconds||''}`;
+      setText('profile-name',`${selection.recipe_name} · ${selection.foam_algorithm==='rack_4'?'四层':'二/三层'} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(selection)}`);
+      const key=`${selection.recipe_id}:${selection.foam_algorithm}:${selection.foam_color}:${selection.foam_duration_seconds||''}`;
       if(config.selectionKey&&config.selectionKey!==key)resetDisplay();
       config.selectionKey=key;
     }
@@ -57,11 +57,15 @@
     if(!r)return;
     const verdictClass=`fs-verdict ${r.state==='NORMAL'?'normal':r.state==='FALLEN'?'fallen':'unknown'}`;
     if($('verdict').className!==verdictClass)$('verdict').className=verdictClass;
-    setText('verdict-text',r.state==='FALLEN'?'NG · 检出倒伏':r.state==='NORMAL'?'OK · 正常展开':'未确认');
-    setText('verdict-reason',r.state==='FALLEN'?'当前检出倒伏 NG，后续检测结果自动更新。':r.state==='NORMAL'?'左右泡棉均通过多帧确认。':'等待清晰且定位可靠的连续画面，不输出 OK。');
+    const frameLabel={NORMAL:'OK',FALLEN:'NG',UNKNOWN:'未确认'}[r.frame_state];
+    const pending=r.foam_algorithm==='rack_4'&&r.confirmation_pending;
+    const missing=Object.values(r.sides||{}).some(s=>s.state==='FALLEN'&&s.defect_type==='MISSING');
+    setText('verdict-text',r.state==='FALLEN'?(missing?'NG · 检出缺棉':'NG · 泡棉异常'):r.state==='NORMAL'?'OK · 正常展开':pending?`单帧 ${frameLabel} · 多帧确认中`:'未确认');
+    setText('verdict-reason',r.state==='FALLEN'?'当前检出泡棉异常 NG，后续检测结果自动更新。':r.state==='NORMAL'?'左右泡棉均通过多帧确认。':pending?'当前形态已识别，等待连续帧确认；尚不自动放行。':'等待清晰且定位可靠的连续画面，不输出 OK。');
     for(const side of ['left','right']) {
       const s=r.sides[side];if(!s)continue;
-      setText(side,labels[s.state]||s.state);
+      const visual=r.foam_algorithm==='rack_4'?s.observation:s.state;
+      setText(side,visual==='FALLEN'&&s.defect_type==='MISSING'?'缺棉 NG':r.foam_algorithm==='rack_4'?`单帧 ${{NORMAL:'OK',FALLEN:'NG',UNKNOWN:'未确认'}[visual]}`:labels[s.state]||s.state);
       setText(`${side}-detail`,s.state==='UNKNOWN'&&s.observation!=='UNKNOWN'?`${labels[s.observation]}，确认 ${s.votes}/3 帧`:s.reason||'等待确认');
     }
     setText('view',r.registration.status==='REGISTERED'?`${r.registration.view==='far'?'远端':r.registration.view==='near'?'近端':r.registration.view} · 已定位`:'定位不足');
@@ -71,7 +75,7 @@
     for(const [side,t] of Object.entries(r.first_ng||{})) if(!(side in events)){
       if(!Object.keys(events).length)$('events').replaceChildren();events[side]=t;
       const row=document.createElement('div');row.className='fs-event';const stamp=document.createElement('time');stamp.textContent=`${t.toFixed(2)}s`;
-      const text=document.createElement('span');text.textContent=`${side==='left'?'左侧':side==='right'?'右侧':side}泡棉 · 确认倒伏`;
+      const text=document.createElement('span');text.textContent=`${side==='left'?'左侧':side==='right'?'右侧':side}泡棉 · 确认泡棉异常`;
       row.append(stamp,text);$('events').append(row);setText('event-count',`${Object.keys(events).length} 次`);
     }
   }

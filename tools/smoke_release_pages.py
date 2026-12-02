@@ -67,6 +67,8 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                 raise RuntimeError(f'{role} startup failed: {data}')
             assert 'device-foam-live' in response.text
             assert 'data-point="scan_complete"' in response.text
+            assert 'data-point="position_trigger"' in response.text
+            assert 'data-point="foam_trigger"' not in response.text
             settings_page = http.get(base + '/devices/settings/', timeout=5)
             assert settings_page.status_code == 200 and 'DB2.DBX22.0' in settings_page.text
             live = http.get(base + '/vision/api/foam/stream/live/', timeout=5).json()
@@ -82,8 +84,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             assert all(f'id="rp-default-{slot}"' in recipe_page.text for slot in (1,2))
             defaults = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
             assert defaults['success'] and 'rack_recipe_2_id' in defaults and 'active_rack_slot' in defaults
-            ready = [r for r in recipes['recipes'] if r['enabled'] and (r.get('rivet_template') or {}).get('ready')]
-            enabled = ready or [r for r in recipes['recipes'] if r['enabled']]
+            enabled = [r for r in recipes['recipes'] if r['enabled']]
             assert enabled, 'Need an enabled seed recipe to verify independent default persistence'
             headers = {'X-CSRFToken': http.cookies.get('csrftoken', ''), 'Referer': base + '/vision/recipes/'}
             chosen = [enabled[0]['id'], enabled[-1]['id']]
@@ -94,6 +95,16 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                 assert saved.status_code == 200 and saved.json()['success'], saved.text[:300]
             saved = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
             assert [saved['rack_recipe_id'], saved['rack_recipe_2_id']] == chosen
+            for recipe in enabled:
+                if recipe['layer_count'] != 4:
+                    continue
+                for slot in (1, 2):
+                    saved = http.post(base + '/vision/api/recipes/plc-defaults/',
+                                      json={'kind':'rack', 'rack_slot':slot, 'recipe_id':recipe['id']},
+                                      headers=headers, timeout=5)
+                    assert saved.status_code == 200 and saved.json()['success'], saved.text[:300]
+                saved = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
+                assert [saved['rack_recipe_id'], saved['rack_recipe_2_id']] == [recipe['id']] * 2
 
             workbench = http.get(base + '/vision/rack-locator/', timeout=5)
             assert workbench.status_code == 200 and 'value="4"' in workbench.text
@@ -104,7 +115,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             wb_js = http.get(base + '/static/vision/js/rack_locator_workbench.js', timeout=5)
             assert wb_js.status_code == 200 and 'releaseManualDebugOnLeave' in wb_js.text
             hb_js = http.get(base + '/static/devices/inspection_status.js', timeout=5)
-            assert hb_js.status_code == 200 and 'data-heartbeat-resume' in hb_js.text
+            assert hb_js.status_code == 200 and 'data-heartbeat-resume' in hb_js.text and 'position_trigger' in hb_js.text
             fs_js = http.get(base + '/static/vision/js/foam_stream.js', timeout=5)
             assert fs_js.status_code == 200 and 'showPendingUi' in fs_js.text
             assert http.get(base + '/devices/status/?section=log', timeout=5).status_code == 200

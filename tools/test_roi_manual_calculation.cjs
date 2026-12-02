@@ -59,6 +59,11 @@ const html = execFileSync('.venv/Scripts/python.exe', ['-c',
     assert.equal(rois.length, 2);
     assert.equal(matches.length, 0, 'drawing must not identify centers');
     await page.locator('#dp-evaluate').click();
+    await page.waitForFunction(() => document.querySelector('#dp-status').textContent.includes('ROI 草稿尚未保存'));
+    assert.equal(matches.length, 0, 'unsaved visible boxes must not silently calculate old ROI');
+    await page.locator('#dp-save-recipe').click();
+    await page.waitForFunction(() => document.querySelector('#dp-draft-status').textContent.includes('已保存'));
+    await page.locator('#dp-evaluate').click();
     await page.waitForFunction(() => document.querySelector('#dp-evaluate').disabled);
     await canvas.scrollIntoViewIfNeeded();
     const box = await canvas.boundingBox();

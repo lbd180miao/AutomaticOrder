@@ -47,24 +47,52 @@ class ExistingVisionGateway:
         self.service = service or VisionService()
         self.simulated = False
 
+    @staticmethod
+    def _resolve_position_recipe(rack_slot=None):
+        """Resolve and validate the automatic 3D recipe without blocking camera capture."""
+        from apps.vision.plc_defaults import get_default_recipe
+        from apps.vision.recipe_readiness import validate_automatic_recipe
+        try:
+            recipe = get_default_recipe('rack', rack_slot=rack_slot)
+        except Exception as exc:
+            return None, str(exc)
+        try:
+            validate_automatic_recipe(recipe)
+        except Exception as exc:
+            return recipe, str(exc)
+        return recipe, None
+
     def calculate_position_offsets(self, cycle, *, on_captured=None):
         if self.simulated:
             if on_captured is not None:
                 on_captured()
             return {axis: 0.0 for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')}
 
-        from apps.vision.plc_defaults import get_default_recipe
         from apps.devices.plc_position_debug import capture_position
 
+        rack_slot = (getattr(cycle, 'io_state', {}).get('pending') or {}).get('data', {}).get('rack_slot')
+        recipe, recipe_error = self._resolve_position_recipe(rack_slot)
         try:
-            recipe = get_default_recipe('rack', rack_slot=(getattr(cycle, 'io_state', {}).get('pending') or {}).get('data', {}).get('rack_slot'))
-        except ValueError as exc:
-            raise StationStepError(str(exc), AlarmSource.RECIPE) from exc
-        target_layer_no = recipe.layer_no
-        result = capture_position(recipe.id, target_layer_no, on_captured=on_captured, is_production=True)
+            if recipe is not None and not recipe_error:
+                result = capture_position(recipe.id, recipe.layer_no, on_captured=on_captured, is_production=True)
+            else:
+                result = capture_position(
+                    getattr(recipe, 'id', None),
+                    getattr(recipe, 'layer_no', 1) or 1,
+                    on_captured=on_captured,
+                    is_production=True,
+                    recipe_error=recipe_error,
+                )
+        except StationStepError:
+            raise
+        except Exception as exc:
+            raise StationStepError(str(exc), AlarmSource.VISION) from exc
+        if result.get('detection_only'):
+            return result
         if not result.get('is_success'):
             raise StationStepError(
-                result.get('error_message') or '3D 定位失败', AlarmSource.VISION,
+                result.get('error_message') or '3D 定位失败',
+                AlarmSource.RECIPE if recipe_error else AlarmSource.VISION,
             )
         return {axis: float(result[f'compensation_{axis}'])
                 for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')}
@@ -99,14 +127,11 @@ class ExistingVisionGateway:
         from concurrent.futures import Future
         from . import station_service
         from apps.vision.task_lifecycle import new_task, fail
-        from apps.vision.recipe_readiness import validate_automatic_recipe
-        from apps.vision.plc_defaults import get_default_recipe
         correlation = dict(correlation or {})
         import uuid
         task = new_task(correlation.get('job_id') or uuid.uuid4().hex)
+        recipe, recipe_error = self._resolve_position_recipe(correlation.get('rack_slot'))
         try:
-            recipe = get_default_recipe('rack', rack_slot=correlation.get('rack_slot'))
-            validate_automatic_recipe(recipe)
             # One capture plus one calculation may be in flight. Keep the slot
             # until the actual worker exits, including after logical timeout.
             from apps.vision.archive_queue import reserve
@@ -122,7 +147,10 @@ class ExistingVisionGateway:
             future.set_exception(exc)
             return future
         try:
-            future = self._submit_capture('3d', lambda: self._capture_position_job(correlation, task, recipe))
+            future = self._submit_capture(
+                '3d',
+                lambda: self._capture_position_job(correlation, task, recipe, recipe_error=recipe_error),
+            )
         except Exception as exc:
             # Submission can fail before a Future exists (e.g. executor shutdown).
             # No completion callback will run, so release both reservations here.
@@ -151,7 +179,7 @@ class ExistingVisionGateway:
         future.add_done_callback(completed)
         return future
 
-    def _capture_position_job(self, correlation, task, recipe):
+    def _capture_position_job(self, correlation, task, recipe, *, recipe_error=None):
         from concurrent.futures import ThreadPoolExecutor
         from django.db import close_old_connections
         from apps.vision.rack_location import Rack3DLocator
@@ -160,16 +188,23 @@ class ExistingVisionGateway:
         audit = dict(correlation, task_id=task.pk)
         stage(task, 'CAPTURING')
         locator = Rack3DLocator()
-        event('3d', '配方与标定预检通过', '启动 3D 相机采集', '开始采集',
-              event_code='vision.capture_started', recipe_id=recipe.pk, **audit)
+        recipe_id = getattr(recipe, 'pk', None) if recipe is not None else None
+        if recipe_error:
+            event('3d', f'配方异常但仍执行拍照：{recipe_error}', '启动 3D 相机采集（完成后判定 NG）', '开始采集',
+                  level='WARN', event_code='vision.capture_started', recipe_id=recipe_id, **audit)
+        else:
+            event('3d', '配方与标定预检通过', '启动 3D 相机采集', '开始采集',
+                  event_code='vision.capture_started', recipe_id=recipe_id, **audit)
         from time import perf_counter
         started = perf_counter()
-        acquired = locator.acquire_workbench(recipe_id=recipe.pk)
+        acquire_recipe_id = recipe_id if (recipe_id is not None and not recipe_error) else None
+        acquired = locator.acquire_workbench(recipe_id=acquire_recipe_id)
         event('3d', '采集及文件读取完成', '记录分阶段耗时', '已返回当前帧',
               event_code='vision.capture_timing', total_ms=round((perf_counter()-started)*1000,2),
               timings_ms=acquired.get('metadata', {}).get('capture_timings_ms', {}), **audit)
         check(task)
-        event('3d', '相机采集完成', '进入计算队列', '采集成功', event_code='vision.capture_completed', **audit)
+        event('3d', '相机采集完成', '进入计算队列' if not recipe_error else '保存画面并输出 NG', '采集成功',
+              event_code='vision.capture_completed', **audit)
         stage(task, 'QUEUED')
         if not hasattr(self, '_position_executor'):
             self._position_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='3d-calculate')
@@ -181,13 +216,42 @@ class ExistingVisionGateway:
                 payload = locator.persist_workbench(acquired)
                 event('3d', '当前帧持久化完成', '记录点云与预览保存耗时', '可恢复',
                       event_code='vision.frame_save_timing', elapsed_ms=round((perf_counter()-saving)*1000,2), **audit)
-                from apps.vision.archive_queue import prepare
-                prepare(task, recipe, payload, acquired['metadata'])
+                from apps.vision.archive_queue import prepare, enqueue
+                prepared = False
+                try:
+                    prepare(task, recipe, payload, acquired.get('metadata') or {})
+                    prepared = True
+                except Exception as archive_exc:
+                    if not recipe_error:
+                        raise
+                    event('3d', str(archive_exc), '准备 NG 历史归档失败', '继续完成 NG 输出，不影响拍照结果',
+                          level='WARN', event_code='vision.archive_failed', **audit)
                 payload['_acquired'] = acquired
                 check(task)
+                if recipe_error:
+                    from apps.devices.plc_position_debug import _attach_capture_images
+                    try:
+                        _attach_capture_images(task, payload, recipe=recipe, mark_ng=True)
+                    except Exception as img_exc:
+                        event('3d', str(img_exc), '附加 NG 采集画面失败', '继续完成 NG 输出',
+                              level='WARN', event_code='vision.image_attach_failed', **audit)
+                    message = f'3D 相机已完成拍照，判定 NG：{recipe_error}'
+                    if prepared:
+                        try:
+                            enqueue(task, {'task_id': task.pk, 'is_success': False, 'error_message': message})
+                        except Exception:
+                            pass
+                    raise StationStepError(message, AlarmSource.RECIPE)
                 result = capture_position(recipe.pk, recipe.layer_no, captured_payload=payload,
                                           is_production=True, task=task)
                 check(task)
+                if result.get('detection_only'):
+                    if not active(task).update(
+                            status='SUCCESS' if result.get('is_success') else 'FAILED',
+                            error_message=result.get('error_message', ''), stage='COMPLETED',
+                            finished_at=timezone.now(), updated_at=timezone.now()):
+                        raise StationStepError('任务已失效，拒绝迟到结果', AlarmSource.VISION)
+                    return result
                 if not result.get('is_success'):
                     raise StationStepError(result.get('error_message') or '3D 定位失败', AlarmSource.VISION)
                 values = {axis: float(result[f'compensation_{axis}']) for axis in ('x','y','z','x2','y2','z2')}
@@ -310,6 +374,13 @@ class ExistingVisionGateway:
         for attr in ('_capture_executors', '_calculate_executors'):
             executors = self.__dict__.pop(attr, None) or {}
             for executor in executors.values():
+                try:
+                    executor.shutdown(wait=False, cancel_futures=False)
+                except Exception:
+                    pass
+        for attr in ('_position_executor', '_foam_executor'):
+            executor = self.__dict__.pop(attr, None)
+            if executor is not None:
                 try:
                     executor.shutdown(wait=False, cancel_futures=False)
                 except Exception:
@@ -543,8 +614,20 @@ class StationWorkflowService:
                         and not valid_barcode(str(value or '').strip())):
                     continue
                 self._record_input(name, value, POINTS_BY_NAME[name].offset)
+        plc_points = getattr(self.plc, 'points_by_name', None)
+        scan_pt = plc_points.get('scan_complete') if isinstance(plc_points, dict) else None
+        if scan_pt is None:
+            scan_pt = POINTS_BY_NAME['scan_complete']
+        raw_db = getattr(self.plc, 'db_number', get_db_number())
+        scan_db = raw_db if isinstance(raw_db, int) else get_db_number()
+        scan_addr = f'{scan_pt.offset}.{scan_pt.bit}'
+        if scan_db != get_db_number():
+            scan_addr = f'DB{scan_db}.DBX{scan_addr}'
         events, messages = collect_events(
-            observed, samples, initialize=not getattr(self, '_inputs_initialized', False))
+            observed, samples,
+            initialize=not getattr(self, '_inputs_initialized', False),
+            scan_address=scan_addr,
+        )
         self._inputs_initialized = True
         if 'vision_rack_slot' in observed and (
             not getattr(self, '_vision_slot_synced', False)
@@ -570,23 +653,25 @@ class StationWorkflowService:
         handlers = {
             'mark_trigger': (StationPhase.WAIT_PRODUCT, self._product_trigger,
                              ('product_mes_upload_done', 'product_mes_upload_success')),
+            'local_stage': (StationPhase.WAIT_PRODUCT, self._local_stage_trigger, ()),
             'rack_trigger': (StationPhase.WAIT_RACK, self._rack_trigger, ('rack_done',)),
             'position_trigger': (StationPhase.WAIT_POSITION, self._position_trigger,
-                                 ()),
+                                 ('position_done', 'position_success')),
             'boxing_trigger': (StationPhase.WAIT_BOXING, self._mes_box_trigger, ('mes_upload_done',)),
         }
         changed = False
         # Pending HTTP work in one channel must not stop other independent channels.
         blocked = set()
-        # Dispatch fresh captures before old result writes or MES work.
+        # Prioritize vision while preserving order on its shared feedback channel.
         # Stable sorting preserves capture order within each camera.
         dispatch = sorted(queue, key=lambda job: not (
-            job['trigger'] == 'position_trigger'
-            and not job.get('capture_started')))
+            job['trigger'] == 'position_trigger'))
         for pending in dispatch:
             with trace_scope(ensure_trace(pending)):
                 trigger = pending['trigger']
-                channel = (trigger, pending.get('data', {}).get('rack_slot'))
+                # Both racks share these feedback bits; serialize each shared channel.
+                channel = (trigger, None if trigger in ('mark_trigger', 'position_trigger')
+                           else pending.get('data', {}).get('rack_slot'))
                 if channel in blocked:
                     continue
                 if trigger == 'boxing_trigger' and any(
@@ -599,16 +684,24 @@ class StationWorkflowService:
                 state['pending'] = pending
                 cycle.phase = phase
                 try:
+                    # Accept ownership of the shared feedback before camera/MES work.
+                    # Queued work on the other rack must not clear an active result.
                     if not pending.get('feedback_cleared'):
                         for name in feedback:
                             if name in ACTIVE_OUTPUT_NAMES:
-                                self.plc.write_point(name, False)
+                                self._write(name, False, POINTS_BY_NAME[name].offset)
                         pending['feedback_cleared'] = True
                         self._save_io(cycle)
                     result = execute(cycle, snapshot)
                 except RemotePending:
                     blocked.add(channel)
                 except Exception as exc:
+                    if not pending.get('feedback_cleared'):
+                        # Retry the reset; never start work or publish done on a failed reset.
+                        blocked.add(channel)
+                        record('plc', f'[报警] 新任务完成位清零失败，等待重试：{exc}')
+                        state.pop('pending', None)
+                        continue
                     # A camera/MES/recipe error belongs to this input only. Keep
                     # servicing other inputs instead of locking the shared station.
                     event(CATEGORIES.get(trigger, 'connection'), str(exc), '结束本路任务并处理失败输出',
@@ -620,6 +713,8 @@ class StationWorkflowService:
                     queue.remove(pending)
                     changed = True
                 else:
+                    if not result:
+                        blocked.add(channel)
                     if result:
                         queue.remove(pending)
                         changed = True
@@ -708,24 +803,28 @@ class StationWorkflowService:
         )
 
     def _write(self, name, value, offset):
-        # Only the eight outputs commissioned in the PLC participate in I/O.
+        # Only commissioned outputs participate in PLC I/O.
         if name not in ACTIVE_OUTPUT_NAMES:
             return
         plc_points = getattr(self.plc, 'points_by_name', POINTS_BY_NAME)
         point = plc_points.get(name) or POINTS_BY_NAME[name]
         db_number = getattr(self.plc, 'db_number', get_db_number())
         actual_offset = point.offset
+        from apps.devices.plc_db100 import format_db_address
+        address = format_db_address(point.data_type, actual_offset, point.bit, db_number=db_number)
         display = self._format_point_value(value)
         label = f'{point.description}（{name}）'
         try:
             self.plc.write_point(name, value)
         except Exception as exc:
             event('plc', '业务流程要求更新输出', f'写入 {label} = {display}', '写调用失败：' + str(exc),
-                  level='ERROR', event_code='plc.write_failed', point=name, value=value, db=db_number, offset=actual_offset)
+                  level='ERROR', event_code='plc.write_failed', point=name, value=value,
+                  db=db_number, offset=actual_offset, bit=point.bit, address=address)
             raise
         event_code = 'plc.axis_written' if name.startswith('layer_delta_') else 'plc.output_written'
         event('plc', '业务流程要求更新输出', f'写入 {label} = {display}', '写调用完成；回读确认以对应任务最终记录为准',
-              event_code=event_code, point=name, value=value, db=db_number, offset=actual_offset)
+              event_code=event_code, point=name, value=value,
+              db=db_number, offset=actual_offset, bit=point.bit, address=address)
         self.devices.record_signal(
             self.plc_device_code, name,
             int(bool(value)) if isinstance(value, bool) else value,
@@ -734,8 +833,10 @@ class StationWorkflowService:
         )
 
     def _write_failure_result(self, cycle):
-        """Overwrite failed vision results without touching handshake bits."""
+        """Publish failure results before asserting completion."""
         trigger = (cycle.io_state.get('pending') or {}).get('trigger')
+        if trigger == 'local_stage':
+            return
         phase = {'position_trigger': StationPhase.WAIT_POSITION,
                  'mark_trigger': StationPhase.WAIT_PRODUCT, 'rack_trigger': StationPhase.WAIT_RACK,
                  'foam_trigger': StationPhase.WAIT_FOAM, 'boxing_trigger': StationPhase.WAIT_BOXING}.get(trigger, cycle.phase)
@@ -761,6 +862,11 @@ class StationWorkflowService:
                   '清零未完成：' + ', '.join(failed_axes) if failed_axes else '六个清零写调用及回读确认完成',
                   level='ERROR' if failed_axes else 'WARN', event_code='plc.failure_zero_result', elapsed_ms=round((perf_counter()-clearing_started)*1000,2), cycle_id=getattr(cycle, 'pk', None),
                   job_id=(cycle.io_state.get('pending') or {}).get('position_job_id'))
+            try:
+                self._write('position_success', False, 71)
+                self._write('position_done', True, 71)
+            except Exception as exc:
+                record('3d', f'[报警] 定位失败反馈写入失败：{exc}')
             return
         failure_outputs = {
             StationPhase.WAIT_FOAM: (('foam_passed', False, 74),),
@@ -773,7 +879,8 @@ class StationWorkflowService:
             try:
                 self._write(name, value, offset)
             except Exception:
-                pass
+                # Never assert completion if publishing its result failed.
+                break
 
     def _product_trigger(self, cycle, snapshot):
         from apps.core.barcode_validator import validate_product_barcode
@@ -815,14 +922,15 @@ class StationWorkflowService:
                 pending['product_id'] = product.pk
                 cycle.save(update_fields=['workflow', 'io_state', 'updated_at'])
         product = Product.objects.get(pk=pending['product_id'])
+        round_id = pending['data'].get('rack_round') or cycle.io_state.get('active_rack_round') or ''
+        from apps.mes.binding_service import stage_local_product, sync_product_bound
+        stage_local_product(rack.rack_code, round_id, product.product_code)
         upload = self._mes_response(cycle, pending, MesAction.UPLOAD_PRODUCT_BARCODE,
             lambda: self.mes.upload_product_barcode(product.product_code, rack.rack_code,
                                                    product=product, rack=rack), product=product)
         success = bool(upload.get('success'))
         same_round = (not pending['data'].get('rack_round') or
                       pending['data']['rack_round'] == cycle.io_state.get('active_rack_round'))
-        round_id = pending['data'].get('rack_round') or cycle.io_state.get('active_rack_round') or ''
-        from apps.mes.binding_service import sync_product_bound
         sync_product_bound(rack.rack_code, round_id, product.product_code, upload, success=success)
         if success:
             err_key = f"mark_trigger:{pending.get('data', {}).get('rack_slot', 1)}"
@@ -845,6 +953,25 @@ class StationWorkflowService:
                         workflow_state=WorkflowState.BARCODE_READ if same_round and cycle.rack_id == rack.pk else None)
         if not success:
             self._channel_failure(cycle, 'mark_trigger', upload.get('error') or '单件 MES 绑定失败', AlarmSource.MES)
+        return True
+
+    def _local_stage_trigger(self, cycle, snapshot):
+        from apps.core.barcode_validator import validate_product_barcode
+        from apps.mes.binding_service import stage_local_product
+        pending = self._accept(cycle, snapshot, 'local_stage', ('product_barcode',))
+        if pending is None:
+            return False
+        raw_product = pending['data'].get('product_barcode', '')
+        val = validate_product_barcode(raw_product, check_db_duplicate=False)
+        if not val.is_valid:
+            raise StationStepError(val.error_message, AlarmSource.SCANNER)
+        slot = pending['data'].get('rack_slot', 1)
+        round_id = pending['data'].get('rack_round') or f"local:{pending['accepted_at']}:{slot}"
+        binding = stage_local_product('', round_id, val.cleaned_code)
+        record(
+            'mes',
+            f'无有效料框{slot}码，产品条码 {val.cleaned_code} 已本机暂存到记录 #{binding.pk}（当前共 {len(binding.product_codes)} 件，不上传 MES）',
+        )
         return True
 
     def _mark_reset(self, cycle, snapshot):
@@ -943,7 +1070,10 @@ class StationWorkflowService:
             future = self._position_futures.get(job_id)
             if task:
                 expire(task)
-                if task.status == 'FAILED':
+                if task.status == 'FAILED' and task.stage == 'COMPLETED' and future and not future.done():
+                    return False
+                local_result = (future.result() if future and future.done() and not future.exception() else {})
+                if task.status == 'FAILED' and not local_result.get('detection_only'):
                     self._position_futures.pop(job_id, None)
                     raise StationStepError(task.error_message, AlarmSource.VISION)
             if future is None:
@@ -975,6 +1105,11 @@ class StationWorkflowService:
                 )
                 pending['values'] = values
                 self._save_io(cycle)
+        if pending['values'].get('detection_only'):
+            result = pending['values']
+            record('3d', '四层本机检测完成：' + ('OK' if result.get('is_success') else 'NG') + '；未写入 PLC')
+            self._set_phase(cycle, StationPhase.WAIT_POSITION_RESET)
+            return True
         # Recheck at the publication boundary, including queued/retried results.
         if asynchronous and pending.get('position_job_id'):
             from apps.vision.models import VisionTask
@@ -997,6 +1132,8 @@ class StationWorkflowService:
             actual = self.plc.read_point(f'layer_delta_{axis}')
             if actual != value:
                 raise StationStepError(f'{axis} 写后回读不一致：期望 {value}，实际 {actual}', AlarmSource.DEVICE)
+        self._write('position_success', True, 71)
+        self._write('position_done', True, 71)
         plc_feedback(pending.get('position_job_id'), 'VERIFIED')
         event('plc', '两组 XYZ 已写入且逐值回读通过', '完成本次定位回写', '六个值回读一致，执行成功', event_code='plc.write_verified', elapsed_ms=round((perf_counter()-plc_started)*1000,2), values=values, **audit)
         delta_z = Decimal(str(values['z']))

@@ -201,7 +201,9 @@ def record_and_analyze(runtime, adapter, generation):
             if runtime.halt.is_set() or generation != runtime.generation:
                 raise RuntimeError('本次 2D 分析已取消')
             runtime.trigger_phase = 'analyzing'
-        detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
+        detector = FoamStreamInspector(profile_path(selection.get('foam_algorithm', 'rack_2_3')), foam_color=selection['foam_color'], foam_algorithm=selection.get('foam_algorithm', 'rack_2_3'))
+        from .algorithms.foam_stream import FourLayerWindowDecision
+        window = FourLayerWindowDecision() if selection.get('foam_algorithm') == 'rack_4' else None
         result = preview = None
         fallen = None
         for index, timestamp in enumerate(metadata['timestamps']):
@@ -213,17 +215,23 @@ def record_and_analyze(runtime, adapter, generation):
             result = detector.process(frame, timestamp=timestamp, frame_id=index)
             result.update(selection)
             preview = encode_preview(frame, result)
+            if window is not None:
+                window.update(result, preview)
             if result['state'] == 'FALLEN':
                 fallen = (dict(result), preview)
         if result is None:
             raise RuntimeError('本次 2D 录像没有有效帧')
+        if window is not None:
+            result, preview = window.finish()
         # A confirmed fall anywhere in this recording must not be hidden by recovery.
         if fallen:
-            result, preview = fallen
+            if window is None:
+                result, preview = fallen
             from .foam_ng_log import record
             record(path.stem, result)
         metadata.update(status='complete', result=result)
         path.with_suffix('.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
+        published = False
         with runtime.lock:
             if generation == runtime.generation:
                 runtime.selection = selection
@@ -234,6 +242,22 @@ def record_and_analyze(runtime, adapter, generation):
                 runtime.recording_path = str(path)
                 if fallen:
                     runtime.ng_event += 1
+                published = True
+        if published and hasattr(runtime, '_audit'):
+            evidence = {
+                k: {a: b for a, b in v.items() if a != 'polygon'}
+                for k, v in (result.get('sides') or {}).items()
+            }
+            state_name = result.get('state') or 'UNKNOWN'
+            runtime._audit(
+                'decision',
+                (state_name, tuple((k, v.get('state')) for k, v in sorted((result.get('sides') or {}).items()))),
+                '2D 泡棉触发录像分析完成',
+                f'本次检测判定：{state_name}',
+                '依据：' + json.dumps({'sides': evidence, 'registration': result.get('registration')}, ensure_ascii=False)
+                + '；自动模式由结果线程回写 DB2.DBX96.0 / DB2.DBX96.1',
+                'ERROR' if state_name == 'FALLEN' else 'WARN' if state_name == 'UNKNOWN' else 'INFO',
+            )
     except Exception as exc:
         metadata.update(status='failed', error=str(exc))
         try:

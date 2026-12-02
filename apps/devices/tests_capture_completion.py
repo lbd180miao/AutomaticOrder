@@ -113,3 +113,55 @@ class AutomaticCaptureHistoryTests(TestCase):
             from django.template.loader import render_to_string
             html = render_to_string('vision/task_detail.html', {'task': task})
             self.assertIn('ROI 已变化', html)
+
+    def test_missing_or_invalid_recipe_still_captures_and_returns_ng(self):
+        import tempfile
+        from pathlib import Path
+        import numpy as np
+        from PIL import Image
+        from django.test import override_settings
+        from apps.vision.models import RackLocationRecipe, VisionTask
+
+        disabled = RackLocationRecipe.objects.create(recipe_name='disabled-debug', enabled=False, layer_count=2)
+        enabled = RackLocationRecipe.objects.create(recipe_name='bad-layer-debug', enabled=True, layer_count=2)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with override_settings(
+                DATA_DIR=root, MEDIA_ROOT=root, MEDIA_URL='/media/',
+                VISION_HISTORY_PACKAGE_DIR=root / '3d_SDK' / 'pic1',
+            ):
+                np.save(root / 'frame.npy', np.ones((8, 8, 3), dtype=np.float32) * 1000.0)
+                Image.new('RGB', (8, 8), (10, 20, 30)).save(root / 'frame.png')
+                Image.new('RGB', (8, 8), (40, 50, 60)).save(root / 'frame_image2d.png')
+                payload = {
+                    'pointcloud_token': 'frame.npy',
+                    'pointcloud_preview_url': '/media/frame.png',
+                    'raw_rgb_image_url': '/media/frame_image2d.png',
+                    'image_width': 8,
+                    'image_height': 8,
+                }
+                cases = [
+                    ('none-recipe', None, 1, '未选择有效的 3D 定位配方'),
+                    ('disabled-recipe', disabled.pk, 1, '不存在或已禁用'),
+                    ('missing-id', 999999, 1, '不存在或已禁用'),
+                    ('bad-layer', enabled.pk, 9, '当前层号超出配方范围'),
+                ]
+                for name, recipe_id, layer_no, expected in cases:
+                    with self.subTest(case=name):
+                        VisionTask.objects.all().delete()
+                        notified = []
+                        with patch('apps.vision.rack_location.Rack3DLocator.capture', return_value=payload) as capture:
+                            result = capture_position(recipe_id, layer_no, on_captured=lambda: notified.append(True))
+                        capture.assert_called_once()
+                        self.assertEqual(notified, [True])
+                        self.assertFalse(result['is_success'])
+                        self.assertIn('3D 相机已完成拍照，判定 NG', result['error_message'])
+                        self.assertIn(expected, result['error_message'])
+                        task = VisionTask.objects.get()
+                        self.assertEqual(task.status, 'FAILED')
+                        self.assertIn(expected, task.error_message)
+                        self.assertEqual(
+                            set(task.images.values_list('image_type', flat=True)),
+                            {'DEPTH', 'ORIGINAL', 'RESULT'},
+                        )

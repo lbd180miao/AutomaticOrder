@@ -12,8 +12,17 @@ from .algorithms.foam_stream import FoamStreamInspector, annotate
 from .foam_selection import current_selection, debug_selection
 
 
-def profile_path():
+def profile_path(foam_algorithm='rack_2_3'):
     import os
+    if foam_algorithm not in ('rack_2_3', 'rack_4'):
+        raise ValueError('无效的泡棉算法')
+    if foam_algorithm == 'rack_4':
+        override = getattr(settings, 'FOAM_FOUR_LAYER_PROFILE', None) or os.environ.get('FOAM_FOUR_LAYER_PROFILE')
+        if override:
+            return Path(override)
+        relative = Path('vision/foam_stream_templates/rack4/profile.json')
+        configured = Path(settings.MEDIA_ROOT) / relative
+        return configured if configured.is_file() else Path(settings.BASE_DIR) / 'media' / relative
     configured = Path(getattr(settings, 'FOAM_STREAM_PROFILE',
                              Path(settings.MEDIA_ROOT)/'vision/foam_stream_templates/pic2/profile.json'))
     # A frozen application's writable data directory can differ from its bundle.
@@ -49,7 +58,7 @@ class VideoSession:
             if width*height > 40_000_000 or self.total/self.fps > 3600:
                 raise ValueError('调试视频限制为 4000 万像素、60 分钟以内')
             self.selection = debug_selection(recipe_id) if recipe_id not in (None, '') else current_selection()
-            self.detector = FoamStreamInspector(profile_path(), foam_color=self.selection['foam_color'])
+            self.detector = FoamStreamInspector(profile_path(self.selection.get('foam_algorithm', 'rack_2_3')), foam_color=self.selection['foam_color'], foam_algorithm=self.selection.get('foam_algorithm', 'rack_2_3'))
         except Exception:
             self.capture.release()
             raise
@@ -69,7 +78,7 @@ class VideoSession:
             recipe_id = options.get('recipe_id', self.recipe_id)
             selection = debug_selection(recipe_id) if recipe_id not in (None, '') else current_selection()
             if selection != self.selection:
-                self.detector = FoamStreamInspector(profile_path(), foam_color=selection['foam_color'])
+                self.detector = FoamStreamInspector(profile_path(selection.get('foam_algorithm', 'rack_2_3')), foam_color=selection['foam_color'], foam_algorithm=selection.get('foam_algorithm', 'rack_2_3'))
                 self.selection = selection
             self.recipe_id = recipe_id
             if seek is not None:

@@ -100,7 +100,8 @@ def local_binding_save(request):
 
                 if error is None:
                     missing_bound = [item for item in bound_codes if item not in products]
-                    if not code or len(code) > 64 or len(bin_code) > 128 or any(len(x) > 128 for x in products):
+                    allow_blank_rack = bool(record.pk and not record.rack_code)
+                    if (not code and not allow_blank_rack) or len(code) > 64 or len(bin_code) > 128 or any(len(x) > 128 for x in products):
                         error = '料框码必填且不超过64字；产品条码和区位号不超过128字。'
                     elif record.pk and bound_codes and code != record.rack_code:
                         error = '已有产品条码成功绑定 MES，不可修改料框码。'
@@ -108,7 +109,8 @@ def local_binding_save(request):
                         preview = '、'.join(missing_bound[:3]) + (' 等' if len(missing_bound) > 3 else '')
                         error = f'以下产品条码已成功绑定 MES，不可在本地修改或删除（MES 无解绑接口）：{preview}'
                     elif (
-                        LocalBinding.objects.filter(rack_code=code)
+                        code
+                        and LocalBinding.objects.filter(rack_code=code)
                         .exclude(seal_status=LocalBinding.SealStatus.OK)
                         .exclude(pk=record.pk)
                         .exists()

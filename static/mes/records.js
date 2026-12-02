@@ -126,6 +126,7 @@ function openEditor(button) {
   bindingForm.elements.id.value = button ? button.dataset.edit : '';
   document.getElementById('binding-dialog-title').textContent = button ? '编辑绑定' : '新增绑定';
   bindingForm.elements.rack_code.readOnly = false;
+  bindingForm.elements.rack_code.required = !(button && !button.dataset.rack);
   bindingForm.elements.rack_code.title = '';
   boundSection.hidden = true;
   boundList.replaceChildren();
@@ -168,7 +169,7 @@ document.querySelectorAll('[data-edit]').forEach(button => button.addEventListen
 document.querySelectorAll('[data-delete]').forEach(button => button.addEventListener('click', () => {
   deleteForm.elements.id.value = button.dataset.delete;
   deleteForm.querySelector('.mes-form-error').textContent = '';
-  document.getElementById('binding-delete-rack').textContent = button.dataset.rack;
+  document.getElementById('binding-delete-rack').textContent = button.dataset.rack || button.dataset.rackLabel || '未扫料框码';
   deletion.showModal(); deletion.querySelector('[data-close]').focus();
 }));
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
@@ -221,7 +222,7 @@ if (sealDialog && sealForm) {
     const boundCount = Number(button.dataset.boundCount || codes.bound.length);
     activeSealUrl = button.dataset.url;
     sealTouchedServer = false;
-    rackEl.textContent = button.dataset.rack;
+    rackEl.textContent = button.dataset.rack || button.dataset.rackLabel || '未扫料框码';
     statusEl.textContent = button.dataset.statusLabel || button.dataset.status;
     const qtyParts = [expected > 0 ? `已绑 ${boundCount} / 期望 ${expected}` : `已绑 ${boundCount} 件（期望容量由 MES 返回）`];
     if (codes.pending.length > 0) qtyParts.push(`本次待绑 ${codes.pending.length} 件`);

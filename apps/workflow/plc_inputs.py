@@ -2,15 +2,17 @@
 from django.utils import timezone
 from uuid import uuid4
 
-TRIGGERS = ('scan_complete', 'position_trigger', 'boxing_trigger',
-            'boxing_trigger_2', 'rack_working', 'rack_working_2')
+EDGE_TRIGGERS = ('scan_complete', 'position_trigger', 'boxing_trigger', 'boxing_trigger_2')
+STATE_BITS = ('rack_working', 'rack_working_2')
+TRIGGERS = EDGE_TRIGGERS + STATE_BITS
 
 
 def valid_barcode(value):
     return bool(value) and value.casefold() != 'noread'
 
 
-def collect_events(observed, samples, *, initialize=False):
+def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
+    from apps.core.barcode_validator import validate_rack_barcode
     events, messages = [], []
     if 'scan_complete' not in observed:
         # A pending value from the old string-change contract is not a scan event.
@@ -25,6 +27,10 @@ def collect_events(observed, samples, *, initialize=False):
         working = [slot for slot, key in ((1, 'rack_working'), (2, 'rack_working_2')) if sample.get(key)]
         if working:
             observed['vision_rack_slot'] = working[0] if len(working) == 1 else 0
+        else:
+            # Both rack_working and rack_working_2 are False: close the active
+            # rack-less local staging round so the next active round creates fresh rows.
+            observed.pop('local_stage_round', None)
 
         for slot, field in ((1, 'rack_barcode'), (2, 'rack_barcode_2')):
             code = str(sample.get(field) or '').strip()
@@ -36,56 +42,122 @@ def collect_events(observed, samples, *, initialize=False):
                                    'data': {'rack_barcode': code, 'rack_slot': slot,
                                             'rack_round': observed[field + '_round']}})
                 messages.append(('rack', f'AGV 从 PLC 读到料框{slot}码：{code or "空"}；有效新码进入 MES 查询队列'))
-        if sample.get('scan_complete') and observed.get('scan_complete') is False:
+
+        scan_rising = bool(sample.get('scan_complete')) and observed.get('scan_complete') is False
+        working_became_true = [
+            (slot, key)
+            for slot, key in ((1, 'rack_working'), (2, 'rack_working_2'))
+            if sample.get(key) and observed.get(key) is False
+        ]
+        observed['scan_complete'] = bool(sample.get('scan_complete'))
+        observed['rack_working'] = bool(sample.get('rack_working'))
+        observed['rack_working_2'] = bool(sample.get('rack_working_2'))
+
+        if scan_rising:
             product = str(sample.get('product_barcode') or '').strip()
             observed['product_barcode'] = product
             observed['product_scan_at'] = now
             observed['product_scan_id'] = uuid4().hex
             observed['product_pending'] = valid_barcode(product)
-            messages.append(('mes', f'扫码完成 22.0 0→1，读取本次产品条码：{product or "空"}'
-                             + ('；等待料箱工作信号' if valid_barcode(product) else '；无效条码，等待重新扫码')))
+            if not valid_barcode(product):
+                scan_hint = '；无效条码，等待重新扫码'
+            elif len(working) == 1:
+                slot = working[0]
+                field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
+                live_rack = str(sample.get(field) or '').strip()
+                if valid_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid:
+                    scan_hint = f'；当前料箱 {slot} 工作中（true），立即执行料箱 {slot} 绑定'
+                else:
+                    scan_hint = f'；当前料箱 {slot} 工作中（true）且无有效料框码，本机暂存到料框 {slot} 当前轮次'
+            elif len(working) == 2:
+                scan_hint = '；检测到两路料箱工作状态均为 true，核对归属'
+            else:
+                scan_hint = '；当前无料箱处于工作中（true），等待料箱 1/2 工作中置 true'
+            messages.append(('mes', f'扫码完成 {scan_address} 0→1，读取本次产品条码：{product or "空"}{scan_hint}'))
+
         product = observed.get('product_barcode', '')
-        simultaneous_work = all(sample.get(name) and observed.get(name) is False
-                                for name in ('rack_working', 'rack_working_2'))
-        for name in TRIGGERS:
+
+        def _enqueue_product_binding(slot, source_signal, trigger_desc):
+            if not valid_barcode(product):
+                messages.append(('mes', f'{source_signal}：本次扫码产品码无效，等待有效条码后重新扫码'))
+                return False
+            field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
+            live_rack = str(sample.get(field) or '').strip()
+            has_valid_rack = valid_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid
+            if has_valid_rack:
+                data = {
+                    'rack_slot': slot,
+                    'rack_barcode': live_rack,
+                    'rack_round': observed.get(field + '_round'),
+                    'product_barcode': product,
+                    'product_scan_at': observed['product_scan_at'],
+                    'product_scan_id': observed['product_scan_id'],
+                }
+                # Consume at durable queue acceptance, not HTTP completion: a
+                # subsequent poll must not enqueue the same pending/failed upload.
+                observed['product_pending'] = False
+                events.append({'trigger': 'mark_trigger', 'source_signal': source_signal, 'data': data,
+                               'consumed': True, 'accepted_at': timezone.now().isoformat()})
+                messages.append(('mes', f'{trigger_desc}，锁定输入：{data}'))
+                return True
+
+            # No valid rack barcode: never reuse a cached rack barcode or call MES,
+            # but still consume and locally stage the product into this slot's round.
+            local_round_prefix = observed.get('local_stage_round')
+            if not local_round_prefix:
+                local_round_prefix = f'local:{now}:{uuid4().hex[:8]}'
+                observed['local_stage_round'] = local_round_prefix
+            data = {
+                'rack_slot': slot,
+                'rack_barcode': '',
+                'rack_round': f'{local_round_prefix}:{slot}',
+                'product_barcode': product,
+                'product_scan_at': observed['product_scan_at'],
+                'product_scan_id': observed['product_scan_id'],
+            }
+            observed['product_pending'] = False
+            events.append({'trigger': 'local_stage', 'source_signal': source_signal, 'data': data,
+                           'consumed': True, 'accepted_at': timezone.now().isoformat()})
+            messages.append(('mes', f'{trigger_desc}（无有效料框{slot}码，本机暂存产品条码，不上传 MES），锁定输入：{data}'))
+            return True
+
+        # rack_working / rack_working_2 are level state bits: whenever a rack is
+        # True it owns the station steps. Bind a pending scan as soon as a unique
+        # working rack is active (whether it stayed True or just became True).
+        if observed.get('product_pending', False) and (scan_rising or working_became_true):
+            if len(working) == 1:
+                slot = working[0]
+                sig = 'rack_working_2' if slot == 2 else 'rack_working'
+                desc = (f'扫码完成 {scan_address} 0→1（料箱 {slot} 工作中）'
+                        if scan_rising else f'料箱 {slot} 工作中（true）受理待绑定扫码')
+                _enqueue_product_binding(slot, sig, desc)
+            elif len(working) == 2:
+                if len(working_became_true) == 1:
+                    slot, sig = working_became_true[0]
+                    _enqueue_product_binding(slot, sig, f'料箱 {slot} 工作中（true）受理本次扫码')
+                elif len(working_became_true) == 2:
+                    messages.append(('mes', '[报警] 两个料箱工作信号同时上升，无法唯一确定产品归属；本次不绑定，请复位后重新触发'))
+                else:
+                    messages.append(('mes', '[报警] 两个料箱工作信号同时为高，无法唯一确定产品归属；本次不绑定，请仅保持一个料箱为 true'))
+
+        for name in ('position_trigger', 'boxing_trigger', 'boxing_trigger_2'):
             value = bool(sample.get(name))
             rising = value and observed.get(name) is False
             observed[name] = value
-            if name == 'scan_complete':
-                continue
             if not rising:
                 continue
             data = {}
             trigger = name
             if name == 'position_trigger':
                 data['rack_slot'] = observed.get('vision_rack_slot', 1)
-            if name.startswith(('rack_working', 'boxing_trigger')):
+            if name.startswith('boxing_trigger'):
                 slot = 2 if name.endswith('_2') else 1
                 field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
                 data = {'rack_slot': slot, 'rack_barcode': str(sample.get(field) or '').strip(),
                         'rack_round': observed.get(field + '_round')}
-                if name.startswith('rack_working'):
-                    if simultaneous_work:
-                        messages.append(('mes', '[报警] 两个料箱工作信号同时上升，无法唯一确定产品归属；本次不绑定，请复位后重新触发'))
-                        continue
-                    if not valid_barcode(product) or not valid_barcode(data['rack_barcode']):
-                        messages.append(('mes', f'{name}：本次扫码产品码或对应料框码无效，等待有效扫码及工作信号重触发'))
-                        continue
-                    if not observed.get('product_pending', False):
-                        messages.append(('mes', f'{name}：没有新的扫码完成上升沿或本次扫码已受理，跳过重复绑定：{product}'))
-                        continue
-                    data['product_barcode'] = product
-                    data['product_scan_at'] = observed['product_scan_at']
-                    data['product_scan_id'] = observed['product_scan_id']
-                    # Consume at durable queue acceptance, not HTTP completion: a
-                    # second edge must not enqueue the same pending/failed upload.
-                    observed['product_pending'] = False
-                    trigger = 'mark_trigger'
-                else:
-                    trigger = 'boxing_trigger'
+                trigger = 'boxing_trigger'
             events.append({'trigger': trigger, 'source_signal': name, 'data': data,
                            'consumed': True, 'accepted_at': timezone.now().isoformat()})
-            messages.append(('3d' if name == 'position_trigger' else
-                             '2d' if name == 'foam_trigger' else 'mes',
+            messages.append(('3d' if name == 'position_trigger' else 'mes',
                              f'{name} 0→1，锁定输入：{data}'))
     return events, messages

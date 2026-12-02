@@ -36,6 +36,18 @@ class DualDefaultsTests(TestCase):
         self.assertEqual(self.post(1, self.second.pk).status_code, 404)
         self.assertEqual(get_default_recipe('rack', 1), self.first)
 
+    def test_four_layer_choice_persists_without_plc_output_validation(self):
+        recipe = RackLocationRecipe.objects.create(recipe_name='four-layer', layer_count=4)
+        with patch('apps.vision.recipe_readiness.validate_automatic_recipe') as validate:
+            for slot in (1, 2):
+                response = self.post(slot, recipe.pk)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertTrue(response.json()['success'])
+                self.assertEqual(get_default_recipe('rack', slot), recipe)
+            validate.assert_not_called()
+        saved = self.client.get('/vision/api/recipes/plc-defaults/').json()
+        self.assertEqual([saved['rack_recipe_id'], saved['rack_recipe_2_id']], [recipe.pk, recipe.pk])
+
     def test_live_plc_levels_switch_both_vision_selections_without_barcodes(self):
         plc=PLCAdapter(MemoryPLCTransport())
         service=StationWorkflowService(plc=plc, mes_service=Mock(), vision_gateway=Mock(),

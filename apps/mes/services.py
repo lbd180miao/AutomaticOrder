@@ -38,13 +38,21 @@ def resolve_plc_rack_type(response):
     """Resolve against local configuration at the PLC boundary, including gateway responses."""
     inner = response.get('mes_data') or {}
     has_code = any(key in response for key in ('pkg_type_code', 'PkgTypeCode')) or 'PkgTypeCode' in inner
+    mapping = None
     if has_code:
         raw = response.get('pkg_type_code', response.get('PkgTypeCode', inner.get('PkgTypeCode')))
         code = str(raw).strip() if raw is not None else ''
+        mapping = PkgTypeMapping.objects.filter(pkg_type_code=code, enabled=True).first() if code else None
     else:
-        # Older REST/simulated responses have only the standard rack type.
-        code = {'两层': '2LayerRack', '三层': '3LayerRack', '五层': '5LayerRack'}.get(response.get('rack_type') or (response.get('recipe') or {}).get('rack_type'), '')
-    mapping = PkgTypeMapping.objects.filter(pkg_type_code=code, enabled=True).first()
+        # Older REST/simulated responses have only the rack type label (e.g. 两层/三层/四层/4层/五层).
+        rack_label = str(response.get('rack_type') or (response.get('recipe') or {}).get('rack_type') or '').strip()
+        from .rack_types import layer_count
+        layers = layer_count(rack_label)
+        code = f'{layers}LayerRack' if layers else ''
+        if code:
+            mapping = PkgTypeMapping.objects.filter(pkg_type_code=code, enabled=True).first()
+        if mapping is None and rack_label:
+            mapping = PkgTypeMapping.objects.filter(rack_type=rack_label, enabled=True).first()
     if mapping is None or mapping.plc_value is None:
         raise ValueError(f'PkgTypeCode={code or "空"} 未配置有效 PLC 写入值，请维护料框类型写进 PLC 映射库')
     return mapping.plc_value

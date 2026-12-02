@@ -278,7 +278,8 @@ class WhiteStreamTests(SimpleTestCase):
              patch('apps.vision.foam_live.current_selection', return_value={
                  'recipe_id': 2, 'recipe_name': 'white', 'foam_color': 'white'}):
             live._sync_plc(adapter)
-        adapter.write_point.assert_called_once_with('foam_ok', False)
+        self.assertEqual([c.args for c in adapter.write_point.call_args_list],
+                         [('foam_ok', False)])
 
 
 class SystemBugRegressionTests(TestCase):

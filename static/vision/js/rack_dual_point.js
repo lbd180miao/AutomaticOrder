@@ -129,7 +129,7 @@
     // Selecting an existing ROI only arms redraw; it does not invalidate its saved box.
     $('dp-save-recipe').disabled = state.busy || state.capturing || !!state.drag;
     $('dp-save-recipe').textContent = saveFeedback === '正在保存…' ? '正在保存…' : '保存配方';
-    $('dp-draft-status').textContent = saveFeedback || (state.dirty ? 'ROI 草稿未保存 · 计算使用已保存配方' : state.config ? '已载入配方' : '请先载入图像和 ROI');
+    $('dp-draft-status').textContent = saveFeedback || (state.dirty ? 'ROI 草稿未保存 · 请先保存配方再计算' : state.config ? '已载入配方' : '请先载入图像和 ROI');
     $('dp-evaluate').disabled = state.busy || state.capturing;
 
   }
@@ -381,6 +381,7 @@
   }));
   $('dp-evaluate').addEventListener('click', () => action(async () => {
     if (!state.prepared || state.prepared.recipe_id !== recipeId() || state.prepared.frame !== currentFrame()?.pointcloud_token) await loadFrame();
+    if (!single() && state.dirty) throw new Error('ROI 草稿尚未保存，请先点击「保存配方」，再开始计算。彩色框是草稿，白色虚线是旧计算区域。');
     checkFrame(); state.result = null; state.centerPreview = null; state.evaluation = null; state.teachToken = null;
     if (single()) {
       if (roi()) await calculateRivet();
@@ -390,7 +391,7 @@
     if (!savedConfig?.rois?.length) throw new Error('请先完成 ROI 并保存配方，再点击开始计算。');
     const prepared = state.prepared;
     calculating = true; refresh();
-    status(state.dirty ? 'ROI 尚未保存，本次计算使用已保存配方…' : '正在使用已保存配方识别铆钉中心…');
+    status('正在使用已保存配方识别铆钉中心…');
     let data;
     try {
       data = await request(panel.dataset.cloudMatchUrl, {...frameRequest(), ...prepared,
@@ -402,11 +403,11 @@
     state.result = data.result; state.evaluation = data; state.teachToken = data.teach_token; state.reference = data.reference;
     draw();
     if (data.teaching_only || !data.reference) {
-      status('已按保存的配方计算铆钉中心，请检查后保存当前帧为铆钉标准模板。');
+      status([data.teaching_reason, '已计算铆钉中心。请确认当前图像为料架标准位置，点击右侧「保存当前帧为铆钉标准模板」，然后再次开始计算偏差。'].filter(Boolean).join('；'));
       return;
     }
     status(data.is_success === false ? [data.failure_reason, ...(data.result.registration?.failure_reasons || [])].filter(Boolean).join("；") : data.result.registration
-      ? data.result.success ? (data.detection_only ? '上中下横杆检测通过，三组偏差见右侧；暂不发送 PLC。' : '所选铆钉检测通过，坐标偏差与 A/B 补偿见右侧。')
+      ? data.result.success ? (data.plc_partial_groups ? '上中下横杆检测通过，三组偏差见右侧；前两组（A/B）可写入 PLC，第三组（C）仅本机保留。' : data.detection_only ? '上中下横杆检测通过，三组偏差见右侧；暂不发送 PLC。' : '所选铆钉检测通过，坐标偏差与 A/B 补偿见右侧。')
         : `检测未通过：${(data.result.registration.failure_reasons || ['请查看铆钉检测详情']).join('；')}。当前仅显示候选位置。`
       : data.result.success ? ['相机坐标已计算，右侧显示与标准模板的差值。', ...(data.result.warnings || [])].join('\n') : `${data.result.errorCode}：${data.result.errorMessage}`);
 

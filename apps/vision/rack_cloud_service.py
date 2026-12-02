@@ -73,13 +73,18 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     # Use the same concrete validation for history and automatic PLC output.
     # Keep legacy flags as derived metadata only, never as an input gate.
     from apps.devices.plc_position_debug import dual_group_position
-    detection_only = config.get('rack_layers') == 4
-    converted = dual_group_position(payload, recipe, detection_only=detection_only)
+    is_four_layer = config.get('rack_layers') == 4
+    converted = dual_group_position(payload, recipe)
     valid = converted['is_success']
-    allowed = valid and not detection_only
-    payload['detection_only'] = detection_only
-    if detection_only:
-        payload['plc_block_reason'] = '四层料架仅支持检测和显示三组偏差，暂不发送 PLC'
+    allowed = valid
+    payload['detection_only'] = False
+    payload['plc_partial_groups'] = is_four_layer
+    payload['plc_written_groups'] = ['A', 'B']
+    payload['local_only_groups'] = ['C'] if is_four_layer else []
+    payload['plc_block_reason'] = ''
+    payload['plc_note'] = (
+        '四层料架：前两组（A/B）写入 PLC，第三组（C）仅本机保留' if is_four_layer else ''
+    )
     payload['locate_ok'] = payload['is_success'] = valid
     if not valid:
         payload['error_message'] = converted['error_message']
@@ -88,15 +93,21 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
                                      else 'COMPENSATION_INVALID')
     payload['plc_publish_allowed'] = payload['compensation_valid'] = allowed
     event('3d', '铆钉识别和补偿校验完成', '检查是否允许写入 PLC',
-          '识别成功且补偿在限值内，允许后续回写；此步骤尚未写 PLC' if allowed else
-          (payload['plc_block_reason'] if valid and detection_only else '禁止有效补偿回写：' + payload['error_message']), level='INFO' if valid else 'ERROR',
+          ('四层料架识别成功且三组补偿在限值内，允许前两组（A/B）写入 PLC，第三组（C）仅本机保留；此步骤尚未写 PLC'
+           if allowed and is_four_layer else
+           '识别成功且补偿在限值内，允许后续回写；此步骤尚未写 PLC' if allowed else
+           '禁止有效补偿回写：' + payload['error_message']), level='INFO' if valid else 'ERROR',
           event_code='vision.compensation_valid' if allowed else 'vision.compensation_rejected', offsets=offsets, **audit)
     payload['plc_payload'].update(plc_publish_allowed=allowed, compensation_valid=allowed)
     if allowed:
-        payload['plc_payload'].update({key: value for key, value in converted.items()
-                                       if key.startswith('compensation_')})
-    for group in payload['robot_groups'].values():
-        group['plc_publish_allowed'] = allowed
+        plc_comp_keys = ('compensation_x', 'compensation_y', 'compensation_z',
+                         'compensation_x2', 'compensation_y2', 'compensation_z2')
+        payload['plc_payload'].update({key: converted[key] for key in plc_comp_keys if key in converted})
+        if is_four_layer:
+            payload['plc_payload']['plc_written_groups'] = ['A', 'B']
+            payload['plc_payload']['omitted_groups'] = ['C']
+    for group_name, group in payload['robot_groups'].items():
+        group['plc_publish_allowed'] = allowed if group_name in ('A', 'B') else False
     timings = {'registration_ms': round((matched - started) * 1000, 1),
                'projection_validation_ms': round((perf_counter() - matched) * 1000, 1)}
     payload['timings_ms'] = timings
@@ -125,17 +136,25 @@ def archive_history(task, recipe, layer_no, cloud, metadata, result, image_path)
         return
     from .offline_data_service import OfflineDataPackageService
     from .offline_data_views import _hand_eye_matrix, _robot_pose_matrix
-    from .recipe_paths import resolve_history_3d_dir
+    from .recipe_paths import default_history_3d_dir, resolve_history_3d_dir
 
-    history_dir = resolve_history_3d_dir(recipe, create=True)
+    try:
+        history_dir = resolve_history_3d_dir(recipe, create=True)
+    except ValueError:
+        history_dir = default_history_3d_dir()
+        history_dir.mkdir(parents=True, exist_ok=True)
     service = OfflineDataPackageService(
         base_dir=history_dir,
         history=True,
         recipe_id=getattr(recipe, 'pk', None),
     )
+    raw_roi = getattr(recipe, 'roi_config', None)
+    roi_config = raw_roi if isinstance(raw_roi, dict) else {}
+    safe_layer = int(layer_no) if isinstance(layer_no, int) and not isinstance(layer_no, bool) and layer_no >= 1 else 1
+    meta = metadata if isinstance(metadata, dict) else {}
     return service.create_package(
-        cloud, _hand_eye_matrix(recipe), _robot_pose_matrix(recipe), recipe.roi_config,
-        recipe, layer_no, {**metadata.get('camera', {}), 'source': metadata.get('source', 'unknown')},
+        cloud, _hand_eye_matrix(recipe), _robot_pose_matrix(recipe), roi_config,
+        recipe, safe_layer, {**(meta.get('camera') or {}), 'source': meta.get('source', 'unknown')},
         result=result, image_2d_path=image_path, history_task=task,
     )
 
@@ -222,7 +241,7 @@ def annotate_camera_rois(image, config):
     """Draw the capture-time recipe's pixel ROIs on its 2D camera frame."""
     import cv2
     import math
-    annotated = image.copy()
+    annotated = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if image.ndim == 2 else image.copy()
     height, width = annotated.shape[:2]
     size = config.get('imageSize') or [width, height]
     sx, sy = width / float(size[0]), height / float(size[1])

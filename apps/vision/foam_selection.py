@@ -5,6 +5,12 @@ FOAM_DURATION_CHOICES = (5, 10, 15)
 DEFAULT_FOAM_DURATION_SECONDS = 5
 
 
+def validate_algorithm(value):
+    if value not in ('rack_2_3', 'rack_4'):
+        raise ValueError('泡棉算法只能选择二/三层料架或四层料架')
+    return value
+
+
 def validate_color(value):
     if value not in ('gray', 'white'):
         raise ValueError('泡棉颜色只能为灰色或白色')
@@ -30,6 +36,7 @@ def current_selection():
     recipe = resolve_default_recipe(defaults)
     return {'rack_slot': defaults.active_rack_slot, 'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
             'foam_color': validate_color(recipe.foam_color),
+            'foam_algorithm': validate_algorithm(recipe.foam_algorithm),
             'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds),
             'video_2d_dir': validate_video_2d_dir(recipe.video_2d_dir)}
 
@@ -47,5 +54,6 @@ def debug_selection(recipe_id):
         raise ValueError('调试配方不存在或已禁用，请重新选择')
     return {'recipe_id': recipe.pk, 'recipe_name': recipe.recipe_name,
             'foam_color': validate_color(recipe.foam_color),
+            'foam_algorithm': validate_algorithm(recipe.foam_algorithm),
             'foam_duration_seconds': validate_duration_seconds(recipe.foam_duration_seconds),
             'video_2d_dir': validate_video_2d_dir(recipe.video_2d_dir)}

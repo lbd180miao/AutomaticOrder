@@ -134,7 +134,7 @@
               <button type="button" class="plc-sim-toggle-btn" data-action="toggle" data-key="{{ item.key }}" data-current="{% if item.value %}true{% else %}false{% endif %}" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>
                 {% if item.value %}切换为 false{% else %}切换为 true{% endif %}
               </button>
-              {% if item.active_in_workflow %}
+              {% if item.supports_pulse %}
               <button type="button" class="plc-sim-pulse-btn" data-action="pulse" data-key="{{ item.key }}" title="发送一次 false→true→false 上升沿脉冲（350ms）" {% if not snapshot.enabled or snapshot.real_plc_auto %}disabled{% endif %}>脉冲</button>
               {% endif %}
               {% else %}

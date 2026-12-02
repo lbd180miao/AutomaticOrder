@@ -48,7 +48,7 @@ class LocalBinding(TimeStampedModel):
         OK = 'OK', 'OK'
         NG = 'NG', 'NG'
 
-    rack_code = models.CharField(max_length=64, db_index=True)
+    rack_code = models.CharField(max_length=64, blank=True, default='', db_index=True)
     rack_round = models.CharField(max_length=128, blank=True, default='', db_index=True)
     product_codes = models.JSONField(default=list, blank=True)
     bound_product_codes = models.JSONField(default=list, blank=True)
@@ -107,5 +107,22 @@ class LocalBinding(TimeStampedModel):
             text += f'（待绑 {pending_count}）'
         return text
 
+    @property
+    def rack_slot(self) -> int | None:
+        round_id = str(self.rack_round or '').strip()
+        if round_id.endswith(':1'):
+            return 1
+        if round_id.endswith(':2'):
+            return 2
+        return None
+
+    @property
+    def display_rack_code(self) -> str:
+        code = str(self.rack_code or '').strip()
+        if code:
+            return code
+        slot = self.rack_slot
+        return f'未扫料框码（料框 {slot}）' if slot in (1, 2) else '未扫料框码'
+
     def __str__(self):
-        return f'{self.rack_code} [{self.get_seal_status_display()}]'
+        return f'{self.display_rack_code} [{self.get_seal_status_display()}]'

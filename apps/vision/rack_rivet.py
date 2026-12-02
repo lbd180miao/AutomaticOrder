@@ -12,6 +12,16 @@ VERSION = 'rivet_absolute_v2'
 TARGETS = ('P1_rivet', 'P2_rivet', 'P3_rivet')
 
 
+def teaching_reason(reference, config):
+    if not reference:
+        return '当前配方尚未保存铆钉标准模板'
+    if reference.get('algorithm') != 'rivet' or reference.get('version') != VERSION:
+        return '当前配方保存的是旧算法标准，不能用于当前铆钉坐标比较'
+    if reference.get('config') != config:
+        return '当前 ROI 或识别模式与标准模板不一致'
+    return ''
+
+
 def inspect_roi(cloud, image, config, metadata, target):
     data = pointmap(cloud, metadata)
     if image.shape[:2] != data.shape[:2] or config.get('imageSize') != [image.shape[1], image.shape[0]]:

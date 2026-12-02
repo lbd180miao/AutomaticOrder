@@ -253,8 +253,9 @@ class PlcVisionResultWriter:
             result.plc_error_message = converted['error_message']
             result.save(update_fields=['plc_write_status', 'plc_error_message', 'updated_at'])
             return {'success': False, 'rejected': True, 'error': result.plc_error_message}
-        payload = {**payload, **{key: value for key, value in converted.items()
-                                if key.startswith('compensation_')},
+        plc_comp_keys = ('compensation_x', 'compensation_y', 'compensation_z',
+                         'compensation_x2', 'compensation_y2', 'compensation_z2')
+        payload = {**payload, **{key: converted[key] for key in plc_comp_keys if key in converted},
                    'compensation_valid': True,
                    **{f'offset_{axis}': converted[f'compensation_{axis}'] for axis in 'xyz'},
                    'offset_rz': result.result_data['robot_groups']['A']['rotation_deg']['rz']}
@@ -425,7 +426,12 @@ class RackLocationService:
 
 
     def acquire_workbench(self, recipe_id=None):
-        recipe = RackLocationRecipe.objects.get(pk=recipe_id, enabled=True) if recipe_id else None
+        recipe = None
+        if recipe_id:
+            try:
+                recipe = RackLocationRecipe.objects.get(pk=recipe_id, enabled=True)
+            except RackLocationRecipe.DoesNotExist:
+                recipe = None
         probe = recipe or RackLocationRecipe(recipe_name='WORKBENCH', layer_no=1, layer_count=3)
         frame, cloud = capture_input(self.frame_provider, probe, probe.position_no, probe.layer_no)
         image = frame.get('image_2d')

@@ -58,7 +58,17 @@ def api_device_health(request):
         fresh = bool(running and sample.get('sampled_at') and
                      time.monotonic() - sample['sampled_at'] <= STALE_AFTER and
                      not sample.get('error'))
-        names = ('product_barcode', 'scan_complete', 'rack_barcode', 'rack_barcode_2', 'rack_working', 'rack_working_2', 'foam_trigger')
+        names = (
+            'product_barcode',
+            'scan_complete',
+            'rack_barcode',
+            'rack_barcode_2',
+            'rack_working',
+            'rack_working_2',
+            'position_trigger',
+            'boxing_trigger',
+            'boxing_trigger_2',
+        )
         data['inputs'] = {
             'fresh': fresh, 'running': running, 'error': sample.get('error', ''),
             'checked_at': sample.get('checked_at'),
@@ -120,13 +130,13 @@ def _close_debug_plc(adapter):
 PLC_SCENES = (
     {
         'key': 'barcode', 'number': 1, 'name': '产品条码读取与绑定',
-        'subtitle': '扫码完成 22.0 上升沿读取新条码（允许同码）；工作中信号上升沿绑定对应料框',
+        'subtitle': '扫码完成 22.0 上升沿读取新条码（允许同码）；料箱 1/2 工作中为 true 即绑定对应料框',
         'phases': ('WAIT_PRODUCT', 'WAIT_MARK_RESET'),
         'points': (
             ('当前产品条码', 'product_barcode', 'DBB0', 'IN', 'text'),
             ('扫码完成', 'scan_complete', 'DBX22.0', 'IN', 'trigger'),
-            ('料箱 1 工作中', 'rack_working', 'DBX68.7', 'IN', 'trigger'),
-            ('料箱 2 工作中', 'rack_working_2', 'DBX69.0', 'IN', 'trigger'),
+            ('料箱 1 工作中', 'rack_working', 'DBX68.7', 'IN', 'state'),
+            ('料箱 2 工作中', 'rack_working_2', 'DBX69.0', 'IN', 'state'),
         ),
     },
     {

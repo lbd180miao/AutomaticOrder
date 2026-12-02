@@ -331,7 +331,7 @@ class FourLayerRivetTests(TestCase):
                 'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
             return evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image, layer_no=4)
 
-    def test_three_crossbar_offsets_and_no_plc_publication(self):
+    def test_three_crossbar_offsets_publish_first_two_groups_only(self):
         from unittest.mock import Mock
         from .rack_cloud_service import save_result
         from .rack_location import PlcVisionResultWriter
@@ -344,18 +344,32 @@ class FourLayerRivetTests(TestCase):
         np.testing.assert_allclose(payload['result']['delta_camera_mm'], [[1,2,3], [-4,5,-6], [7,-8,9]])
         np.testing.assert_allclose(payload['robot_result']['offsets'], [[-2,1,3], [-5,-4,-6], [8,7,9]])
         self.assertEqual(set(payload['robot_groups']), {'A', 'B', 'C'})
-        self.assertFalse(payload['plc_publish_allowed'])
-        self.assertFalse(payload['plc_payload']['compensation_valid'])
-        self.assertTrue(all(not g['plc_publish_allowed'] for g in payload['robot_groups'].values()))
-        self.assertFalse(dual_group_position(payload, self.recipe)['is_success'])
+        self.assertTrue(payload['plc_publish_allowed'])
+        self.assertTrue(payload['plc_partial_groups'])
+        self.assertEqual(payload['local_only_groups'], ['C'])
+        self.assertTrue(payload['plc_payload']['compensation_valid'])
+        self.assertTrue(payload['robot_groups']['A']['plc_publish_allowed'])
+        self.assertTrue(payload['robot_groups']['B']['plc_publish_allowed'])
+        self.assertFalse(payload['robot_groups']['C']['plc_publish_allowed'])
+        self.assertNotIn('compensation_x3', payload['plc_payload'])
+        self.assertNotIn('compensation_y3', payload['plc_payload'])
+        self.assertNotIn('compensation_z3', payload['plc_payload'])
+        converted = dual_group_position(payload, self.recipe)
+        self.assertTrue(converted['is_success'])
+        self.assertEqual(converted['plc_omitted_groups'], ['C'])
         record = save_result(self.recipe, payload, layer_no=4)
         record.refresh_from_db()
         self.assertEqual(record.result_data['robot_groups']['C']['translation_mm'], {'x':8, 'y':7, 'z':9})
         device = Mock()
+        device.adapter.send_rack_offsets.return_value = {'success': True}
         response = PlcVisionResultWriter(device_service=device).write(record)
-        self.assertFalse(response['success'])
-        self.assertIn('暂不发送 PLC', response['error'])
-        self.assertEqual(device.mock_calls, [])
+        self.assertTrue(response['success'], response)
+        sent = device.adapter.send_rack_offsets.call_args.args[0]
+        self.assertEqual((sent['compensation_x'], sent['compensation_y'], sent['compensation_z']), (-2.0, 1.0, 3.0))
+        self.assertEqual((sent['compensation_x2'], sent['compensation_y2'], sent['compensation_z2']), (-5.0, -4.0, -6.0))
+        self.assertNotIn('compensation_x3', sent)
+        self.assertNotIn('compensation_y3', sent)
+        self.assertNotIn('compensation_z3', sent)
 
     def test_third_crossbar_limit_is_checked(self):
         payload = self.evaluate([[0,0,0], [0,0,0], [0,0,11]])
@@ -382,7 +396,7 @@ class FourLayerRivetTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
 
 
-    def test_workbench_response_marks_four_layer_detection_only(self):
+    def test_workbench_response_marks_four_layer_partial_plc_output(self):
         import json
         import tempfile
         from pathlib import Path
@@ -406,7 +420,9 @@ class FourLayerRivetTests(TestCase):
             self.assertEqual(response.status_code,200,response.content)
             result=response.json()
             self.assertTrue(result['is_success'],result)
-            self.assertTrue(result['detection_only'])
-            self.assertFalse(result['plc_publish_allowed'])
-            self.assertIn('暂不发送 PLC',result['plc_block_reason'])
+            self.assertFalse(result['detection_only'])
+            self.assertTrue(result['plc_partial_groups'])
+            self.assertEqual(result['local_only_groups'], ['C'])
+            self.assertTrue(result['plc_publish_allowed'])
+            self.assertIn('前两组（A/B）', result['plc_note'])
             self.assertEqual(len(result['robot_result']['offsets']),3)

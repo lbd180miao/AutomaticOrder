@@ -131,19 +131,36 @@ def get_or_create_round_binding(rack_code: str, rack_round: str = '') -> LocalBi
             seal_status=LocalBinding.SealStatus.UNSEALED,
         )
 
-    existing = (
-        LocalBinding.objects.filter(rack_code=rack_code)
-        .exclude(seal_status=LocalBinding.SealStatus.OK)
-        .order_by('-updated_at', '-pk')
-        .first()
-    )
-    if existing is not None:
-        return existing
+    if rack_code:
+        existing = (
+            LocalBinding.objects.filter(rack_code=rack_code)
+            .exclude(seal_status=LocalBinding.SealStatus.OK)
+            .order_by('-updated_at', '-pk')
+            .first()
+        )
+        if existing is not None:
+            return existing
     return LocalBinding.objects.create(
         rack_code=rack_code,
         rack_round='',
         seal_status=LocalBinding.SealStatus.UNSEALED,
     )
+
+
+def stage_local_product(rack_code: str, rack_round: str, product_code: str) -> LocalBinding:
+    """Persist a scanned product barcode locally into the round's LocalBinding ledger.
+
+    Works with or without a rack_code. Only appends to product_codes (never
+    bound_product_codes), so MES binding status remains accurate until 20260802 succeeds.
+    """
+    binding = get_or_create_round_binding(rack_code, rack_round)
+    product_code = str(product_code or '').strip()
+    if product_code:
+        products = _dedupe_codes(list(binding.product_codes or []) + [product_code])
+        if products != (binding.product_codes or []):
+            binding.product_codes = products
+            binding.save(update_fields=['product_codes', 'updated_at'])
+    return binding
 
 
 def sync_rack_queried(rack_code: str, rack_round: str, response: dict | None, *, recipe=None) -> LocalBinding:
@@ -191,12 +208,14 @@ def sync_product_bound(
     product_code = str(product_code or '').strip()
     changed_fields = []
 
-    if success and product_code:
+    if product_code:
         products = _dedupe_codes(list(binding.product_codes or []) + [product_code])
-        bound = _dedupe_codes(list(binding.bound_product_codes or []) + [product_code])
         if products != (binding.product_codes or []):
             binding.product_codes = products
             changed_fields.append('product_codes')
+
+    if success and product_code:
+        bound = _dedupe_codes(list(binding.bound_product_codes or []) + [product_code])
         if bound != (binding.bound_product_codes or []):
             binding.bound_product_codes = bound
             changed_fields.append('bound_product_codes')
@@ -406,6 +425,14 @@ def _manual_seal_binding_locked(
                 'seal_status': binding.seal_status,
                 'error': '该料框已封箱（OK），禁止重复封箱',
             }
+
+    if not str(binding.rack_code or '').strip():
+        return {
+            'success': False,
+            'status_code': 400,
+            'seal_status': binding.seal_status,
+            'error': '该暂存记录尚未录入料框码，请先点击「编辑」填写料框码后再执行手动封箱',
+        }
 
     rack_val = validate_rack_barcode(binding.rack_code)
     if not rack_val.is_valid:

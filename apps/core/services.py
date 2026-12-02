@@ -191,7 +191,7 @@ class DashboardService:
 
         phase_signal_map = {
             StationPhase.WAIT_PRODUCT: ('DBX68.7 / DBX69.0', '等待产品、视觉或封箱触发', '按本框当前任务处理'),
-            StationPhase.WAIT_MARK_RESET: ('DBX68.7/69.0', '单件上传已处理', '等待下一次工作中信号上升沿'),
+            StationPhase.WAIT_MARK_RESET: ('DBX22.0', '单件上传已处理', '等待下一次扫码完成上升沿'),
             StationPhase.WAIT_RACK: ('DBB24/46', '等待料框到位触发', '读取 DBB24 料框码'),
             StationPhase.WAIT_RACK_RESET: ('DBW98/100', '料框处理已完成', '两路料架种类分别写回'),
             StationPhase.WAIT_POSITION: ('DBX68.3', '等待 3D 定位触发', '两组 XYZ 写入 DBD72/76/80、84/88/92'),
