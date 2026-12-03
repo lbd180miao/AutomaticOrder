@@ -57,7 +57,12 @@
     });
     const inputs = data.inputs || {};
     panel.querySelectorAll('[data-point]').forEach(cell => {
-      const value = inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
+      const isBarcode = ['product_barcode', 'rack_barcode', 'rack_barcode_2'].includes(cell.dataset.point);
+      if (isBarcode && !data.inputs) return;
+      const value = isBarcode && data.process
+        ? data.process.barcodes?.[cell.dataset.point]
+        : inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
+      cell.title = isBarcode && !inputs.fresh ? '最近一次条码记录；PLC 数据未实时更新' : '';
       const isWorking = cell.dataset.point.startsWith('rack_working');
       const isTrigger = ['scan_complete', 'position_trigger', 'boxing_trigger', 'boxing_trigger_2'].includes(cell.dataset.point);
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';
@@ -67,6 +72,7 @@
         : isWorking ? (active ? '是' : inactive ? '否' : '未知') : String(value);
       cell.classList.toggle('is-working', (isWorking || isTrigger) && active);
     });
+    if (data.process) document.dispatchEvent(new CustomEvent('inspection-process', {detail: data.process}));
   }
   async function poll() {
     try {
@@ -77,6 +83,8 @@
       }
     } catch (error) {
       render({});
+      const freshness = document.querySelector('[data-process-freshness]');
+      if (freshness) freshness.hidden = false;
     } finally {
       window.setTimeout(poll, 250);
     }

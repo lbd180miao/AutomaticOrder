@@ -77,6 +77,25 @@ def load_cloud(path, shape, unit):
 
 def measure_with_fallback(cloud, hit):
     primary = rt.measure(cloud, hit)
+    # A curved rim can contaminate the larger disk. Accept a smaller center
+    # only when two independently sized neighborhoods agree and both retain
+    # dense, surrounding support. Never repair missing depth this way.
+    if primary['status'] == 'UNSTABLE_DEPTH' and primary.get('retained_ratio', 0) >= .9:
+        centers = [rt.measure(cloud, hit, radius_ratio=ratio) for ratio in (.35, .25)]
+        supported = all(m['status'] == 'OK_ESTIMATE'
+                        and m.get('center_surrounded')
+                        and m.get('inlier_count', 0) >= 20
+                        and m['valid_ratio'] >= .8
+                        and m.get('retained_ratio', 0) >= .9
+                        and m.get('geometry_condition', float('inf')) <= 20
+                        for m in centers)
+        if supported and abs(centers[0]['z_mean_mm']-centers[1]['z_mean_mm']) <= 1.:
+            result = centers[0]
+            result['status'] = 'CENTER_CONSENSUS_ESTIMATE'
+            result['primary_measurement'] = primary
+            result['center_validation'] = centers[1]
+            result['quality_reasons'].append('外圈深度分散；两个中心采样范围均合格且平均深度差不超过1 mm')
+            return result
     if primary['status'] == 'OK_ESTIMATE' and not primary['center_surrounded']:
         primary['status'] = 'ONE_SIDED_SUPPORT'
         primary['candidate_xyz_mm'] = primary.pop('xyz_mm')

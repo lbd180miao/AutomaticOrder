@@ -441,7 +441,7 @@ class CameraAdapter(BaseDeviceAdapter):
         max_retries = hik_settings.get('MAX_RETRIES', 2)  # 添加重试次数配置
         retry_delay = hik_settings.get('RETRY_DELAY', 1)  # 重试延迟（秒）
 
-        if bool(camera_ip) != bool(pc_ip):
+        if not run_in_subprocess and bool(camera_ip) != bool(pc_ip):
             raise RuntimeError('HIK_CAMERA CAMERA_IP and PC_IP must be configured together.')
 
         self._prepare_runtime(sdk_lib_dir)

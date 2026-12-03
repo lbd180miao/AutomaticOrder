@@ -1,0 +1,50 @@
+{
+  "profile_sha256": "f5ca28c93af68007c41bbfc1829339c11d97a985eaabf1f8d9d995dd140bee9b",
+  "label_correction": {
+    "confirmed_missing_video": "foam_trigger_20261201_163443_29337674c38348e9a4e152b5b8194c15.avi",
+    "confirmed_missing_side": "right",
+    "scope": "原20段全部正常标签撤销，逐侧评价；第1段按同类图像复核，非用户独立标注。",
+    "confirmed_normal_video": "foam_trigger_20261201_162900_fcae27f887084705a0e4f9ce42630a01.avi",
+    "confirmed_normal_frame": 0,
+    "confirmed_empty_frame": {
+      "video": "foam_trigger_20261201_163227_e8ffdd65c21240209ba7b7b88c416334.avi",
+      "frame": 13,
+      "expected": "UNKNOWN: inspection region not reliably located"
+    },
+    "confirmed_normal_clip11_frames": [
+      0,
+      12
+    ]
+  },
+  "scope": "Single user-specified recording replay; not a teaching clip.",
+  "videos": [
+    {
+      "video": "foam_trigger_20261202_143003_91b028efd4d74e90a888d08b06438efd.avi",
+      "frames": 26,
+      "teaching_clip": false,
+      "window_state": "UNKNOWN",
+      "single_frame_states": {
+        "UNKNOWN": 26
+      },
+      "frame_states": {
+        "UNKNOWN": 26
+      },
+      "registered_frames": 0,
+      "first_ng": {},
+      "defects": {
+        "left": null,
+        "right": null
+      },
+      "mean_algorithm_ms": 503.32,
+      "timestamps_source": "recorded_fps",
+      "window": {
+        "frames": 26,
+        "unknown_frames": 26,
+        "last_frame_state": "UNKNOWN",
+        "evidence_frame_id": 25,
+        "policy": "confirmed_ng_then_unresolved_ng_then_confirmed_normal"
+      },
+      "note": "Independent user video; frame times derived from AVI FPS, no original sidecar available."
+    }
+  ]
+}

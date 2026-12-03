@@ -31,7 +31,7 @@ token = json.loads(pairing.read_text())['token']
 (STAGE / 'gateway.json').write_text(json.dumps({
     'port': 8001, 'token': token,
     'mes_url': 'http://10.252.165.162/MESService/BaseService.svc?singleWsdl',
-    'factory_code': '1060', 'prod_line_code': 'I308', 'mes_timeout': 8,
+    'factory_code': '1060', 'prod_line_code': 'I004', 'mes_timeout': 8,
     'mes_authorization': '', 'mes_headers': {},
 }, ensure_ascii=False, indent=2), encoding='utf-8')
 print('Prepared database snapshot, independent build spec and paired configuration.')

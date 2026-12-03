@@ -499,7 +499,7 @@ def annotate(image, result):
     if frame.ndim == 2:
         frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
     h, w = frame.shape[:2]
-    colors = {NORMAL:(80,210,70), FALLEN:(40,40,240), UNKNOWN:(0,190,245)}
+    colors = {NORMAL:(80,210,70), FALLEN:(40,40,240), UNKNOWN:(80,210,70)}
     four_layer = result.get('foam_algorithm') == 'rack_4'
     display_state = result.get('frame_state', frame_observation(result)) if four_layer else result['state']
     for side, data in result.get('sides', {}).items():
@@ -509,15 +509,15 @@ def annotate(image, result):
             points = np.int32(np.array(data['polygon'])*[w,h])
             cv2.polylines(frame, [points], True, color, 2)
             x, y = points[0]
-            label = 'MISSING NG' if side_state == FALLEN and data.get('defect_type') == 'MISSING' else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'UNKNOWN'}[side_state] if four_layer else side_state)
+            label = 'MISSING NG' if side_state == FALLEN and data.get('defect_type') == 'MISSING' else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'OK'}[side_state] if four_layer else ('OK' if side_state == UNKNOWN else side_state))
             cv2.putText(frame, f"{side}: {label}", (max(5,x), max(60,y-8)),
                         cv2.FONT_HERSHEY_SIMPLEX, .65, color, 2)
     cv2.rectangle(frame,(0,0),(w,38),(20,25,30),-1)
     label = 'MISSING NG' if display_state == FALLEN and any(
         side.get('defect_type') == 'MISSING' and side.get('observation' if four_layer else 'state') == FALLEN
-        for side in result.get('sides', {}).values()) else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'UNKNOWN'}[display_state] if four_layer else result['state'])
+        for side in result.get('sides', {}).values()) else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'OK'}[display_state] if four_layer else ('OK' if result['state'] == UNKNOWN else result['state']))
     if four_layer:
-        label = f"FRAME {label} | CONFIRM { {NORMAL:'OK', FALLEN:'NG', UNKNOWN:'PENDING'}[result['state']]}"
+        label = f"FRAME {label} | CONFIRM { {NORMAL:'OK', FALLEN:'NG', UNKNOWN:'OK'}[result['state']]}"
     cv2.putText(frame, f"{label} | {result['timestamp']:.2f}s | {result['elapsed_ms']:.0f}ms",
                 (12,26), cv2.FONT_HERSHEY_SIMPLEX, .7, colors[display_state], 2)
     return frame

@@ -256,7 +256,8 @@ def record_and_analyze(runtime, adapter, generation):
                 f'本次检测判定：{state_name}',
                 '依据：' + json.dumps({'sides': evidence, 'registration': result.get('registration')}, ensure_ascii=False)
                 + '；自动模式由结果线程回写 DB2.DBX96.0 / DB2.DBX96.1',
-                'ERROR' if state_name == 'FALLEN' else 'WARN' if state_name == 'UNKNOWN' else 'INFO',
+                'ERROR' if state_name == 'FALLEN' else 'INFO',
+                raw_state=state_name, effective_result='NG' if state_name == 'FALLEN' else 'OK',
             )
     except Exception as exc:
         metadata.update(status='failed', error=str(exc))

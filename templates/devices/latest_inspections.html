@@ -1,3 +1,4 @@
+{% if not section or section == "inspections" %}<div class="inspection-main">{% endif %}
 {% if section != 'foam' %}
 <article class="inspection-card" data-inspection="rack">
   <header><h2>3D 料架定位</h2>{% if rack_task.status == 'FAILED' %}<strong class="inspection-verdict fail">NG</strong>{% elif rack_task.status == 'RUNNING' %}<strong class="inspection-verdict">计算中</strong>{% elif rack %}<strong class="inspection-verdict {% if rack.is_success %}pass{% else %}fail{% endif %}">{% if rack.is_success %}OK{% else %}NG{% endif %}</strong>{% endif %}</header>
@@ -24,9 +25,12 @@
 {% include 'devices/foam_live_card.html' %}
 {% endif %}
 {% if not section or section == "inspections" %}
-{% include "devices/inspection_status.html" %}
 <section class="inspection-card inspection-combined-log" data-inspection="log">
   {% include "devices/inspection_log.html" %}
 </section>
-
+</div>
+<div class="inspection-sidebar">
+{% include "devices/inspection_status.html" %}
+{% if show_process %}{% include "devices/process_panel.html" %}{% endif %}
+</div>
 {% endif %}

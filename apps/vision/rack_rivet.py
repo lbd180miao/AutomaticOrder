@@ -12,6 +12,28 @@ VERSION = 'rivet_absolute_v2'
 TARGETS = ('P1_rivet', 'P2_rivet', 'P3_rivet')
 
 
+def valid_point(point):
+    try:
+        xyz = np.asarray(point.get('xyz'), dtype=float)
+        return bool(point.get('success') and xyz.shape == (3,) and np.isfinite(xyz).all())
+    except (ValueError, TypeError):
+        return False
+
+
+def measurement_error(measurement):
+    coords = np.asarray(measurement.get('xyz_mm'), dtype=float)
+    if coords.shape == (3,) and np.isfinite(coords).all():
+        return ''
+    details = list(measurement.get('quality_reasons') or [])
+    spread = measurement.get('depth_spread_mm')
+    if spread is not None:
+        details.append(f'深度跨度 {spread:.2f} mm（上限 8 mm）')
+    if measurement.get('valid_count') is not None:
+        details.append(f"有效点 {measurement['valid_count']}/{measurement.get('sample_count', '—')}")
+    return '三维取点未通过：' + measurement.get('status', 'INVALID_DEPTH') + (
+        '；' + '，'.join(details) if details else '')
+
+
 def teaching_reason(reference, config):
     if not reference:
         return '当前配方尚未保存铆钉标准模板'
@@ -37,7 +59,9 @@ def inspect_roi(cloud, image, config, metadata, target):
     rows = [{'pixel': [hit['u'], hit['v']], 'score': hit.get('score'),
              'radius_px': hit.get('radius_px'), 'measurement': measure_with_fallback(data, hit)}
             for hit in (hits[:1] if not error else [])]
-    return {'success': bool(rows), 'pixels': [row['pixel'] for row in rows], 'rivets': rows,
+    if rows:
+        error = measurement_error(rows[0]['measurement'])
+    return {'success': bool(rows) and not error, 'pixels': [row['pixel'] for row in rows], 'rivets': rows,
             'candidates': hits, 'counts': counts, 'errorMessage': error}
 
 
@@ -67,9 +91,7 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
         error = candidate_error(hits)
         if not error:
             measurement = measure_with_fallback(data, hits[0])
-            coords = np.asarray(measurement.get('xyz_mm'), dtype=float)
-            if coords.shape != (3,) or not np.isfinite(coords).all():
-                error = '三维取点未通过：' + measurement['status']
+            error = measurement_error(measurement)
         pixel = [hits[0]['u'], hits[0]['v']] if hits else None
         if pixel and any(p and np.linalg.norm(np.asarray(pixel)-p) < 4 for p in pixels):
             error = '与其他编号识别到同一铆钉，请检查 ROI'
@@ -84,19 +106,25 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
                        'status': error or (measurement or {}).get('status', 'NO_DETECTION')})
         detections.append({'name': f'P{index}', 'candidates': hits, 'counts': counts,
                            'measurement': measurement, 'error': error})
-    result = {'success': not errors, 'coordinateSystem': 'camera', 'unit': 'mm',
+    success = not errors or (config.get('rack_layers') == 4 and len(targets) == 3
+                             and sum(p['success'] for p in points) >= 2)
+    result = {'success': success, 'coordinateSystem': 'camera', 'unit': 'mm',
               'algorithm_version': VERSION, 'points': points, 'pixels': pixels,
-              'detections': detections, 'errorCode': 'RIVET_INVALID' if errors else '',
-              'errorMessage': '；'.join(errors),
-              'registration': {'quality_passed': not errors, 'failure_reasons': errors}}
+              'detections': detections, 'errorCode': '' if success else 'RIVET_INVALID',
+              'errorMessage': '' if success else '；'.join(errors),
+              'warnings': errors if success else [],
+              'registration': {'quality_passed': success, 'failure_reasons': [] if success else errors}}
     return result
 
 
 def build_template(cloud, config, metadata, image):
     from django.utils import timezone
     result = measure(cloud, image, config, metadata)
-    if not result['success']:
-        raise ValueError(result['errorMessage'])
+    if not any(valid_point(p) for p in result['points']):
+        raise ValueError('没有有效铆钉坐标，无法保存标准模板')
+    result['warnings'] = list(dict.fromkeys(result.get('warnings', []) +
+        [p['status'] for p in result['points'] if not valid_point(p)]))
+    result.update(success=True, errorCode='', errorMessage='')
     return {'version': VERSION, 'algorithm': 'rivet', 'config': copy.deepcopy(config),
             'taught_at': timezone.now().isoformat(),
             'coordinate_system': 'camera', 'unit': 'mm',
@@ -120,8 +148,7 @@ def _recipe_summary(recipe):
     points = measurement.get('points') or []
     valid_points = (measurement.get('success') is True and measurement.get('coordinateSystem') == 'camera'
                     and measurement.get('unit') == 'mm' and [p.get('name') for p in points] == expected
-                    and all(p.get('success') and np.asarray(p.get('xyz')).shape == (3,)
-                            and np.isfinite(np.asarray(p['xyz'], float)).all() for p in points))
+                    and sum(valid_point(p) for p in points) >= (2 if config.get('rack_layers') == 4 else len(expected)))
     template_ready = (bool(targets) and reference.get('version') == VERSION and reference.get('algorithm') == 'rivet'
                       and reference.get('config') == config and valid_points)
     if not template_ready:
@@ -147,8 +174,11 @@ def match_template(cloud, metadata, reference, image):
         raise ValueError('当前相机与铆钉模板不一致')
     result = measure(cloud, image, reference['config'], metadata)
     if result['success']:
-        result['delta_camera_mm'] = (np.asarray([p['xyz'] for p in result['points']]) -
-            np.asarray([p['xyz'] for p in reference['measurement']['points']])).tolist()
+        standard = {p['name']: p for p in reference['measurement']['points']}
+        result['delta_camera_mm'] = [
+            (np.asarray(p['xyz']) - np.asarray(standard[p['name']]['xyz'])).tolist()
+            if valid_point(p) and valid_point(standard.get(p['name'], {})) else None
+            for p in result['points']]
     return result
 
 

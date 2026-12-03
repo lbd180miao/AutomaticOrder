@@ -110,10 +110,10 @@
 .page.inspection-page{max-width:none;padding:20px 24px 32px}
 .inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(290px,.65fr);gap:16px;align-items:start}
 /* Let the log consume spare viewport space without stretching the camera cards. */
-body:has(.inspection-page){height:100vh;height:100dvh;display:flex;flex-direction:column}
+body:has(.inspection-page){min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 body:has(.inspection-page)>.topbar{flex-shrink:0}
 .page.inspection-page{flex:1;display:flex;flex-direction:column;width:100%;min-height:0;padding-bottom:16px}
-.inspection-page>section{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.inspection-page>.inspection-results{flex:1;display:flex;flex-direction:column;min-width:0}
 .inspection-page .inspection-grid{flex:1;min-height:0;margin-bottom:0;grid-template-rows:max-content minmax(240px,1fr)}
 .inspection-page .inspection-combined-log{align-self:stretch;display:flex;flex-direction:column;min-height:240px}
 .inspection-page .inspection-combined-log>header,.inspection-page .inspection-combined-log>p{flex-shrink:0}
@@ -167,6 +167,74 @@ body:has(.inspection-page)>.topbar{flex-shrink:0}
 @media(max-width:760px){.inspection-log-heading .inspection-log-filter{flex-basis:100%}}
 
 /* PLC manual simulation entry, confirmation dialog and DB table page. */
+/* Keep the production view readable on industrial screens without browser zoom. */
+body:has(.inspection-page){--ui-font-increase:2px;font-size:clamp(16px,.85vw,22px)}
+body:has(.inspection-page)>.topbar{min-height:60px;height:auto;gap:22px;padding:8px 18px;flex-wrap:wrap}
+.page.inspection-page{padding:12px 16px}
+.inspection-page .inspection-grid{gap:16px;grid-template-rows:auto auto}
+.inspection-page .inspection-picture{height:clamp(280px,38vh,620px)}
+.inspection-page .inspection-card header,.inspection-page .inspection-card footer{padding:14px 16px}
+.inspection-page [data-inspection="rack"]>header,.inspection-page [data-inspection="foam"]>header{height:5em}
+/* Keep polling targets mounted without inserting status text above the previews. */
+.inspection-page [data-inspection="foam"]>.foam-live-state,.inspection-page [data-inspection="foam"]>.foam-live-error,.inspection-page [data-inspection="rack"]>p[role="alert"]{display:none}
+.inspection-page .inspection-card h2{font-size:1.25em}
+.inspection-page .inspection-verdict{font-size:2em}
+.inspection-page .inspection-status-body{padding:0 12px 10px}
+.inspection-page .inspection-device-list{margin-bottom:8px}
+.inspection-page .inspection-device-list li,.inspection-page .inspection-plc-values>div{padding:8px 0}
+.inspection-signal-details{margin-top:8px}
+.inspection-signal-details>summary{cursor:pointer;color:#526476}
+.inspection-grid:has(.inspection-process){grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(320px,.72fr)}
+.inspection-grid:has(.inspection-process) .inspection-combined-log{grid-column:1/3}
+.inspection-process{grid-column:3;align-self:stretch;min-height:260px;display:flex;flex-direction:column}
+.inspection-process header{flex-wrap:wrap;gap:4px}
+.inspection-process header small{margin:0;font-size:12px}
+.process-racks{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 12px 12px;min-height:0;flex:1}
+.process-racks>section{min-width:0;display:flex;flex-direction:column;border:1px solid #dbe4ed;border-radius:6px;padding:8px;background:#f8fafc}
+.process-racks h3{font-size:15px;margin:0 0 6px;display:flex;gap:4px;justify-content:space-between;flex-wrap:wrap}
+.process-racks h3 span{font-size:12px;color:#386892}
+.process-rack-code{font-weight:700;overflow-wrap:anywhere;color:#173d65}
+.process-racks p{margin:6px 0;font-size:12px}
+.process-racks ol{list-style:none;padding:0;margin:0;overflow:auto;min-height:80px;max-height:36vh;flex:1}
+.process-racks li{padding:5px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}
+.process-racks li small{font-size:11px;margin:0;color:#64748b}
+.process-error{color:#b42318;overflow-wrap:anywhere}
+.inspection-page .inspection-log{font-size:.9em;margin:0 12px 12px}
+.inspection-page .inspection-combined-log .inspection-log{flex:1;height:0;min-height:max(180px,36vh);max-height:max(360px,65vh);overflow-y:scroll;scrollbar-gutter:stable;scrollbar-width:auto;scrollbar-color:#8492a6 #e8eef4}
+.inspection-page .inspection-log::-webkit-scrollbar{width:14px}
+.inspection-page .inspection-log::-webkit-scrollbar-track{background:#e8eef4;border-radius:7px}
+.inspection-page .inspection-log::-webkit-scrollbar-thumb{background:#8492a6;border:3px solid #e8eef4;border-radius:7px;min-height:36px}
+.inspection-page .inspection-log::-webkit-scrollbar-thumb:hover{background:#526476}
+.inspection-page .connection-state{font-size:1em}
+.inspection-page .process-racks h3{font-size:1.05em}
+.inspection-page .process-racks p,.inspection-page .process-racks h3 span,.inspection-page .inspection-process header small{font-size:.875em}
+.inspection-page .process-racks li small{font-size:.8em}
+.inspection-page .inspection-card .inspection-log-heading{flex-wrap:nowrap;gap:16px;padding:8px 16px;overflow-x:auto}
+.inspection-page .inspection-log-heading .inspection-log-filter{flex:0 0 auto;flex-wrap:nowrap;align-items:center;gap:10px}
+.inspection-page .inspection-log-filter input,.inspection-page .inspection-log-filter select,.inspection-page .inspection-log-filter button{font:inherit;min-height:40px}
+.inspection-page .inspection-log-filter label{flex-direction:row;align-items:center;gap:6px;min-width:0;max-width:100%;white-space:nowrap;flex-shrink:0}
+.inspection-page .inspection-log-filter button{flex-shrink:0;white-space:nowrap}
+.inspection-page .inspection-log-actions{flex-wrap:nowrap;white-space:nowrap;flex-shrink:0}
+.inspection-page .inspection-card>p{padding:0 16px;overflow-wrap:anywhere}
+@media(max-width:650px){.inspection-page .inspection-picture{height:clamp(240px,38vh,380px)}.inspection-page .inspection-plc-values dt{white-space:normal;flex-shrink:1}}
+@media(max-width:1200px){.process-racks{grid-template-columns:1fr}.process-racks ol{max-height:150px}}
+@media(max-width:1050px){.inspection-grid:has(.inspection-process){grid-template-columns:repeat(2,minmax(0,1fr))}.inspection-process{grid-column:2}.inspection-grid:has(.inspection-process) .inspection-combined-log{grid-column:1}.inspection-page .inspection-grid{grid-template-rows:none}.inspection-page .inspection-status{grid-column:1/-1}.inspection-page .inspection-log{max-height:420px}}
+@media(max-width:650px){.inspection-grid:has(.inspection-process){grid-template-columns:1fr}.inspection-process,.inspection-grid:has(.inspection-process) .inspection-combined-log{grid-column:1}.inspection-process{grid-row:4}.process-racks{grid-template-columns:1fr 1fr}}
+
+/* Independent columns keep expanded PLC signals from pushing the log down. */
+.inspection-page .inspection-grid{grid-template-columns:minmax(0,2fr) minmax(320px,.72fr);grid-template-rows:auto;align-items:stretch}
+.inspection-main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto minmax(0,1fr);gap:16px;align-items:start;min-width:0}
+.inspection-sidebar{display:flex;flex-direction:column;gap:16px;min-width:0}
+.inspection-sidebar>.inspection-status{flex:none}
+.inspection-sidebar>.inspection-process{flex:1;min-height:300px}
+.inspection-process .process-racks{padding-top:12px;flex-basis:0;min-height:280px}
+.inspection-process .process-racks>section{min-height:0}
+.inspection-process .process-racks [data-process-products]{flex:1;height:0;min-height:180px;max-height:none;overflow-y:scroll;scrollbar-gutter:stable;scrollbar-color:#8492a6 #e8eef4;overscroll-behavior-y:contain;border:1px solid #dbe4ed;border-radius:6px;padding:0 8px;background:#fff}
+.inspection-process [data-process-products]:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.inspection-page .inspection-main .inspection-combined-log{grid-column:1/-1}
+@media(max-width:1050px){.inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){.inspection-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}}
+
 .plc-sim-card-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .plc-sim-clickable-card{cursor:pointer;transition:background .15s ease,border-color .15s ease}
 .plc-sim-clickable-card:hover{background:var(--surface-2);border-color:#cbd5e1}

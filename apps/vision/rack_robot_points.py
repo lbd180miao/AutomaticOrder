@@ -50,12 +50,21 @@ def robot_point_difference(current, reference, context):
     if names not in (('P1',), ('P1', 'P2'), ('P1', 'P2', 'P3')):
         raise ValueError('标准模板横杆点必须为 P1、P1/P2 或 P1/P2/P3')
 
+    partial = (reference or {}).get('config', {}).get('rack_layers') == 4
+    from .rack_rivet import valid_point
+    standard_valid = {p['name'] for p in reference['measurement']['points'] if valid_point(p)}
+    active = [p['name'] for p in (current or {}).get('points', [])
+              if valid_point(p) and p['name'] in standard_valid]
+    if partial and len(active) < 2:
+        raise ValueError('四层料架至少需要两个模板与当前帧均有效的同编号铆钉')
+    selected = tuple(n for n in names if n in active) if partial else names
+
     def points(measurement):
         if not measurement or not measurement.get('success') or measurement.get('coordinateSystem') != 'camera' or measurement.get('unit') != 'mm':
             raise ValueError('需要有效的相机坐标模板和当前测量结果')
         by_name = {p['name']: p for p in measurement['points']}
-        result = np.asarray([by_name[name]['xyz'] for name in names], float)
-        if len(measurement['points']) != len(names) or set(by_name) != set(names) or result.shape != (len(names), 3) or not np.isfinite(result).all() or not all(by_name[n].get('success') for n in names):
+        result = np.asarray([by_name[name]['xyz'] for name in selected], float)
+        if len(measurement['points']) != len(names) or set(by_name) != set(names) or result.shape != (len(selected), 3) or not np.isfinite(result).all() or not all(by_name[n].get('success') for n in selected):
             raise ValueError('参考点坐标无效或与模板不一致')
         return result
 
@@ -70,8 +79,11 @@ def robot_point_difference(current, reference, context):
     tc, ts = transform(context), transform(reference_context)
     cur = points(current) @ tc[:3, :3].T + tc[:3, 3]
     std = points(standard) @ ts[:3, :3].T + ts[:3, 3]
+    def aligned(values):
+        by_name = dict(zip(selected, values.tolist()))
+        return [by_name.get(name) for name in names]
     return {'success': True, 'coordinateSystem': 'robot_base', 'unit': 'mm',
-            'standard': std.tolist(), 'current': cur.tolist(), 'offsets': (cur-std).tolist(),
+            'standard': aligned(std), 'current': aligned(cur), 'offsets': aligned(cur-std),
             'context': context, 'reference_context': reference_context,
             'same_pose_assumed': previous is None, 'plc_publish_allowed': False}
 

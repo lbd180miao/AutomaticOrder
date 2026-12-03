@@ -90,6 +90,69 @@ def _annular_heads(gray, roi, min_radius, max_radius):
     return sorted(hits, key=lambda hit: hit['ranking_score'], reverse=True)
 
 
+def _dark_heads(gray, roi, min_radius, max_radius):
+    """Fallback: persistent closed dark core surrounded by a radial metal rim.
+
+    Work in original intensities: contrast enhancement alone can turn noise
+    into circles. Require angular support and an exterior background as well.
+    """
+    x, y, w, h = map(int, roi)
+    patch = cv2.GaussianBlur(gray[y:y+h, x:x+w], (3, 3), 0)
+    tracks = []
+    for threshold in range(10, 181, 3):
+        contours, _ = cv2.findContours((patch < threshold).astype('uint8'),
+                                      cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        for contour in contours:
+            if len(contour) < 12 or cv2.contourArea(contour) < 20:
+                continue
+            (u, v), (a, b), _ = cv2.fitEllipse(contour)
+            area = cv2.contourArea(contour)
+            if not (3 <= min(a, b) and max(a, b) <= 1.5*max_radius
+                    and min(a, b)/max(a, b) >= .6
+                    and .8 <= area/(np.pi*a*b/4) <= 1.15):
+                continue
+            core = (a+b)/4
+            angles = np.arange(32)*2*np.pi/32
+            def sample(radius):
+                return cv2.remap(patch.astype(np.float32),
+                                 (u+radius*np.cos(angles)).astype(np.float32)[None, :],
+                                 (v+radius*np.sin(angles)).astype(np.float32)[None, :],
+                                 cv2.INTER_LINEAR)[0]
+            radii = np.arange(max(min_radius*.7, core*1.4), max_radius*.85, .5)
+            if not len(radii):
+                continue
+            profiles = [sample(r) for r in radii]
+            index = int(np.argmax([np.percentile(p, 25) for p in profiles]))
+            radius = float(radii[index]/.75)
+            if not min_radius <= radius <= max_radius or min(u, v, w-1-u, h-1-v) < 1.6*radius:
+                continue
+            rim, outside, inside = profiles[index], sample(1.5*radius), sample(.5*core)
+            if (np.mean(rim-inside > 10) < .85 or np.mean(rim-outside > 5) < .65
+                    or np.median(rim-outside) < 8):
+                continue
+            item = (threshold, np.array([u, v]), radius)
+            track = next((t for t in tracks if t[-1][0] == threshold-3
+                          and np.linalg.norm(t[-1][1]-item[1]) < 1
+                          and abs(t[-1][2]-radius) < 2), None)
+            if track is None:
+                tracks.append([item])
+            else:
+                track.append(item)
+    hits = []
+    for track in sorted(tracks, key=len, reverse=True):
+        if len(track) < 3:
+            continue
+        center = np.median([p[1] for p in track], axis=0)
+        radius = float(np.median([p[2] for p in track]))
+        u, v = center + [x, y]
+        if any(np.hypot(u-p['u'], v-p['v']) < radius for p in hits):
+            continue
+        hits.append(dict(u=float(u), v=float(v), radius_px=radius,
+                         score=60., ranking_score=60., center_method='dark_core_radial_rim',
+                         center_rechecked=True, threshold_support=len(track)))
+    return hits
+
+
 def detect_image(gray, roi, min_radius=4, max_radius=20):
     # A complete fitted boundary is stronger evidence than a small texture patch.
     # Do not promote enclosing-circle fallbacks (which can be head fragments).
@@ -99,10 +162,26 @@ def detect_image(gray, roi, min_radius=4, max_radius=20):
         return rings, {'annular_verified': len(rings)}
     verified = [hit for hit in hits
                 if hit['center_method'] in ('boundary_circle_fit', 'stable_ellipse')]
+    # A crescent reflection on a dark head can itself fit a stable ellipse.
+    # Prefer the surrounding, angularly supported rim over that local highlight.
+    dark = _dark_heads(gray, roi, min_radius, max_radius)
+    if dark:
+        verified = [hit for hit in verified if not (
+            hit['center_method'] == 'stable_ellipse' and any(
+                np.hypot(hit['u']-head['u'], hit['v']-head['v']) < 1.5*head['radius_px']
+                for head in dark))]
+        for head in dark:
+            if not any(np.hypot(hit['u']-head['u'], hit['v']-head['v']) < head['radius_px']
+                       for hit in verified):
+                verified.append(head)
     if verified:
         verified.sort(key=lambda hit: hit['ranking_score'], reverse=True)
         return verified, {'geometry_verified': len(verified)}
-    return appearance_detect(gray, roi, min_radius, max_radius)
+    appearance, counts = appearance_detect(gray, roi, min_radius, max_radius)
+    if appearance:
+        return appearance, counts
+    counts['dark_verified'] = len(dark)
+    return dark, counts
 
 
 def candidate_error(hits):

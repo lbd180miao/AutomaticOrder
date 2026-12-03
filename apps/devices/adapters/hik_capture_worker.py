@@ -213,7 +213,9 @@ def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
         selected = None
         for index in range(devices.nDeviceNum):
             info = cast(devices.pDeviceInfo[index], POINTER(mvs.MV_CC_DEVICE_INFO)).contents
-            if requested_ip and info.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
+            if requested_ip:
+                if info.nTLayerType not in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
+                    continue
                 value = info.SpecialInfo.stGigEInfo.nCurrentIp
                 current_ip = '.'.join(str((value >> shift) & 0xff) for shift in (24, 16, 8, 0))
                 if current_ip != requested_ip:
@@ -436,7 +438,7 @@ def capture(payload):
             f'输出目录不可写 {output_dir}: {exc}'
         ) from exc
 
-    if payload.get('feature_file'):
+    if payload.get('feature_file') or payload.get('camera_ip'):
         return _capture_with_official_mvs(payload)
 
     try:

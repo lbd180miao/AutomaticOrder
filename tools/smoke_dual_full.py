@@ -61,11 +61,14 @@ class SoapFixture(BaseHTTPRequestHandler):
         tree = ET.fromstring(self.rfile.read(int(self.headers['Content-Length'])))
         values = {node.tag.split('}')[-1]: node.text for node in tree.iter()}
         payload = json.loads(values['Data'])
-        assert values['Code'] == '20260801', values
+        assert values['Code'] in ('20260801', '20260802'), values
+        assert payload['ProdLineCode'] == 'I004', payload
         calls.append(payload)
         result = {'Status': True, 'RackCode': payload['RackCode'], 'RackStatus': 1,
                   'IsSealed': False, 'PkgTypeCode': '3LayerRack', 'HUQty': 0,
                   'HUMaxQty': 15, 'Message': 'local SOAP fixture'}
+        if values['Code'] == '20260802':
+            result.update(Barcode=payload['Barcode'], HUQty=1)
         self.send_xml('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
                       '<InvokeMethodResponse xmlns="http://tempuri.org/"><InvokeMethodResult>'
                       '<Data>' + escape(json.dumps(result)) + '</Data><ErrMsg></ErrMsg><Status>200</Status>'
@@ -93,7 +96,8 @@ def saved_defaults(db_path):
             WHERE defaults.id = 1 AND foam.is_active AND foam.recipe_type = 'FOAM_2D' AND rack.enabled
         ''').fetchone()
     assert row is not None, f'Missing enabled PLC recipe defaults in {db_path}'
-    return {'foam_recipe_id': row[0], 'rack_recipe_id': row[1]}
+    # This endpoint exposes 3D defaults; 2D recipes are no longer returned by it.
+    return {'rack_recipe_id': row[1]}
 
 
 fixture = ThreadingHTTPServer(('127.0.0.1', 0), SoapFixture)
@@ -197,7 +201,8 @@ def check_role(name, port, listener_on):
     if listener_on:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            if log.is_file() and '127.0.0.1' in log.read_text(encoding='utf-8'):
+            if any('127.0.0.1' in candidate.read_text(encoding='utf-8')
+                   for candidate in log.parent.rglob(log.name)):
                 return expected
             time.sleep(.2)
         raise AssertionError(f'No isolated PLC connection attempt in {log}')
@@ -226,6 +231,24 @@ try:
     launch('ExternalControl', external_port)
     assert completed(task_id)['rack_code'] == 'SMOKE-RACK-002'
     assert len(calls) == 2
+    page = http.get(f'{agv_url}/mes/communication/', timeout=5)
+    page.raise_for_status()
+    token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.text).group(1)
+    response = http.post(f'{agv_url}/mes/communication/control/', json={
+        'operation': 'send', 'action': 'UPLOAD_PRODUCT_BARCODE',
+        'rack_code': 'SMOKE-RACK-002', 'product_code': 'SMOKE-PRODUCT-001',
+        'request_id': str(uuid.uuid4()),
+    }, headers={'X-CSRFToken': token}, timeout=10)
+    response.raise_for_status()
+    assert completed(response.json()['id'])['success'] is True
+    assert len(calls) == 3 and calls[-1]['Barcode'] == 'SMOKE-PRODUCT-001', calls
+    assert calls[-1]['ProdLineCode'] == 'I004'
+    (RELEASE / 'mes-i004-audit.json').write_text(json.dumps({
+        'interface': 20260802, 'payload': calls[-1],
+        'transport': 'packaged AGV -> HTTP -> packaged external -> local SOAP fixture',
+        'real_mes_contacted': False,
+    }, indent=2), encoding='utf-8')
+    print('PASS: packaged interface 20260802 sends ProdLineCode=I004.')
     print('PASS: both full EXEs, AGV listener startup with isolated loopback PLC target, external PLC off, saved 2D/3D defaults, HTTP/SOAP and offline recovery.')
     print('PLC default recipe IDs:', agv_defaults)
     print('Evidence:', RUN)

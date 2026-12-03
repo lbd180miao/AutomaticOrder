@@ -432,8 +432,12 @@ def dual_group_position(result, recipe, *, detection_only=False):
         if layers not in (2, 3, 4):
             layers = 3 if 'B' in groups else 2
         values = {}
+        if layers == 4 and len([n for n in ('A', 'B', 'C') if groups.get(n)]) < 2:
+            raise ValueError('四层料架至少需要两组有效机器人补偿')
         for name, suffix in (('A', ''), ('B', '2'), ('C', '3'))[:3 if layers == 4 else 2]:
             group = (result.get('robot_groups') or {}).get(name)
+            if layers == 4 and not group and (detection_only or name == 'C'):
+                continue
             if name == 'B' and layers == 2:
                 values.update({f'compensation_{axis}2': 0.0 for axis in 'xyz'})
                 continue

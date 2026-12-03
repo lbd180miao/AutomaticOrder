@@ -9,7 +9,7 @@
 环境变量（命令行参数优先）：
     RVC_CAMERA_SERVICE_HOST   默认 127.0.0.1
     RVC_CAMERA_SERVICE_PORT   默认 8001
-    RVC_CAMERA_IP             默认 169.254.10.202（留空则连接第一台设备）
+    RVC_CAMERA_IP             默认 192.168.192.220（留空则连接第一台设备）
     RVC_CAMERA_SN             按序列号连接（优先级高于 IP）
     RVC_CAMERA_ID             相机通道 0/1（双目机型），默认 0
     RVC_CAMERA_AUTO_CONNECT   1/0，默认 1
@@ -55,7 +55,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--ip",
-        default=os.environ.get("RVC_CAMERA_IP", "169.254.10.202"),
+        default=os.environ.get("RVC_CAMERA_IP", "192.168.192.220"),
         help="相机 IP；留空且未指定 SN 时连接枚举到的第一台设备",
     )
     parser.add_argument(

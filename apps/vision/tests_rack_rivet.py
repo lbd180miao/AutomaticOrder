@@ -89,6 +89,19 @@ class RivetTests(TestCase):
         self.assertEqual(preview['pixels'], [[10., 10.]])
         measure.assert_called_once()
 
+    def test_preview_retains_candidate_but_rejects_unstable_depth(self):
+        hit = dict(u=10., v=10., ranking_score=90.)
+        measurement = dict(xyz_mm=None, status='UNSTABLE_DEPTH',
+                           depth_spread_mm=13.93247, valid_count=206, sample_count=211)
+        with patch.object(rack_rivet, 'detect_image', return_value=([hit], {})), patch.object(
+                rack_rivet, 'measure_with_fallback', return_value=measurement):
+            result = rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, 'P1_rivet')
+        self.assertFalse(result['success'])
+        self.assertEqual(result['pixels'], [[10., 10.]])
+        self.assertEqual(result['rivets'][0]['measurement'], measurement)
+        self.assertIn('13.93 mm', result['errorMessage'])
+        self.assertIn('206/211', result['errorMessage'])
+
     def test_large_bright_head_uses_boundary_despite_texture_proposal(self):
         import cv2
         from .rack_rivet_detection import detect_image
@@ -112,6 +125,22 @@ class RivetTests(TestCase):
         np.testing.assert_allclose(result['offsets'], [[-202, 101, 303], [-205, 96, 294]])
         fixed = robot_point_difference(self.measurement(self.xyz+[10,20,30]), reference, self.context)
         np.testing.assert_allclose(fixed['offsets'], [[-20, 10, 30], [-20, 10, 30]])
+
+    def test_dark_ring_center_replaces_its_crescent_highlight_only(self):
+        from . import rack_rivet_detection as detection
+        head = dict(u=50., v=50., radius_px=15., ranking_score=60.,
+                    center_method='dark_core_radial_rim')
+        crescent = dict(u=37., v=42., radius_px=7., ranking_score=130.,
+                        center_method='stable_ellipse')
+        other = dict(u=90., v=90., radius_px=7., ranking_score=120.,
+                     center_method='stable_ellipse')
+        with patch.object(detection.rivet_test, 'detect', return_value=[crescent, other]), patch.object(
+                detection, '_annular_heads', return_value=[]), patch.object(
+                detection, '_dark_heads', return_value=[head]):
+            hits, _ = detection.detect_image(self.image, (0, 0, 60, 60))
+        self.assertNotIn(crescent, hits)
+        self.assertIn(head, hits)
+        self.assertIn(other, hits)
 
     def test_template_detection_service_and_both_plc_groups(self):
         with patch.object(rack_rivet, 'detect_image', side_effect=self.detector), patch.object(
@@ -376,6 +405,128 @@ class FourLayerRivetTests(TestCase):
         self.assertFalse(payload['is_success'])
         self.assertIn('C组', payload['error_message'])
         self.assertFalse(payload['plc_publish_allowed'])
+
+    def test_any_two_rivets_continue_local_calculation_without_reindexing(self):
+        f = self.fixture
+        for missing in (0, 1, 2):
+            with self.subTest(missing=missing):
+                samples = self.measures(f.xyz + [1, 2, 3])
+                samples[missing] = dict(xyz_mm=None, status='NO_DEPTH')
+                with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                        rack_rivet, 'measure_with_fallback', side_effect=samples), patch(
+                        'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
+                    payload = evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image)
+                self.assertTrue(payload['is_success'], payload['error_message'])
+                self.assertIsNone(payload['result']['delta_camera_mm'][missing])
+                self.assertIsNone(payload['robot_result']['offsets'][missing])
+                self.assertNotIn('ABC'[missing], payload['robot_groups'])
+                self.assertEqual(payload['plc_publish_allowed'], missing == 2)
+                for i in set(range(3)) - {missing}:
+                    np.testing.assert_allclose(payload['robot_result']['offsets'][i], [-2, 1, 3])
+
+    def test_only_one_valid_rivet_is_ng_and_partial_template_is_saved(self):
+        f = self.fixture
+        samples = self.measures(f.xyz)
+        samples[2] = dict(xyz_mm=None, status='NO_DEPTH')
+        with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                rack_rivet, 'measure_with_fallback', side_effect=samples):
+            reference = rack_rivet.build_template(f.cloud, f.config, f.metadata, f.image)
+            self.assertTrue(reference['measurement']['success'])
+            self.assertIsNone(reference['measurement']['points'][2]['xyz'])
+        samples[1] = dict(xyz_mm=None, status='NO_DEPTH')
+        with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                rack_rivet, 'measure_with_fallback', side_effect=samples):
+            payload = evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image)
+        self.assertFalse(payload['is_success'])
+        self.assertFalse(payload['plc_publish_allowed'])
+
+    def test_partial_template_compares_only_matching_valid_points(self):
+        f = self.fixture
+        for valid_indexes in ((0, 1), (0,), ()):
+            samples = [dict(xyz_mm=p.tolist(), status='OK_ESTIMATE') if i in valid_indexes
+                       else dict(xyz_mm=None, status='NO_DEPTH') for i, p in enumerate(f.xyz)]
+            with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                    rack_rivet, 'measure_with_fallback', side_effect=samples):
+                if not valid_indexes:
+                    with self.assertRaisesRegex(ValueError, '没有有效'):
+                        rack_rivet.build_template(f.cloud, f.config, f.metadata, f.image)
+                    continue
+                reference = rack_rivet.build_template(f.cloud, f.config, f.metadata, f.image)
+            self.recipe.roi_config['cloud_center_reference'] = reference
+            self.recipe.save(update_fields=['roi_config'])
+            self.recipe.refresh_from_db()
+            self.assertEqual(rack_rivet.recipe_summary(self.recipe)['ready'], len(valid_indexes) >= 2)
+            payload = self.evaluate([[1, 2, 3]] * 3)
+            self.assertEqual(payload['is_success'], len(valid_indexes) >= 2)
+            self.assertIsNone(payload['result']['delta_camera_mm'][2])
+            self.assertIn('P3', payload['local_calculation']['skipped_points'])
+            if len(valid_indexes) >= 2:
+                self.assertEqual(set(payload['robot_groups']), {'A', 'B'})
+                self.assertEqual(payload['robot_result']['offsets'], [[-2., 1., 3.], [-2., 1., 3.], None])
+                # Two current points alone are insufficient if only one matches the template.
+                current = f.measurement(f.xyz)
+                current['points'][0].update(success=False, xyz=None)
+                with self.assertRaisesRegex(ValueError, '同编号'):
+                    robot_point_difference(current, reference, f.context)
+
+    def test_canvas_loads_partial_template_without_converting_missing_coordinates(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from django.urls import reverse
+        from . import rack_dual_point_views as views
+        for count in (2, 1, 0):
+            with self.subTest(valid_points=count), tempfile.TemporaryDirectory() as folder:
+                points = copy.deepcopy(self.reference['measurement']['points'])
+                for point in points[count:]:
+                    point.update(success=False, xyz=None, status='NO_DEPTH')
+                self.recipe.roi_config['cloud_center_reference']['measurement']['points'] = points
+                self.recipe.save(update_fields=['roi_config'])
+                path = Path(folder) / 'frame.npy'
+                path.write_bytes(b'frame')
+                with patch.object(views, '_original_image', return_value=path), patch.object(
+                        views, '_read_image', return_value=self.fixture.image), patch.object(
+                        views, '_cloud_path', return_value=path):
+                    response = self.client.post(reverse('vision:rack_dual_point_prepare'),
+                        json.dumps({'recipe_id': self.recipe.pk}), content_type='application/json')
+                self.assertEqual(response.status_code, 200, response.content)
+                measurement = response.json()['reference']['measurement']
+                self.assertEqual(measurement['points'], points)
+                if count:
+                    np.testing.assert_allclose(measurement['center_xyz'], self.fixture.xyz[:count].mean(axis=0))
+                else:
+                    self.assertIsNone(measurement['center_xyz'])
+
+    def test_local_partial_calculation_persists_data_and_linked_log(self):
+        from apps.devices.models import PLCListenerLog
+        from .models import RackLocationResult
+        f = self.fixture
+        for missing in ((2,), (1, 2)):
+            with self.subTest(missing=missing):
+                samples = self.measures(f.xyz + [1, 2, 3])
+                for index in missing:
+                    samples[index] = dict(xyz_mm=None, status='NO_DEPTH')
+                with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                        rack_rivet, 'measure_with_fallback', side_effect=samples), patch(
+                        'apps.vision.rack_robot_points.workspace_context', return_value=f.context), patch(
+                        'apps.vision.rack_cloud_service.save_history_images'), patch(
+                        'apps.vision.rack_cloud_service.archive_history'):
+                    payload = evaluate_cloud(self.recipe, f.cloud, f.metadata,
+                                             camera_image=f.image, save_record=True)
+                record = RackLocationResult.objects.get(pk=payload['result_id'])
+                calculation = record.result_data['local_calculation']
+                self.assertEqual(record.is_success, len(missing) == 1)
+                self.assertEqual(calculation['valid_roi_count'], 3 - len(missing))
+                self.assertEqual(calculation['skipped_points'], [f'P{i+1}' for i in missing])
+                self.assertIsNone(calculation['points'][2]['robot_offset_mm'])
+                self.assertEqual(calculation['points'][2]['status'], '三维取点未通过：NO_DEPTH')
+                if len(missing) == 1:
+                    self.assertEqual(calculation['points'][0]['robot_offset_mm'], {'x': -2., 'y': 1., 'z': 3.})
+                log = PLCListenerLog.objects.filter(event_code='vision.local_calculation_completed').latest('pk')
+                self.assertEqual(log.context['result_id'], record.pk)
+                self.assertEqual(log.context['task_id'], record.vision_task_id)
+                self.assertEqual(log.context['local_calculation'], calculation)
+                self.assertIn('本步骤未写 PLC', log.message)
 
     def test_missing_third_roi_is_not_complete(self):
         from .rack_cloud_roi import config_status

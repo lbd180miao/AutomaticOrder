@@ -155,9 +155,11 @@ class PLCAdapter(BaseDeviceAdapter):
         heartbeat_interval=1,
         db_profile: DBMappingProfile | None = None,
         on_output_written=None,
+        audit_heartbeat=False,
     ):
         self.db_profile = db_profile or DEFAULT_OUTER_PROFILE
         self._on_output_written = on_output_written
+        self.audit_heartbeat = audit_heartbeat
         hb_point = self.db_profile.points_by_name.get('heartbeat')
         self.transport = transport or Snap7Transport(
             address,
@@ -400,6 +402,7 @@ class PLCAdapter(BaseDeviceAdapter):
         short_address = f'{point.offset}.{point.bit}'
         self._check_output_overlap(point)
         from apps.devices import heartbeat_status
+        written = False
         try:
             with plc_io(self.transport) as handle:
                 self._ensure_connected()
@@ -420,6 +423,7 @@ class PLCAdapter(BaseDeviceAdapter):
                         or now - previous >= self.heartbeat_interval):
                     data[0] ^= 1 << point.bit
                     self.transport.write(db_number, point.offset, data)
+                    written = True
                     heartbeat_status.publish(
                         decode_value(point, data),
                         address,
@@ -433,7 +437,16 @@ class PLCAdapter(BaseDeviceAdapter):
                 val = decode_value(point, data)
         except Exception as exc:
             heartbeat_status.publish_error(exc, address=address, short_address=short_address)
+            if self.audit_heartbeat:
+                from apps.devices.listener_logs import event
+                event('plc', '心跳通信异常', '翻转心跳', str(exc), level='ERROR',
+                      event_code='plc.heartbeat_failed', point='heartbeat', address=address)
             raise
+        if written and self.audit_heartbeat:
+            from apps.devices.listener_logs import event
+            event('plc', '每 0.5 秒心跳翻转', '向 PLC 写入在线心跳', '写调用完成',
+                  event_code='plc.output_written', point='heartbeat', value=val,
+                  db=db_number, offset=point.offset, bit=point.bit, address=address)
         if callable(self._on_output_written):
             try:
                 self._on_output_written('heartbeat', val)

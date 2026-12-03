@@ -117,8 +117,11 @@ def prepare(request):
             config = {**draft_config(w, h), 'algorithm': algorithm,
                       'rack_layers': recipe.layer_count if recipe else 3}
         if reference:
+            from .rack_rivet import valid_point
+            coordinates = [p['xyz'] for p in reference['measurement']['points'] if valid_point(p)]
             reference = {'measurement': {**reference['measurement'],
-                         'center_xyz': reference.get('center_xyz') or np.asarray([p['xyz'] for p in reference['measurement']['points']]).mean(axis=0).tolist()}}
+                         'center_xyz': np.asarray(coordinates, dtype=float).mean(axis=0).tolist()
+                         if coordinates else None}}
         return JsonResponse({'success': True, 'image_token': token, 'width': w, 'height': h,
                              'image_url': reverse('vision:rack_dual_point_image')+'?token='+token,
                              'depth_preview_url': reverse('vision:rack_dual_point_depth')+'?token='+cloud_token,
@@ -368,7 +371,10 @@ def cloud_match(request):
                 sync_recipe_layers(recipe)
                 recipe.save(update_fields=['roi_config', 'layer_count', 'updated_at'])
             result = reference['measurement']
-            event('3d', '标准帧铆钉识别通过', '保存铆钉标准模板', '模板已保存，未写 PLC', recipe_id=recipe.pk)
+            valid_names = [p['name'] for p in result['points'] if p.get('success')]
+            event('3d', f"标准帧有效铆钉 {len(valid_names)}/{len(result['points'])}",
+                  '保存铆钉标准模板', '模板已保存，未写 PLC', recipe_id=recipe.pk,
+                  valid_points=valid_names, points=result['points'])
         else:
             reference = (recipe.roi_config or {}).get(reference_key)
             config = data.get('config') or (recipe.roi_config or {}).get(config_key) or {}

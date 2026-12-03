@@ -473,7 +473,8 @@ class LiveFoamRuntime:
                     self._audit('decision', decision, '新帧判定与上一状态不同或首次判定',
                                 f"检测帧 {index}，状态 {previous.get('state', '无结果')} → {result['state']}",
                                 '依据：' + json.dumps({'sides': evidence, 'registration': result.get('registration')}, ensure_ascii=False) + '；自动模式由结果线程回写 DB2.DBX96.0 / DB2.DBX96.1',
-                                'ERROR' if result['state'] == 'FALLEN' else 'WARN' if result['state'] == 'UNKNOWN' else 'INFO')
+                                'ERROR' if result['state'] == 'FALLEN' else 'INFO',
+                                raw_state=result['state'], effective_result='NG' if result['state'] == 'FALLEN' else 'OK')
                     if result['state'] == 'FALLEN' and previous.get('state') != 'FALLEN':
                         self.ng_event += 1
                     self.result, self.image = result, preview
@@ -517,7 +518,10 @@ class LiveFoamRuntime:
                          and selection is not None and selection == self.selection
                          and not self.error and not self.processing_error
                          and self.result_at and self.trigger_phase == 'complete')
-                return bool(fresh and (self.result or {}).get('state') == 'NORMAL')
+                # Only an explicit NG verdict fails a completed inspection.
+                # FALLEN is the detector's internal NG state.
+                return bool(fresh and self.result is not None
+                            and self.result.get('state') not in ('FALLEN', 'NG'))
 
         if not force and not stopping:
             passed_preview = compute_passed()
@@ -610,7 +614,7 @@ class LiveFoamRuntime:
                     if adapter is None:
                         adapter_generation = current_generation
                         adapter = get_plc_adapter()
-                    self.observe_trigger(bool(adapter.read_point('foam_trigger')))
+                    self.observe_trigger(bool(adapter.read_point('foam_trigger')), adapter=adapter)
                     self._sync_plc(adapter, force=False)
                 except DebugBusy:
                     pass
@@ -643,7 +647,20 @@ class LiveFoamRuntime:
                     adapter.disconnect()
             close_old_connections()
 
-    def observe_trigger(self, value):
+    def observe_trigger(self, value, *, adapter=None):
+        with self.lock:
+            changed = self.trigger_value is None or value != self.trigger_value
+        if changed:
+            from apps.devices.plc_db100 import POINTS_BY_NAME, format_db_address, get_db_number
+            points = getattr(adapter, 'points_by_name', None)
+            point = (points.get('foam_trigger') if isinstance(points, dict) else None) or POINTS_BY_NAME['foam_trigger']
+            db = getattr(adapter, 'db_number', None)
+            db = db if isinstance(db, int) else get_db_number()
+            self._audit('trigger-input', bool(value), 'PLC 输入发生变化',
+                        '读取泡棉视觉检测触发', '已读取触发电平', category='plc',
+                        event_code='plc.input_changed', point='foam_trigger', value=bool(value),
+                        db=db, offset=point.offset, bit=point.bit,
+                        address=format_db_address(point.data_type, point.offset, point.bit, db_number=db))
         with self.lock:
             rising = value and self.trigger_value is False
             if not rising:

@@ -79,6 +79,8 @@ AGV WLAN 192.168.3.6 与外部电脑 WLAN 192.168.3.10 通过边缘路由器连�
 外部电脑防火墙允许 AGV 访问 TCP 8001，边缘路由器不要开启客户端隔离。
 不要求网关监听 TCP 8000；8000 是各电脑自己的完整软件界面。
 外部 gateway.json 配置 MES 地址、工厂、产线、认证；两端 token 必须一致。
+本次 MES 工厂编码为 1060，产线 prod_line_code 为 I004。修改 gateway.json 后必须退出并重启外部电脑程序。
+若使用“使用原数据启动.cmd”或 --data-dir，网关读取的是原数据目录的 gateway.json；请将该文件的 prod_line_code 改成 I004，不能只修改新程序目录。其他现场配置和数据库保持原值。
 外部 agv_gateway.json 指向本机 127.0.0.1:8001，不要改成 AGV 地址。
 
 AGV 随 exe 启动自动监听 PLC，失败每 5 秒重连，日志 logs/plc-listener.log。

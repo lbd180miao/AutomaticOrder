@@ -35,4 +35,5 @@
   {% for timestamp, level, source, message, trace_id, event_code in entries %}
     <li class="log-row-{{ level }}"><time>{{ timestamp|date:"Y-m-d H:i:s" }}</time> <b class="level-{{ level }}">{% if level == 'ERROR' %}异常{% elif level == 'WARN' %}提醒{% else %}消息{% endif %}</b> · <span class="log-source">{{ source }}</span> · {{ message }}</li>
   {% empty %}<li class="log-empty">暂无日志记录</li>{% endfor %}
+  {% include 'devices/plc_result_timing.html' %}
 </ol>

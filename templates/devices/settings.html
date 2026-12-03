@@ -12,6 +12,18 @@
     <p>查看设备连接状态，异常时检查供电与网络。</p>
   </div>
 </section>
+<section class="mapping-library" aria-labelledby="camera-network-title">
+  <h2 id="camera-network-title">相机 IP 设置</h2>
+  <p>设置软件连接的相机地址，不修改相机硬件 IP。保存后请退出并重新启动软件，使连接与在线检测使用新地址。</p>
+  <form method="post" action="{% url 'devices:settings' %}" style="display:flex;flex-wrap:wrap;align-items:end;gap:20px">
+    {% csrf_token %}
+    <label for="rvc-ip">3D 相机 IP<br><input id="rvc-ip" name="rvc_ip" value="{{ camera_values.rvc_ip }}" placeholder="192.168.192.220" required maxlength="15" inputmode="decimal" style="padding:10px;margin-top:8px"></label>
+    <label for="hik-ip">2D 相机 IP<br><input id="hik-ip" name="hik_ip" value="{{ camera_values.hik_ip }}" placeholder="192.168.192.221" required maxlength="15" inputmode="decimal" style="padding:10px;margin-top:8px"></label>
+    <button type="submit" class="plc-sim-btn-primary">保存相机 IP</button>
+  </form>
+  {% if camera_error %}<p role="alert" style="color:#b91c1c">{{ camera_error }}</p>{% endif %}
+  {% if camera_saved %}<p role="status">相机 IP 已保存，请退出并重新启动软件后生效。</p>{% endif %}
+</section>
 <section aria-label="设备在线状态">
   <div id="device-health-grid" class="device-health-grid"></div>
 </section>

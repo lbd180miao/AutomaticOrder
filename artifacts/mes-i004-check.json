@@ -1,0 +1,16 @@
+{
+  "release": "delivery\\dual-20261202-162020",
+  "calls": [
+    {
+      "code": 20260802,
+      "payload": {
+        "FactoryCode": "1060",
+        "ProdLineCode": "I004",
+        "RackCode": "AUDIT-RACK",
+        "Barcode": "AUDIT-PRODUCT"
+      }
+    }
+  ],
+  "real_mes_contacted": false,
+  "method": "packaged client with captured SOAP invocation"
+}

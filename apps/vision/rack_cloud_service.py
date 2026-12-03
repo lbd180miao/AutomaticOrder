@@ -60,11 +60,13 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     if result['points'] and result['points'][0].get('xyz') is not None:
         point = result['points'][0]['xyz']
         payload.update({f'actual_{axis}': float(point[i]) for i, axis in enumerate('xyz')})
-    payload.update({f'offset_{axis}': float(offsets[0][i]) for i, axis in enumerate('xyz')})
+    payload.update({f'offset_{axis}': float((offsets[0] or [0, 0, 0])[i]) for i, axis in enumerate('xyz')})
     payload['offset_rz'] = 0.
     # Assemble calibrated robot-base reference-point differences for result output.
     if robot and robot.get('success'):
         for i, name in enumerate(('A', 'B', 'C')[:len(offsets)]):
+            if offsets[i] is None:
+                continue
             payload['robot_groups'][name] = {
                 'coordinate_system': 'robot_base',
                 'translation_mm': dict(zip('xyz', offsets[i])),
@@ -75,28 +77,29 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     from apps.devices.plc_position_debug import dual_group_position
     is_four_layer = config.get('rack_layers') == 4
     converted = dual_group_position(payload, recipe)
-    valid = converted['is_success']
-    allowed = valid
+    local = dual_group_position(payload, recipe, detection_only=True) if is_four_layer else converted
+    valid = local['is_success']
+    allowed = converted['is_success']
     payload['detection_only'] = False
     payload['plc_partial_groups'] = is_four_layer
     payload['plc_written_groups'] = ['A', 'B']
     payload['local_only_groups'] = ['C'] if is_four_layer else []
-    payload['plc_block_reason'] = ''
+    payload['plc_block_reason'] = '' if allowed else converted['error_message']
     payload['plc_note'] = (
         '四层料架：前两组（A/B）写入 PLC，第三组（C）仅本机保留' if is_four_layer else ''
     )
     payload['locate_ok'] = payload['is_success'] = valid
     if not valid:
-        payload['error_message'] = converted['error_message']
+        payload['error_message'] = local['error_message']
         if not payload['error_code']:
             payload['error_code'] = ('ROBOT_CALIBRATION' if not robot or not robot.get('success')
                                      else 'COMPENSATION_INVALID')
     payload['plc_publish_allowed'] = payload['compensation_valid'] = allowed
     event('3d', '铆钉识别和补偿校验完成', '检查是否允许写入 PLC',
-          ('四层料架识别成功且三组补偿在限值内，允许前两组（A/B）写入 PLC，第三组（C）仅本机保留；此步骤尚未写 PLC'
+          ('四层料架至少两个铆钉有效且有效补偿在限值内，允许前两组（A/B）写入 PLC，第三组（C）缺失时跳过；此步骤尚未写 PLC'
            if allowed and is_four_layer else
            '识别成功且补偿在限值内，允许后续回写；此步骤尚未写 PLC' if allowed else
-           '禁止有效补偿回写：' + payload['error_message']), level='INFO' if valid else 'ERROR',
+           '禁止有效补偿回写：' + payload['plc_block_reason']), level='INFO' if valid else 'ERROR',
           event_code='vision.compensation_valid' if allowed else 'vision.compensation_rejected', offsets=offsets, **audit)
     payload['plc_payload'].update(plc_publish_allowed=allowed, compensation_valid=allowed)
     if allowed:
@@ -108,6 +111,30 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
             payload['plc_payload']['omitted_groups'] = ['C']
     for group_name, group in payload['robot_groups'].items():
         group['plc_publish_allowed'] = allowed if group_name in ('A', 'B') else False
+    standard_points = {p['name']: p for p in reference['measurement']['points']}
+    calculation = {
+        'is_success': valid,
+        'valid_roi_count': sum(bool(p.get('success')) for p in result['points']),
+        'total_roi_count': len(result['points']),
+        'skipped_points': [p['name'] for p in result['points'] if not p.get('success')
+                           or not standard_points.get(p['name'], {}).get('success')],
+        'error_message': payload['error_message'],
+        'points': [],
+    }
+    for point in result['points']:
+        group_name = {'P1': 'A', 'P2': 'B', 'P3': 'C'}[point['name']]
+        group = payload['robot_groups'].get(group_name)
+        calculation['points'].append({
+            'name': point['name'], 'group': group_name, 'success': bool(point.get('success')),
+            'status': point.get('status'), 'pixel': point.get('pixel'),
+            'standard_valid': bool(standard_points[point['name']].get('success')),
+            'skip_reason': ('标准模板无有效坐标' if not standard_points[point['name']].get('success')
+                            else point.get('status') if not point.get('success') else ''),
+            'standard_camera_xyz_mm': standard_points[point['name']]['xyz'],
+            'current_camera_xyz_mm': point.get('xyz'),
+            'robot_offset_mm': group['translation_mm'] if group else None,
+        })
+    payload['local_calculation'] = calculation
     timings = {'registration_ms': round((matched - started) * 1000, 1),
                'projection_validation_ms': round((perf_counter() - matched) * 1000, 1)}
     payload['timings_ms'] = timings
@@ -126,6 +153,15 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
         RackLocationResult.objects.filter(pk=record.pk).update(result_data=payload)
         from apps.devices.listener_logs import record as log_event
         log_event('3d', f'任务 #{record.vision_task_id} 耗时：配准 {timings["registration_ms"]} ms，投影及校验 {timings["projection_validation_ms"]} ms，结果及图像保存 {timings["result_images_ms"]} ms，归档提交 {timings["archive_dispatch_ms"]} ms')
+    skipped = '、'.join(calculation['skipped_points']) or '无'
+    event('3d', f"有效 ROI {calculation['valid_roi_count']}/{calculation['total_roi_count']}，跳过铆钉：{skipped}",
+          '本机坐标与补偿计算',
+          ('OK' if valid else 'NG：' + payload['error_message']) +
+          ('；检测记录已保存' if save_record else '；未请求保存检测记录') + '；本步骤未写 PLC',
+          level='INFO' if valid else 'ERROR', event_code='vision.local_calculation_completed',
+          **{**audit, 'task_id': payload.get('task_id', audit['task_id'])},
+          result_id=payload.get('result_id'), local_calculation=calculation,
+          plc_publish_allowed=allowed, plc_block_reason=payload['plc_block_reason'])
     return payload
 
 

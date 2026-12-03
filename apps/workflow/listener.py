@@ -42,7 +42,7 @@ def publish_inputs(sample=None, error='', warnings=None):
     from django.utils import timezone
     global _input_status
     _input_status = {
-        'values': dict(sample or {}),
+        'values': dict(sample if sample is not None else (_input_status.get('values', {}) if error else {})),
         'error': error,
         'warnings': dict(warnings or {}),
         'checked_at': timezone.now().isoformat(),

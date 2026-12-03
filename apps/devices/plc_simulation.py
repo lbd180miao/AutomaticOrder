@@ -497,8 +497,9 @@ def get_adapter() -> PLCAdapter:
             heartbeat_interval=config.get('heartbeat_interval', 1),
             db_profile=profile,
             on_output_written=_record_live_output,
+            audit_heartbeat=True,
         )
-    return PLCAdapter(transport=_transport, db_profile=profile)
+    return PLCAdapter(transport=_transport, db_profile=profile, audit_heartbeat=True)
 
 
 def _format_output_address(point: DB100Point, *, db_number: int | None = None) -> str:

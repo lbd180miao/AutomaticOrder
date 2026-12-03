@@ -593,26 +593,13 @@ class StationWorkflowService:
             # `observed` (which deliberately retains valid barcodes across empty/NoRead).
             raw_inputs = {}
             self._raw_inputs = raw_inputs
-            baseline = samples[0] if samples else {}
-            for name, value in baseline.items():
-                if name != 'foam_trigger' and name in POINTS_BY_NAME:
-                    raw_inputs[name] = value
-            change_samples = samples[1:]
-        else:
-            change_samples = samples
-        barcode_points = ('rack_barcode', 'rack_barcode_2', 'product_barcode')
-        for sample in change_samples:
+        for sample in samples:
             for name, value in sample.items():
-                if name == 'foam_trigger' or name not in POINTS_BY_NAME:
+                if name == 'foam_trigger' or name not in POINTS_BY_NAME or POINTS_BY_NAME[name].direction != 'IN':
                     continue
                 if name in raw_inputs and raw_inputs[name] == value:
                     continue
-                previous = raw_inputs.get(name)
                 raw_inputs[name] = value
-                if (name in barcode_points
-                        and not valid_barcode(str(previous or '').strip())
-                        and not valid_barcode(str(value or '').strip())):
-                    continue
                 self._record_input(name, value, POINTS_BY_NAME[name].offset)
         plc_points = getattr(self.plc, 'points_by_name', None)
         scan_pt = plc_points.get('scan_complete') if isinstance(plc_points, dict) else None
@@ -795,9 +782,11 @@ class StationWorkflowService:
         point_offset = point.offset if point else offset
         point_bit = point.bit if point else 0
         db_number = getattr(self.plc, 'db_number', get_db_number())
+        from apps.devices.plc_db100 import format_db_address
+        address = format_db_address(point.data_type, point_offset, point_bit, db_number=db_number)
         event('plc', 'PLC 输入发生变化', f'读取 {label} = {display}', '已保存信号，后续按上升沿及业务条件分派',
               event_code='plc.input_changed',
-              point=name, value=value, db=db_number, offset=point_offset, bit=point_bit)
+              point=name, value=value, db=db_number, offset=point_offset, bit=point_bit, address=address)
         self.devices.record_signal(
             self.plc_device_code, name, value, raw_payload={'db': db_number, 'offset': point_offset, 'bit': point_bit},
         )
@@ -1107,7 +1096,11 @@ class StationWorkflowService:
                 self._save_io(cycle)
         if pending['values'].get('detection_only'):
             result = pending['values']
-            record('3d', '四层本机检测完成：' + ('OK' if result.get('is_success') else 'NG') + '；未写入 PLC')
+            if not result.get('is_success'):
+                self._write_failure_result(cycle)
+                record('3d', '四层本机检测 NG：已执行两组 XYZ 清零及失败结果回写，写入情况见 PLC 日志')
+            else:
+                record('3d', '四层本机检测完成：OK；未写入 PLC')
             self._set_phase(cycle, StationPhase.WAIT_POSITION_RESET)
             return True
         # Recheck at the publication boundary, including queued/retried results.

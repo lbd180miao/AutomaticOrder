@@ -113,6 +113,8 @@ def local_message(row):
         message = ('检测到泡棉倒伏，本次判定不合格。' if row.level == 'ERROR' else
                    '暂时无法判断泡棉状态，正在等待清晰、稳定的图像。' if row.level == 'WARN' else
                    '本次泡棉检测正常。')
+        if context.get('raw_state') == 'UNKNOWN' and context.get('effective_result') == 'OK':
+            message = '本次泡棉结果按 OK 处理（原未确认）；自动检测完成后结果位写 True（1），实际写入见 PLC 日志。'
         try:
             data, _ = json.JSONDecoder().raw_decode(row.outcome.split('依据：', 1)[1])
             sides = data.get('sides', {})
@@ -137,6 +139,9 @@ def local_message(row):
     elif code == 'plc.input_changed' or (row.cause == 'PLC 输入发生变化' and 'value' in context):
         label = _plc_point_label(context.get('point'), action)
         message = f'PLC 输入变化：{label} = {_plc_value_text(context.get("value"))}'
+        addr = _plc_point_address(context.get('point'), context)
+        if addr:
+            message += f' [{addr}]'
     elif code in ('plc.output_written', 'plc.axis_written', 'plc.write_failed') or (
             row.cause == '业务流程要求更新输出' and 'value' in context):
         label = _plc_point_label(context.get('point'), action)
@@ -172,6 +177,45 @@ def local_message(row):
 
 ACTIONS = {'GET_RACK_RECIPE': '查询料框类型', 'UPLOAD_PRODUCT_BARCODE': '绑定产品条码',
            'UPLOAD_BOXING_RESULT': '上传装箱结果', 'SELF_TEST': '检查双机通信'}
+
+
+def compact_repeated_errors(entries):
+    """Summarize page-local diagnostic records, not inferred outage episodes.
+
+    Keep the newest wording (including cumulative retry counts). Never add
+    cumulative counts together or merge business results and recovery records.
+    """
+    result, groups = [], {}
+    for entry in entries:
+        stamp, level, source, message, trace, code = entry
+        family = code.rsplit('.', 1)[0]
+        eligible = level == 'ERROR' and (
+            code == 'plc.heartbeat_failed'
+            or (family in ('plc.connection', 'foam.plc')
+                and code.endswith(('.changed', '.summary')))
+        )
+        if not eligible:
+            result.append(entry)
+            continue
+        key = (source, family, trace) if code != 'plc.heartbeat_failed' else (source, code, trace)
+        if key not in groups:
+            groups[key] = [len(result), 1, stamp, stamp]
+            result.append(entry)
+        else:
+            group = groups[key]
+            group[1] += 1
+            group[2] = min(group[2], stamp)
+            group[3] = max(group[3], stamp)
+    from django.utils import timezone
+    for index, count, first, last in groups.values():
+        if count < 2:
+            continue
+        entry = result[index]
+        start = timezone.localtime(first).strftime('%H:%M:%S')
+        end = timezone.localtime(last).strftime('%H:%M:%S')
+        message = entry[3] + f' 【本页同类异常合并 {count} 条，{start}—{end}】'
+        result[index] = (*entry[:3], message, *entry[4:])
+    return result
 
 
 def communication_message(kind, data):

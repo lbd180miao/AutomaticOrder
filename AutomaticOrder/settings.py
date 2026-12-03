@@ -212,7 +212,7 @@ AUTOMATIC_ORDER = {
     # MES 协议：rest=内部 REST 客户端（默认）；soap=延锋 YFPO WCF(SOAP)，地址填写 WSDL URL，SOAPAction 和服务端点由 WSDL 解析
     'MES_PROTOCOL': 'soap',
     'MES_FACTORY_CODE': '1060',
-    'MES_PROD_LINE_CODE': 'I308',
+    'MES_PROD_LINE_CODE': 'I004',
     # YFPO BaseService WSDL 确认的 InvokeMethod SOAPAction（项目固定值）
     'MES_SOAP_ACTION': 'http://tempuri.org/IBaseService/InvokeMethod',
     'MES_CONTENT_TYPE': os.environ.get('MES_CONTENT_TYPE', 'text/xml; charset=utf-8'),
@@ -234,13 +234,10 @@ AUTOMATIC_ORDER = {
             'HIK_CAMERA_SDK_LIB_DIR',
             'C:/Program Files (x86)/Common Files/MVS/Runtime/Win64_x64',
         ),
-        # 使用自动检测模式（不指定 IP）
-        # 'CAMERA_IP': '169.254.160.253',
-        # 'PC_IP': '169.254.160.95',
-        'CAMERA_IP': None,  # 设置为 None 启用自动检测
+        'CAMERA_IP': os.environ.get('HIK_CAMERA_IP', '192.168.192.221'),
         'PC_IP': None,       # 设置为 None 启用自动检测
         'FORMAT': 'BMP',  # 使用 BMP 格式避免编码问题
-        'SERIAL_NUMBER': os.environ.get('HIK_CAMERA_SERIAL_NUMBER', 'DA1512004'),
+        'SERIAL_NUMBER': os.environ.get('HIK_CAMERA_SERIAL_NUMBER', ''),
        #'SERIAL_NUMBER': 'DA0325408',
         'FEATURE_FILE': Path(os.environ.get(
             'HIK_CAMERA_FEATURE_FILE',
@@ -270,9 +267,8 @@ AUTOMATIC_ORDER = {
         'SERVICE_PORT': RVC_CAMERA_SERVICE_PORT,
         # Django 启动时是否自动拉起相机服务子进程（False=手动启动 python -m rvc_service）
         'AUTO_START': os.environ.get('RVC_CAMERA_AUTO_START', 'true').lower() not in ('0', 'false', 'no', 'off'),
-        # 相机默认 IP（网线直连，网卡需同网段 169.254.x.x / 255.255.0.0）
-        # 实测相机 SN=M2GM620B293，真实 IP=169.254.10.202
-        'CAMERA_IP': os.environ.get('RVC_CAMERA_IP', '169.254.10.202'),
+        # 相机 IP 可在设备设置页面保存；电脑网卡需与相机网络互通。
+        'CAMERA_IP': os.environ.get('RVC_CAMERA_IP', '192.168.192.220'),
         # 指定 SN 后优先按 SN 连接（多相机场景），留空则按 IP
         'CAMERA_SN': os.environ.get('RVC_CAMERA_SN', ''),
         # 双目机型相机通道：0/1
@@ -294,6 +290,13 @@ AUTOMATIC_ORDER = {
 }
 
 
+
+from camera_network import load as load_camera_network
+
+_camera_network = load_camera_network(DATA_DIR)
+if _camera_network:
+    AUTOMATIC_ORDER['RVC_CAMERA'].update(CAMERA_IP=_camera_network['rvc_ip'], CAMERA_SN='')
+    AUTOMATIC_ORDER['HIK_CAMERA'].update(CAMERA_IP=_camera_network['hik_ip'], SERIAL_NUMBER='', PC_IP=None)
 
 # ── 日志配置：确保 MES SOAP 诊断信息始终输出到控制台 ──────────────────
 LOGGING = {

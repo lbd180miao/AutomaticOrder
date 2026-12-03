@@ -18,7 +18,9 @@ report = {}
 for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
     archive = CArchiveReader(str(folder / (role + '.exe'))).open_embedded_archive('PYZ.pyz')
-    modules = ('apps.mes.binding_service', 'apps.vision.recipe_utils',
+    modules = ('AutomaticOrder.settings', 'apps.mes.services', 'apps.mes.remote_client',
+               'apps.mes.yfpo_soap_client', 'mes_gateway_project.gateway',
+               'mes_gateway_project.mes_client', 'apps.mes.binding_service', 'apps.vision.recipe_utils',
                'apps.vision.history_cycle', 'apps.vision.rack_rivet_detection',
                'rvc_service.camera_controller', 'rvc_service.server',
                'apps.vision.rack_rivet', 'apps.vision.rack_cloud_roi', 'apps.vision.rack_robot_points',

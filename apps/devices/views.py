@@ -74,6 +74,10 @@ def api_device_health(request):
             'checked_at': sample.get('checked_at'),
             'values': {name: sample.get('values', {}).get(name) for name in names} if fresh else {},
         }
+        if request.GET.get('process') == '1':
+            from .process_snapshot import enabled, inspection_snapshot
+            if enabled():
+                data['process'] = inspection_snapshot(sample, fresh)
     response = JsonResponse(data)
     response['Cache-Control'] = 'no-store'
     return response
@@ -360,6 +364,12 @@ def status(request):
     from apps.vision.models import VisionTask
 
     section = request.GET.get('section')
+    from .process_snapshot import enabled, snapshot as process_snapshot
+    show_process = enabled()
+    if section == 'process':
+        response = JsonResponse(process_snapshot() if show_process else {'racks': []})
+        response['Cache-Control'] = 'no-store'
+        return response
     if section == 'log':
         from .inspection_events import log_response
         return log_response(request)
@@ -391,6 +401,7 @@ def status(request):
     if section in ('inspections', 'rack', 'foam'):
         template = 'devices/latest_inspections.html'
     context = {
+        'show_process': show_process,
         'section': section, 'rack': rack, 'rack_task': rack_task, 'rack_image': rack_image, 'rack_overlay': rack_overlay,
         'rack_error': rack_error,
         'entries': [],
@@ -840,9 +851,31 @@ def api_plc_logs(request):
     return response
 
 
+@require_http_methods(["GET", "POST"])
 def settings_page(request):
     from . import plc_simulation
+    from camera_network import load, save, DEFAULTS
+    current = settings.AUTOMATIC_ORDER
+    camera_values = load(settings.DATA_DIR) or {
+        'rvc_ip': current.get('RVC_CAMERA', {}).get('CAMERA_IP') or DEFAULTS['rvc_ip'],
+        'hik_ip': current.get('HIK_CAMERA', {}).get('CAMERA_IP') or DEFAULTS['hik_ip'],
+    }
+    camera_error = ''
+    camera_saved = False
+    if request.method == 'POST':
+        camera_values = {key: request.POST.get(key, '') for key in DEFAULTS}
+        try:
+            camera_values = save(settings.DATA_DIR, camera_values)
+            camera_saved = True
+        except ValueError as exc:
+            camera_error = str(exc)
+        except OSError:
+            logger.exception('保存相机网络配置失败')
+            camera_error = '保存失败，请检查软件数据目录的写入权限后重试'
     return render(request, 'devices/settings.html', {
+        'camera_values': camera_values,
+        'camera_error': camera_error,
+        'camera_saved': camera_saved,
         'manual_simulation': plc_simulation.is_enabled(),
         'real_plc_auto': plc_simulation.is_real_plc_auto(),
         'sim_input_range': plc_simulation.input_range_summary(),

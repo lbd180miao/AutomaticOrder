@@ -39,6 +39,7 @@ def get_plc_adapter():
         slot=config.get('slot', 1),
         tcp_port=config.get('tcp_port', 102),
         heartbeat_interval=config.get('heartbeat_interval', 1),
+        audit_heartbeat=True,
     )
 
 

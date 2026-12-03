@@ -37,6 +37,8 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
             if valid_barcode(code) and code != observed.get(field):
                 observed[field] = code
                 observed[field + '_round'] = now + ':' + str(slot)
+                observed[f'process_round_{slot}'] = observed[field + '_round']
+                observed[f'process_code_{slot}'] = code
                 events.append({'trigger': 'rack_trigger', 'consumed': True,
                                    'accepted_at': observed[field + '_round'].rsplit(':', 1)[0],
                                    'data': {'rack_barcode': code, 'rack_slot': slot,
@@ -77,6 +79,14 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
 
         product = observed.get('product_barcode', '')
 
+        def _remember_process_product(slot, round_id):
+            key = f'process_products_{slot}'
+            current = observed.get(key, {})
+            codes = list(current.get('codes', [])) if current.get('round') == round_id else []
+            if product not in codes:
+                codes.append(product)
+            observed[key] = {'round': round_id, 'codes': codes}
+
         def _enqueue_product_binding(slot, source_signal, trigger_desc):
             if not valid_barcode(product):
                 messages.append(('mes', f'{source_signal}：本次扫码产品码无效，等待有效条码后重新扫码'))
@@ -85,6 +95,8 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
             live_rack = str(sample.get(field) or '').strip()
             has_valid_rack = valid_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid
             if has_valid_rack:
+                observed[f'process_round_{slot}'] = observed.get(field + '_round', '')
+                observed[f'process_code_{slot}'] = live_rack
                 data = {
                     'rack_slot': slot,
                     'rack_barcode': live_rack,
@@ -96,6 +108,7 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
                 # Consume at durable queue acceptance, not HTTP completion: a
                 # subsequent poll must not enqueue the same pending/failed upload.
                 observed['product_pending'] = False
+                _remember_process_product(slot, data['rack_round'])
                 events.append({'trigger': 'mark_trigger', 'source_signal': source_signal, 'data': data,
                                'consumed': True, 'accepted_at': timezone.now().isoformat()})
                 messages.append(('mes', f'{trigger_desc}，锁定输入：{data}'))
@@ -115,7 +128,10 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
                 'product_scan_at': observed['product_scan_at'],
                 'product_scan_id': observed['product_scan_id'],
             }
+            observed[f'process_round_{slot}'] = data['rack_round']
+            observed[f'process_code_{slot}'] = ''
             observed['product_pending'] = False
+            _remember_process_product(slot, data['rack_round'])
             events.append({'trigger': 'local_stage', 'source_signal': source_signal, 'data': data,
                            'consumed': True, 'accepted_at': timezone.now().isoformat()})
             messages.append(('mes', f'{trigger_desc}（无有效料框{slot}码，本机暂存产品条码，不上传 MES），锁定输入：{data}'))

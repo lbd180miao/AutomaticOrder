@@ -309,7 +309,7 @@ class ManualPlcSimulationTests(TestCase):
             calls['count'] += 1
             return old_adapter if calls['count'] == 1 else new_adapter
 
-        def observe_side_effect(value):
+        def observe_side_effect(value, *, adapter=None):
             if calls['count'] == 1:
                 # Simulate user confirming manual PLC simulation mode mid-flight.
                 plc_simulation.enable_simulation(reset=True, manage_listener=False)

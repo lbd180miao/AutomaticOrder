@@ -1,4 +1,4 @@
-<aside class="inspection-card inspection-status" id="inspection-status" aria-labelledby="status-panel-title" data-url="{% url 'devices:api_device_health' %}?view=inspection">
+<aside class="inspection-card inspection-status" id="inspection-status" aria-labelledby="status-panel-title" data-url="{% url 'devices:api_device_health' %}?view=inspection{% if show_process %}&amp;process=1{% endif %}">
   <header><h2 id="status-panel-title">状态</h2></header>
   <div class="inspection-status-body">
     <ul class="inspection-device-list">
@@ -8,17 +8,19 @@
       <li data-device="external"><span>外部电脑</span><strong class="connection-state" data-state="checking">检测中</strong></li>
     </ul>
     <dl class="inspection-plc-values">
-      <div class="plc-heartbeat-row" data-heartbeat-row title="上位机发送给 PLC 的心跳信号（DB2.DBX70.0 · Bool）；每 0.5 秒自动翻转写入"><dt>发往 PLC 心跳<span class="plc-point-addr" data-heartbeat-address>（70.0）</span></dt><dd data-heartbeat>—</dd></div>
-      <div class="plc-heartbeat-resume-row" data-heartbeat-resume-row hidden><dt>手动调试心跳恢复</dt><dd><button type="button" class="plc-heartbeat-resume-btn" data-heartbeat-resume data-url="{% url 'devices:api_manual_debug' %}">恢复 PLC 心跳</button></dd></div>
       <div><dt>产品条码</dt><dd data-point="product_barcode">—</dd></div>
-      <div title="DB2.DBX22.0 · Bool；False → True 时读取本次产品条码"><dt>扫码完成（22.0）</dt><dd data-point="scan_complete">—</dd></div>
-      <div title="DB2.DBX68.3 · Bool；上升沿触发 3D 料架定位并回写两组 XYZ 补偿"><dt>3D定位触发（68.3）</dt><dd data-point="position_trigger">—</dd></div>
-      <div title="DB2.DBX68.5 · Bool；上升沿触发料框 1 MES 封箱上传"><dt>MES封箱上传触发1（68.5）</dt><dd data-point="boxing_trigger">—</dd></div>
-      <div title="DB2.DBX68.6 · Bool；上升沿触发料框 2 MES 封箱上传"><dt>MES封箱上传触发2（68.6）</dt><dd data-point="boxing_trigger_2">—</dd></div>
       <div><dt>料框码 1</dt><dd data-point="rack_barcode">—</dd></div>
       <div><dt>料框码 2</dt><dd data-point="rack_barcode_2">—</dd></div>
       <div><dt>料箱 1 工作中</dt><dd data-point="rack_working">—</dd></div>
       <div><dt>料箱 2 工作中</dt><dd data-point="rack_working_2">—</dd></div>
     </dl>
+    <details class="inspection-signal-details" open><summary>PLC 信号详情</summary><dl class="inspection-plc-values">
+      <div class="plc-heartbeat-row" data-heartbeat-row title="上位机发送给 PLC 的心跳信号（DB2.DBX70.0 · Bool）；每 0.5 秒自动翻转写入"><dt>发往 PLC 心跳<span class="plc-point-addr" data-heartbeat-address>（70.0）</span></dt><dd data-heartbeat>—</dd></div>
+      <div class="plc-heartbeat-resume-row" data-heartbeat-resume-row hidden><dt>手动调试心跳恢复</dt><dd><button type="button" class="plc-heartbeat-resume-btn" data-heartbeat-resume data-url="{% url 'devices:api_manual_debug' %}">恢复 PLC 心跳</button></dd></div>
+      <div title="DB2.DBX22.0 · Bool；False → True 时读取本次产品条码"><dt>扫码完成（22.0）</dt><dd data-point="scan_complete">—</dd></div>
+      <div title="DB2.DBX68.3 · Bool；上升沿触发 3D 料架定位并回写两组 XYZ 补偿"><dt>3D定位触发（68.3）</dt><dd data-point="position_trigger">—</dd></div>
+      <div title="DB2.DBX68.5 · Bool；上升沿触发料框 1 MES 封箱上传"><dt>MES封箱上传触发1（68.5）</dt><dd data-point="boxing_trigger">—</dd></div>
+      <div title="DB2.DBX68.6 · Bool；上升沿触发料框 2 MES 封箱上传"><dt>MES封箱上传触发2（68.6）</dt><dd data-point="boxing_trigger_2">—</dd></div>
+    </dl></details>
   </div>
 </aside>
