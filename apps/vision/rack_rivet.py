@@ -20,6 +20,27 @@ def valid_point(point):
         return False
 
 
+def resolve_point_xyz(point, measurement=None):
+    """Return valid 3D coordinates for a point, recovering legacy candidate_xyz_mm if present."""
+    if not isinstance(point, dict):
+        return None
+    if valid_point(point):
+        return [float(v) for v in point['xyz']]
+    detections = (measurement or {}).get('detections') or []
+    name = point.get('name')
+    det = next((d for d in detections if d.get('name') == name), None)
+    m = (det or {}).get('measurement') or {}
+    raw = m.get('candidate_xyz_mm')
+    if raw is not None:
+        try:
+            xyz = np.asarray(raw, dtype=float)
+            if xyz.shape == (3,) and np.isfinite(xyz).all():
+                return xyz.tolist()
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
 def measurement_error(measurement):
     coords = np.asarray(measurement.get('xyz_mm'), dtype=float)
     if coords.shape == (3,) and np.isfinite(coords).all():
@@ -27,21 +48,41 @@ def measurement_error(measurement):
     details = list(measurement.get('quality_reasons') or [])
     spread = measurement.get('depth_spread_mm')
     if spread is not None:
-        details.append(f'深度跨度 {spread:.2f} mm（上限 8 mm）')
+        details.append(f'深度跨度 {spread:.2f} mm')
     if measurement.get('valid_count') is not None:
         details.append(f"有效点 {measurement['valid_count']}/{measurement.get('sample_count', '—')}")
     return '三维取点未通过：' + measurement.get('status', 'INVALID_DEPTH') + (
         '；' + '，'.join(details) if details else '')
 
 
-def teaching_reason(reference, config):
+def template_compatible(reference, config):
+    """Return '' when a saved rivet template can compare with measurements from config.
+
+    A rivet template stores taught 2D/3D rivet coordinates at the standard pose.
+    Adjusting ROI search boxes does not invalidate those taught coordinates; only
+    missing/legacy templates, layer/target changes, or image-size changes do.
+    """
     if not reference:
         return '当前配方尚未保存铆钉标准模板'
     if reference.get('algorithm') != 'rivet' or reference.get('version') != VERSION:
         return '当前配方保存的是旧算法标准，不能用于当前铆钉坐标比较'
-    if reference.get('config') != config:
-        return '当前 ROI 或识别模式与标准模板不一致'
+    if not isinstance(config, dict) or config.get('algorithm') != 'rivet':
+        return '当前识别模式与标准模板不一致'
+    ref_config = reference.get('config') or {}
+    try:
+        if required_targets(config) != required_targets(ref_config):
+            return '当前料架层数或识别模式与标准模板不一致'
+    except ValueError:
+        return '当前料架层数或识别模式与标准模板不一致'
+    ref_size = ref_config.get('imageSize')
+    cur_size = config.get('imageSize')
+    if ref_size and cur_size and list(ref_size) != list(cur_size):
+        return '当前图像尺寸与标准模板不一致'
     return ''
+
+
+def teaching_reason(reference, config):
+    return template_compatible(reference, config)
 
 
 def inspect_roi(cloud, image, config, metadata, target):
@@ -148,11 +189,11 @@ def _recipe_summary(recipe):
     points = measurement.get('points') or []
     valid_points = (measurement.get('success') is True and measurement.get('coordinateSystem') == 'camera'
                     and measurement.get('unit') == 'mm' and [p.get('name') for p in points] == expected
-                    and sum(valid_point(p) for p in points) >= (2 if config.get('rack_layers') == 4 else len(expected)))
-    template_ready = (bool(targets) and reference.get('version') == VERSION and reference.get('algorithm') == 'rivet'
-                      and reference.get('config') == config and valid_points)
+                    and sum(resolve_point_xyz(p, measurement) is not None for p in points) >= (2 if config.get('rack_layers') == 4 else len(expected)))
+    compat_error = template_compatible(reference, config)
+    template_ready = bool(targets) and not compat_error and valid_points
     if not template_ready:
-        issues.append('铆钉模板缺失或与 ROI 不一致，请重新示教')
+        issues.append(compat_error or '铆钉标准模板坐标无效，请重新示教')
     if config.get('rack_layers', getattr(recipe, 'layer_count', config.get('rack_layers', 3))) != getattr(recipe, 'layer_count', config.get('rack_layers', 3)):
         issues.append('配方层数与铆钉模板层数不一致')
     return {'algorithm': 'rivet', 'version': reference.get('version'), 'roi_complete': roi_ready,
@@ -165,20 +206,101 @@ def _recipe_summary(recipe):
             'robot_transform_context': measurement.get('robot_transform_context')}
 
 
-def match_template(cloud, metadata, reference, image):
+def _fallback_diagnostic_measurement(data, point, det, std_point, roi):
+    """Best-effort 3D measurement when 2D rivet detection failed or was ambiguous.
+
+    Used strictly for diagnostic deviation reporting on NG frames; never marks
+    a point as valid or eligible for PLC compensation.
+    """
+    candidates = (det or {}).get('candidates') or []
+    hit = None
+    source = ''
+    if candidates:
+        hit = candidates[0]
+        source = 'top_candidate_ambiguous'
+    elif isinstance(std_point, dict) and std_point.get('pixel') and len(std_point['pixel']) == 2:
+        u, v = float(std_point['pixel'][0]), float(std_point['pixel'][1])
+        h, w = data.shape[:2]
+        if 0 <= u < w and 0 <= v < h:
+            hit = {'u': u, 'v': v, 'radius_px': 8.0}
+            source = 'template_pixel_fallback'
+    elif isinstance(roi, dict):
+        try:
+            x0, y0, x1, y1 = image_roi(roi, data.shape[:2])
+            hit = {'u': 0.5 * (x0 + x1), 'v': 0.5 * (y0 + y1), 'radius_px': 8.0}
+            source = 'roi_center_fallback'
+        except (ValueError, TypeError, KeyError):
+            hit = None
+    if hit is None:
+        return None
+    try:
+        measurement = measure_with_fallback(data, hit)
+    except (ValueError, TypeError):
+        return None
+    xyz = (measurement or {}).get('xyz_mm')
+    if xyz is None:
+        return None
+    arr = np.asarray(xyz, dtype=float)
+    if arr.shape != (3,) or not np.isfinite(arr).all():
+        return None
+    return {
+        'xyz_mm': arr.tolist(),
+        'status': (measurement or {}).get('status', 'ESTIMATED'),
+        'source': source,
+        'pixel': [float(hit['u']), float(hit['v'])],
+    }
+
+
+def match_template(cloud, metadata, reference, image, config=None):
     if not reference or reference.get('version') != VERSION:
         raise ValueError('请重新保存当前料架的铆钉标准模板；旧参考点模板不能用于新补偿')
     if list(cloud.shape) != reference['shape']:
         raise ValueError('当前点云尺寸与铆钉模板不一致')
     if reference.get('sensor_id') and sensor_id(metadata) != reference['sensor_id']:
         raise ValueError('当前相机与铆钉模板不一致')
-    result = measure(cloud, image, reference['config'], metadata)
-    if result['success']:
-        standard = {p['name']: p for p in reference['measurement']['points']}
-        result['delta_camera_mm'] = [
-            (np.asarray(p['xyz']) - np.asarray(standard[p['name']]['xyz'])).tolist()
-            if valid_point(p) and valid_point(standard.get(p['name'], {})) else None
-            for p in result['points']]
+    active_config = config if config is not None else reference['config']
+    compat_error = template_compatible(reference, active_config)
+    if compat_error:
+        raise ValueError(compat_error)
+    result = measure(cloud, image, active_config, metadata)
+    ref_measurement = reference.get('measurement') or {}
+    ref_points = {p['name']: p for p in ref_measurement.get('points') or []}
+    standard = {name: resolve_point_xyz(pt, ref_measurement) for name, pt in ref_points.items()}
+    det_by_name = {d.get('name'): d for d in result.get('detections') or []}
+    roi_by_name = {
+        str(r.get('target', '')).split('_')[0]: r
+        for r in (active_config or {}).get('rois') or []
+    }
+    data = None
+    delta_camera = []
+    diagnostic_delta_camera = []
+    for p in result['points']:
+        name = p['name']
+        std_xyz = standard.get(name)
+        cur_xyz = resolve_point_xyz(p, result)
+        if cur_xyz is not None and std_xyz is not None:
+            delta_camera.append((np.asarray(cur_xyz) - np.asarray(std_xyz)).tolist())
+            diagnostic_delta_camera.append(None)
+            continue
+        delta_camera.append(None)
+        diag_delta = None
+        if cur_xyz is None and std_xyz is not None and (det_by_name.get(name) or {}).get('measurement') is None:
+            if data is None:
+                data = pointmap(cloud, metadata)
+            diag = _fallback_diagnostic_measurement(
+                data, p, det_by_name.get(name), ref_points.get(name), roi_by_name.get(name),
+            )
+            if diag is not None:
+                p['diagnostic_xyz_mm'] = diag['xyz_mm']
+                p['diagnostic_status'] = diag['status']
+                p['diagnostic_source'] = diag['source']
+                p['diagnostic_pixel'] = diag['pixel']
+                diag_delta = (np.asarray(diag['xyz_mm']) - np.asarray(std_xyz)).tolist()
+                p['diagnostic_delta_camera_mm'] = diag_delta
+        diagnostic_delta_camera.append(diag_delta)
+    result['delta_camera_mm'] = delta_camera
+    if any(item is not None for item in diagnostic_delta_camera):
+        result['diagnostic_delta_camera_mm'] = diagnostic_delta_camera
     return result
 
 

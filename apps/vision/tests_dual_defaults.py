@@ -72,13 +72,14 @@ class DualDefaultsTests(TestCase):
         def sample(**values):return {**dict.fromkeys(TRIGGERS,False),**values}
         observed={}
         collect_events(observed,[sample()],initialize=True)
-        events,_=collect_events(observed,[sample(rack_working=True,position_trigger=True),
-            sample(),sample(rack_working_2=True,position_trigger=True)])
+        events,_=collect_events(observed,[sample(position_trigger=True),
+            sample(),sample(position_trigger_2=True)])
         jobs=[e for e in events if e['trigger']=='position_trigger']
         self.assertEqual([e['data']['rack_slot'] for e in jobs],[1,2])
-        events,_=collect_events(observed,[sample(),sample(rack_working=True,rack_working_2=True,position_trigger=True)])
-        job=next(e for e in events if e['trigger']=='position_trigger')
-        self.assertEqual(job['data']['rack_slot'],0)
+        # Independent of rack_working conflicts: trigger 1 always maps to slot 1, trigger 2 to slot 2.
+        events,_=collect_events(observed,[sample(),sample(rack_working=True,rack_working_2=True,position_trigger=True,position_trigger_2=True)])
+        jobs=[e for e in events if e['trigger']=='position_trigger']
+        self.assertEqual([e['data']['rack_slot'] for e in jobs],[1,2])
         with self.assertRaises(ValueError):get_default_recipe('rack',0)
 
     def test_async_capture_uses_frozen_slot_after_active_slot_changes(self):

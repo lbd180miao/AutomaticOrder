@@ -175,11 +175,13 @@ def poll_loop(stop, interval, retry_interval, factory=None):
         factory = StationWorkflowService
     from apps.devices.listener_logs import record, cleanup
     from apps.devices.repeated_events import RepeatedEvents
-    incidents = RepeatedEvents()
+    from apps.devices.health import _same_device_status_logged_today
+    incidents = RepeatedEvents(emit_summaries=False)
     warned_points = set()
     service = None
     previous_phase = None
     connection_reported = False
+    plc_addr = ''
     last_error = None
     last_error_at = 0.0
     last_cleanup_at = 0.0
@@ -196,6 +198,7 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                 if service is None:
                     service = factory()
                     transport = service.plc.transport
+                    plc_addr = str(getattr(transport, 'address', '') or '')
                     logger.debug('PLC 监听目标 %s:%s Rack=%s Slot=%s DB=%s',
                                 getattr(transport, 'address', 'memory'),
                                 getattr(transport, 'tcp_port', 102),
@@ -213,8 +216,17 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                         sampler_ref.latest_warnings(),
                     )
                 if not connection_reported and getattr(service, 'last_scan_succeeded', False):
-                    incidents.observe('plc.connection', 'online', 'connection', 'PLC 扫描成功',
-                                      '恢复输入扫描和业务分派', '监听运行中')
+                    if ('plc.connection' not in incidents.states
+                            and _same_device_status_logged_today('plc', 'online', plc_addr)):
+                        from apps.devices.log_context import new_trace
+                        incidents.states['plc.connection'] = dict(
+                            state='online', count=1, start=now_mono, reported=now_mono,
+                            level='INFO', trace=new_trace(),
+                        )
+                    else:
+                        incidents.observe('plc.connection', 'online', 'connection', 'PLC 扫描成功',
+                                          '恢复输入扫描和业务分派', '监听运行中',
+                                          device='plc', device_name='PLC', address=plc_addr, device_state='online')
                     logger.info('PLC 扫描成功，监听运行中（此前连续失败 %s 次）', failure_count)
                     last_error = None
                     failure_count = 0
@@ -230,8 +242,17 @@ def poll_loop(stop, interval, retry_interval, factory=None):
                 from apps.devices.heartbeat_status import publish_error
                 publish_error(exc)
                 failure_count += 1
-                incidents.observe('plc.connection', 'offline', 'connection', str(exc),
-                                  '暂停扫描并安排重连', f'{retry_interval} 秒后重试，其他服务继续', level='ERROR')
+                if ('plc.connection' not in incidents.states
+                        and _same_device_status_logged_today('plc', 'offline', plc_addr)):
+                    from apps.devices.log_context import new_trace
+                    incidents.states['plc.connection'] = dict(
+                        state='offline', count=1, start=time.monotonic(), reported=time.monotonic(),
+                        level='ERROR', trace=new_trace(),
+                    )
+                else:
+                    incidents.observe('plc.connection', 'offline', 'connection', str(exc),
+                                      '暂停扫描并安排重连', f'{retry_interval} 秒后重试，其他服务继续', level='ERROR',
+                                      device='plc', device_name='PLC', address=plc_addr, device_state='offline')
                 error_key = (type(exc), str(exc))
                 now = time.monotonic()
                 if error_key != last_error or now - last_error_at >= 60:
@@ -325,26 +346,3 @@ def stop_listener(*, wait=True):
         thread = _thread
     if wait and thread is not None:
         thread.join(timeout=3)
-
-
-def switch_listener_mode(*, start_after=False, manual=True, wait_timeout=3.0):
-    """Detach any existing listener cleanly (even if a slow S7 connect is exiting)
-    and optionally start a fresh listener bound to the new PLC mode."""
-    global _thread, _stop
-    with _lock:
-        set_debug_enabled(False)
-        old_stop = _stop
-        old_thread = _thread
-        old_stop.set()
-        _stop = threading.Event()
-        _thread = None
-    if old_thread is not None and old_thread.is_alive():
-        old_thread.join(timeout=wait_timeout)
-    with _lock:
-        publish_inputs()
-        if start_after:
-            if not manual and not getattr(settings, 'PLC_LISTENER_AUTO_START', False):
-                return
-            if _thread is not None and _thread.is_alive():
-                return
-            _start_thread_locked()

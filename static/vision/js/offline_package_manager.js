@@ -62,6 +62,11 @@
       const node = byId(id);
       if (node) node.disabled = !enabled;
     });
+    const plyBtn = byId('btn-export-ply');
+    if (plyBtn) {
+      plyBtn.disabled = !enabled || !state.selectedPackage?.has_npy;
+      plyBtn.textContent = state.selectedPackage?.has_ply ? '重新生成 PLY' : '转成 PLY';
+    }
   }
 
   function openModal(history) {
@@ -188,6 +193,7 @@
         ${!isRaw && pkg.position_no !== '—' && pkg.position_no != null ? `<div><small>位置 / 层</small><strong>POS${escapeHtml(pkg.position_no)} / L${escapeHtml(pkg.layer_no)}</strong></div>` : ''}
         <div><small>创建时间</small><strong>${escapeHtml(formatTime(pkg.created_at || metadata.created_at))}</strong></div>
         <div><small>点云数量</small><strong>${escapeHtml(pkg.point_count || metadata.point_count || '未知')}</strong></div>
+        <div><small>点云格式</small><strong>${pkg.has_npy && pkg.has_ply ? 'NPY + PLY' : pkg.has_npy ? '仅 NPY（可转 PLY）' : pkg.has_ply ? '仅 PLY' : '—'}</strong></div>
         <div><small>数据源</small><strong>${escapeHtml(pkg.source || metadata.source || '—')}</strong></div>
         ${result.error_message || result.result?.errorMessage ? '<div><small>失败原因</small><strong>' + escapeHtml(result.error_message || result.result.errorMessage) + '</strong></div>' : ''}
         <div><small>定位结果</small><strong>${pkg.has_result ? `${result.locate_ok ?? result.is_success ? 'OK' : 'NG'} · ${(Number(result.confidence || 0) * 100).toFixed(1)}%` : isRaw ? '原始数据' : '尚未定位'}</strong></div>
@@ -286,11 +292,34 @@
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
   }
 
+  async function exportPlySelected() {
+    if (!state.selectedName) return;
+    const plyBtn = byId('btn-export-ply');
+    if (plyBtn) plyBtn.disabled = true;
+    const overwrite = !!state.selectedPackage?.has_ply;
+    message('正在将 pointcloud.npy 转为 pointcloud.ply…');
+    try {
+      const data = await request(packageUrl(state.selectedName, 'export-ply'), {
+        method: 'POST',
+        body: JSON.stringify({ overwrite }),
+      });
+      await selectPackage(state.selectedName);
+      const text = `已生成 pointcloud.ply（保留 NPY 与 PLY）：${data.ply?.ply_path || ''}`;
+      message(text);
+      toast('已生成 pointcloud.ply（NPY 与 PLY 均已保留）');
+    } catch (error) {
+      message(error.message, true);
+      toast(`转换 PLY 失败：${error.message}`, true);
+      setActions(!!state.selectedName);
+    }
+  }
+
   byId('btn-packages')?.addEventListener('click', () => openModal(false));
   byId('btn-history-frame')?.addEventListener('click', () => openModal(true));
   byId('btn-export-package')?.addEventListener('click', exportCurrent);
   byId('btn-refresh-packages')?.addEventListener('click', () => loadList());
   byId('btn-load-package')?.addEventListener('click', loadSelected);
+  byId('btn-export-ply')?.addEventListener('click', exportPlySelected);
   byId('btn-reprocess-package')?.addEventListener('click', reprocessSelected);
   byId('btn-delete-package')?.addEventListener('click', deleteSelected);
   document.querySelectorAll('[data-package-close]').forEach((node) => node.addEventListener('click', closeModal));

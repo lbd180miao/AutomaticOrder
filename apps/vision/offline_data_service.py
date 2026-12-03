@@ -269,7 +269,9 @@ class OfflineDataPackageService:
                 result_path = package_dir / "result.json"
                 result = self._read_json(result_path) if result_path.is_file() else None
             return {**summary, "metadata": metadata, "roi_config": roi_config,
-                    "result": result, "pointcloud_shape": list(shape), "is_raw": is_raw}
+                    "result": result, "pointcloud_shape": list(shape), "is_raw": is_raw,
+                    "has_npy": (package_dir / "pointcloud.npy").is_file(),
+                    "has_ply": (package_dir / "pointcloud.ply").is_file() or (package_dir / "PointCloud.ply").is_file()}
         except (OSError, ValueError, KeyError, IndexError) as exc:
             raise OfflineDataPackageError(f"数据包详情读取失败: {package_name}: {exc}") from exc
 
@@ -445,6 +447,48 @@ class OfflineDataPackageService:
         with path.open("wb") as stream:
             stream.write(header.encode("ascii"))
             points[valid].astype("<f4" if single_precision else "<f8", copy=False).tofile(stream)
+
+    @classmethod
+    def convert_npy_to_ply(
+        cls,
+        npy_path: Path,
+        ply_path: Optional[Path] = None,
+        *,
+        overwrite: bool = False,
+    ) -> Dict[str, Any]:
+        """Convert a pointcloud .npy file to binary .ply while preserving the .npy file."""
+        source = Path(npy_path)
+        if not source.is_file():
+            raise OfflineDataPackageError(f"点云 NPY 文件不存在: {source}")
+        target = Path(ply_path) if ply_path is not None else source.with_suffix(".ply")
+        created = False
+        if overwrite or not target.is_file():
+            cloud = cls._validate_pointcloud(np.load(source, allow_pickle=False))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+            os.close(fd)
+            temp_path = Path(temp_name)
+            try:
+                cls._write_ply(temp_path, cloud)
+                os.replace(temp_path, target)
+            except Exception:
+                temp_path.unlink(missing_ok=True)
+                raise
+            created = True
+        return {
+            "npy_path": str(source),
+            "ply_path": str(target),
+            "created": created,
+            "file_size_bytes": target.stat().st_size,
+        }
+
+    def ensure_package_ply(self, package_name: str, *, overwrite: bool = False) -> Dict[str, Any]:
+        """Ensure a saved package or history record has both pointcloud.npy and pointcloud.ply."""
+        package_dir = self._package_dir(package_name)
+        npy_path = package_dir / "pointcloud.npy"
+        if not npy_path.is_file():
+            raise OfflineDataPackageError(f"数据包缺少 pointcloud.npy: {package_name}")
+        return self.convert_npy_to_ply(npy_path, package_dir / "pointcloud.ply", overwrite=overwrite)
 
     @staticmethod
     def _validate_pointcloud(value: np.ndarray) -> np.ndarray:

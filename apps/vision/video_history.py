@@ -68,6 +68,8 @@ def _parse_record(meta_path):
         recorded_fps=recorded_fps,
         result_detail=result_detail,
         available=video.is_file() and not video.is_symlink(),
+        video_path=str(video.resolve()),
+        video_dir=str(video.parent.resolve()),
         token=signing.dumps(str(video.resolve()), salt=SALT),
     )
 
@@ -135,6 +137,8 @@ def _extract_side_summaries(result_detail):
 
 @require_GET
 def player(request, token):
+    from .history_raw_paths import collect_video_raw_data_paths
+
     path, meta_path = resolve_record(token)
     available = path.is_file() and not path.is_symlink()
     record = None
@@ -146,13 +150,16 @@ def player(request, token):
     side_summaries = _extract_side_summaries(record.get('result_detail') if record else None)
     registration = (record.get('result_detail') or {}).get('registration') if record else None
     registration_reason = registration.get('reason', '') if isinstance(registration, dict) else ''
+    raw_data_paths = collect_video_raw_data_paths(path, meta_path)
     return render(request, 'vision/video_history_player.html', {
         'token': token,
         'filename': path.name,
+        'video_path': str(path.resolve()),
         'available': available,
         'record': record,
         'side_summaries': side_summaries,
         'registration_reason': registration_reason,
+        'raw_data_paths': raw_data_paths,
     })
 
 

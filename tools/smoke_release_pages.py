@@ -12,6 +12,9 @@ import uuid
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from camera_network import DEFAULTS as CAMERA_DEFAULTS
 release = Path(sys.argv[1]).resolve()
 scratch = ROOT / 'build' / ('release-pages-' + uuid.uuid4().hex[:8])
 scratch.mkdir()
@@ -70,7 +73,8 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             assert 'data-point="position_trigger"' in response.text
             assert 'data-point="foam_trigger"' not in response.text
             settings_page = http.get(base + '/devices/settings/', timeout=5)
-            assert settings_page.status_code == 200 and 'DB2.DBX22.0' in settings_page.text
+            assert settings_page.status_code == 200 and 'DB2.DBX164.0' in settings_page.text
+            assert CAMERA_DEFAULTS['rvc_ip'] in settings_page.text and CAMERA_DEFAULTS['hik_ip'] in settings_page.text
             live = http.get(base + '/vision/api/foam/stream/live/', timeout=5).json()
             assert live['success'] and not live['running'], live
             foam_page = http.get(base + '/vision/foam-inspector/', timeout=5)

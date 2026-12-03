@@ -70,6 +70,8 @@
 {% endif %}
 {% endif %}
 
+{% if raw_data_paths is not None %}{% include 'vision/raw_data_paths_panel.html' %}{% endif %}
+
 {% if available %}
 <section class="panel" id="video-history-player" data-url="{% url 'vision:video_history_frame' token %}">
   <h2>2D 录像回放</h2>

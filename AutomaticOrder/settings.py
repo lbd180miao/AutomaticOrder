@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+from camera_network import DEFAULTS as CAMERA_NETWORK_DEFAULTS, load as load_camera_network
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get(
@@ -234,7 +236,7 @@ AUTOMATIC_ORDER = {
             'HIK_CAMERA_SDK_LIB_DIR',
             'C:/Program Files (x86)/Common Files/MVS/Runtime/Win64_x64',
         ),
-        'CAMERA_IP': os.environ.get('HIK_CAMERA_IP', '192.168.192.221'),
+        'CAMERA_IP': os.environ.get('HIK_CAMERA_IP', CAMERA_NETWORK_DEFAULTS['hik_ip']),
         'PC_IP': None,       # 设置为 None 启用自动检测
         'FORMAT': 'BMP',  # 使用 BMP 格式避免编码问题
         'SERIAL_NUMBER': os.environ.get('HIK_CAMERA_SERIAL_NUMBER', ''),
@@ -268,7 +270,7 @@ AUTOMATIC_ORDER = {
         # Django 启动时是否自动拉起相机服务子进程（False=手动启动 python -m rvc_service）
         'AUTO_START': os.environ.get('RVC_CAMERA_AUTO_START', 'true').lower() not in ('0', 'false', 'no', 'off'),
         # 相机 IP 可在设备设置页面保存；电脑网卡需与相机网络互通。
-        'CAMERA_IP': os.environ.get('RVC_CAMERA_IP', '192.168.192.220'),
+        'CAMERA_IP': os.environ.get('RVC_CAMERA_IP', CAMERA_NETWORK_DEFAULTS['rvc_ip']),
         # 指定 SN 后优先按 SN 连接（多相机场景），留空则按 IP
         'CAMERA_SN': os.environ.get('RVC_CAMERA_SN', ''),
         # 双目机型相机通道：0/1
@@ -290,8 +292,6 @@ AUTOMATIC_ORDER = {
 }
 
 
-
-from camera_network import load as load_camera_network
 
 _camera_network = load_camera_network(DATA_DIR)
 if _camera_network:

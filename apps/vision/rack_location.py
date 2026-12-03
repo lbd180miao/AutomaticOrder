@@ -223,14 +223,14 @@ class PlcVisionResultWriter:
     def _write_with_trace(self, result):
         from apps.devices.listener_logs import event
         context = dict(result_id=result.pk, task_id=result.vision_task_id, recipe_id=result.recipe_id)
-        event('plc', '收到定位结果回写请求', '校验两组补偿并准备写 PLC', '开始校验', **context)
+        event('plc', '收到定位结果回写请求', '校验补偿并准备写入 PLC 层高 Z 补偿', '开始校验', **context)
         try:
             response = self._write_audited_result(result)
         except Exception as exc:
             event('plc', str(exc), '回写定位结果', '回写未确认完成，禁止当作成功；请核对现场状态', level='ERROR', **context)
             raise
         event('plc', '回写请求处理结束', '记录 PLC 写入结果',
-              '两组 XYZ 写入成功且回读一致' if response.get('success') else
+              '料架层高 Z 补偿写入成功且回读一致' if response.get('success') else
               '回写未成功：' + str(response.get('error', '未知原因')),
               level='INFO' if response.get('success') else 'ERROR', response=response, **context)
         return response
@@ -254,11 +254,18 @@ class PlcVisionResultWriter:
             result.save(update_fields=['plc_write_status', 'plc_error_message', 'updated_at'])
             return {'success': False, 'rejected': True, 'error': result.plc_error_message}
         plc_comp_keys = ('compensation_x', 'compensation_y', 'compensation_z',
-                         'compensation_x2', 'compensation_y2', 'compensation_z2')
+                         'compensation_x2', 'compensation_y2', 'compensation_z2',
+                         'compensation_x3', 'compensation_y3', 'compensation_z3',
+                         'compensation_x4', 'compensation_y4', 'compensation_z4')
+        rack_slot = getattr(result.recipe, 'capture_pose_slot', 1) or 1
+        robot_groups = (result.result_data or {}).get('robot_groups') or {}
+        first_group = robot_groups.get('A') or {}
         payload = {**payload, **{key: converted[key] for key in plc_comp_keys if key in converted},
+                   'rack_slot': rack_slot,
+                   'z_compensations': list(converted.get('z_compensations') or [0.0] * 5),
                    'compensation_valid': True,
-                   **{f'offset_{axis}': converted[f'compensation_{axis}'] for axis in 'xyz'},
-                   'offset_rz': result.result_data['robot_groups']['A']['rotation_deg']['rz']}
+                   **{f'offset_{axis}': converted.get(f'compensation_{axis}', 0.0) for axis in 'xyz'},
+                   'offset_rz': float((first_group.get('rotation_deg') or {}).get('rz', 0.0))}
 
         # ── 二次校验：按当前配方阈值重新检查 ──
         rejection = self._validate_plc_payload(payload)
@@ -374,7 +381,17 @@ class RackLocationService:
                     except OSError:
                         shutil.copyfile(original_2d_path, image_2d_path)
                 else:
-                    image_2d.save(image_2d_path, format='PNG')
+                    import cv2
+                    arr_img = np.asarray(image_2d)
+                    if arr_img.ndim == 3 and arr_img.shape[2] == 3:
+                        arr_img = cv2.cvtColor(arr_img, cv2.COLOR_RGB2BGR)
+                    elif arr_img.ndim == 3 and arr_img.shape[2] == 4:
+                        arr_img = cv2.cvtColor(arr_img, cv2.COLOR_RGBA2BGRA)
+                    ok, encoded = cv2.imencode('.png', arr_img, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                    if ok:
+                        encoded.tofile(image_2d_path)
+                    else:
+                        image_2d.save(image_2d_path, format='PNG')
                 logger.info('Saved 2D image: %s', image_2d_path)
             except Exception as exc:
                 logger.warning('Failed to save 2D image: %s', exc)

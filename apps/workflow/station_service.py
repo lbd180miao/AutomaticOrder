@@ -6,6 +6,7 @@ existing production/MES/vision/alarm services and persists every handshake phase
 from __future__ import annotations
 
 from decimal import Decimal
+import logging
 
 from django.conf import settings
 from django.db import transaction
@@ -16,7 +17,7 @@ from apps.core.constants import (
     AlarmLevel, AlarmSource, DeviceType, EventSource,
     STATE_STAGE_MAP, Stage, WorkflowState,
 )
-from apps.devices.plc_db100 import POINTS_BY_NAME, ACTIVE_OUTPUT_NAMES, get_db_number
+from apps.devices.plc_db100 import POINTS_BY_NAME, ACTIVE_OUTPUT_NAMES, get_db_number, get_points_by_name
 from apps.devices.models import Device
 from apps.devices.services import DeviceService, get_plc_adapter
 from apps.mes.services import MesService
@@ -62,11 +63,27 @@ class ExistingVisionGateway:
             return recipe, str(exc)
         return recipe, None
 
+    @staticmethod
+    def _extract_position_values(result):
+        values = {
+            axis: float(result[f'compensation_{axis}'])
+            for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2', 'x3', 'y3', 'z3', 'x4', 'y4', 'z4')
+            if f'compensation_{axis}' in result and result[f'compensation_{axis}'] is not None
+        }
+        for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2'):
+            values.setdefault(axis, 0.0)
+        if 'z_compensations' in result and result['z_compensations'] is not None:
+            values['z_compensations'] = [float(v) for v in result['z_compensations']]
+        return values
+
     def calculate_position_offsets(self, cycle, *, on_captured=None):
         if self.simulated:
             if on_captured is not None:
                 on_captured()
-            return {axis: 0.0 for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')}
+            return {
+                **{axis: 0.0 for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')},
+                'z_compensations': [0.0, 0.0, 0.0, 0.0, 0.0],
+            }
 
         from apps.devices.plc_position_debug import capture_position
 
@@ -94,8 +111,7 @@ class ExistingVisionGateway:
                 result.get('error_message') or '3D 定位失败',
                 AlarmSource.RECIPE if recipe_error else AlarmSource.VISION,
             )
-        return {axis: float(result[f'compensation_{axis}'])
-                for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')}
+        return self._extract_position_values(result)
 
     def _submit_capture(self, channel, capture):
         from concurrent.futures import Future, ThreadPoolExecutor
@@ -254,7 +270,7 @@ class ExistingVisionGateway:
                     return result
                 if not result.get('is_success'):
                     raise StationStepError(result.get('error_message') or '3D 定位失败', AlarmSource.VISION)
-                values = {axis: float(result[f'compensation_{axis}']) for axis in ('x','y','z','x2','y2','z2')}
+                values = self._extract_position_values(result)
                 if not active(task).update(status='SUCCESS', stage='COMPLETED', finished_at=timezone.now(), updated_at=timezone.now()):
                     raise StationStepError('任务已失效，拒绝迟到结果', AlarmSource.VISION)
                 return values
@@ -542,14 +558,44 @@ class StationWorkflowService:
             pending['mes_started'] = True
             self._save_io(cycle)
             if not pending.get('request_logged'):
-                record('mes', f'请求 {action}，料框={cycle.rack_id}，产品={getattr(product, "pk", None)}')
+                if not remote:
+                    action_labels = {
+                        'GET_RACK_RECIPE': '查询料框类型',
+                        'UPLOAD_PRODUCT_BARCODE': '绑定产品条码',
+                        'UPLOAD_BOXING_RESULT': '上传装箱结果',
+                    }
+                    rack_code = (
+                        pending.get('data', {}).get('rack_barcode')
+                        or (cycle.rack.rack_code if cycle.rack_id else '')
+                    )
+                    product_code = (
+                        getattr(product, 'product_code', '')
+                        or pending.get('data', {}).get('product_barcode', '')
+                    )
+                    parts = []
+                    if rack_code:
+                        parts.append(f'料框码：{rack_code}')
+                    if product_code:
+                        parts.append(f'产品码：{product_code}')
+                    event(
+                        'mes',
+                        'PLC 触发业务流程',
+                        f'向 MES 发起{action_labels.get(action, action)}请求',
+                        '；'.join(parts) if parts else '等待 MES 返回',
+                        event_code='mes.request_sent',
+                        mes_action=action,
+                        rack_code=rack_code,
+                        product_code=product_code,
+                    )
                 pending['request_logged'] = True
                 self._save_io(cycle)
             if remote:
                 self.mes.client.context_request = (pending.get('data', {}).get('product_scan_id')
                                                    or pending['accepted_at'])
             response = call()
-            record('mes', f'{action} 返回：{response}')
+            if not isinstance(response, dict) or not response.get('gateway_request_id'):
+                # MesRecord already displays the business result; keep raw payload for audit view only.
+                record('mes', f'{action} 返回：{response}', event_code='mes.response_raw')
         pending['response'] = response
         self._save_io(cycle)
         return response
@@ -593,18 +639,35 @@ class StationWorkflowService:
             # `observed` (which deliberately retains valid barcodes across empty/NoRead).
             raw_inputs = {}
             self._raw_inputs = raw_inputs
+        active_points = get_points_by_name()
         for sample in samples:
             for name, value in sample.items():
-                if name == 'foam_trigger' or name not in POINTS_BY_NAME or POINTS_BY_NAME[name].direction != 'IN':
+                if name == 'foam_trigger' or name not in active_points or active_points[name].direction != 'IN':
                     continue
-                if name in raw_inputs and raw_inputs[name] == value:
+                had_prev = name in raw_inputs
+                prev_value = raw_inputs.get(name)
+                if had_prev and prev_value == value:
                     continue
                 raw_inputs[name] = value
-                self._record_input(name, value, POINTS_BY_NAME[name].offset)
+                self._record_input(name, value, active_points[name].offset)
+                if had_prev and name in ('rack_working', 'rack_working_2') and bool(prev_value) != bool(value):
+                    from apps.devices.plc_db100 import format_db_address
+                    pt = active_points[name]
+                    raw_db_num = getattr(self.plc, 'db_number', get_db_number())
+                    db_num = raw_db_num if isinstance(raw_db_num, int) else get_db_number()
+                    addr = format_db_address(pt.data_type, pt.offset, pt.bit, db_number=db_num)
+                    transition = '关(0) → 开(1)' if bool(value) else '开(1) → 关(0)'
+                    record(
+                        'plc',
+                        f'PLC 状态变化：{pt.description} [{addr}] {transition}',
+                        level='INFO',
+                        event_code='plc.state_changed',
+                        context={'point': name, 'value': bool(value), 'previous': bool(prev_value), 'address': addr},
+                    )
         plc_points = getattr(self.plc, 'points_by_name', None)
         scan_pt = plc_points.get('scan_complete') if isinstance(plc_points, dict) else None
         if scan_pt is None:
-            scan_pt = POINTS_BY_NAME['scan_complete']
+            scan_pt = active_points['scan_complete']
         raw_db = getattr(self.plc, 'db_number', get_db_number())
         scan_db = raw_db if isinstance(raw_db, int) else get_db_number()
         scan_addr = f'{scan_pt.offset}.{scan_pt.bit}'
@@ -628,6 +691,8 @@ class StationWorkflowService:
         queue.extend(events)
         for category, message in messages:
             record(category, message)
+            if category == '3d' and '收到3D定位触发' in message:
+                logging.getLogger('plc_listener').info('%s', message)
         # The new contract always requires real rising edges, including debug mode.
         queue[:] = [job for job in queue if not job.get('debug_repeat') or job.get('mes_started')]
         if json.dumps(state, sort_keys=True, default=str) != before_state:
@@ -695,8 +760,12 @@ class StationWorkflowService:
                           '接下来尝试失败回写，其他通道继续运行', level='ERROR',
                           cycle_id=cycle.pk, trigger=trigger, accepted_at=pending.get('accepted_at'), job_id=pending.get('position_job_id'))
                     self._write_failure_result(cycle)
-                    self._channel_failure(cycle, trigger, str(exc),
-                                          getattr(exc, 'source', AlarmSource.WORKFLOW))
+                    self._skip_channel_failure_log = True
+                    try:
+                        self._channel_failure(cycle, trigger, str(exc),
+                                              getattr(exc, 'source', AlarmSource.WORKFLOW))
+                    finally:
+                        self._skip_channel_failure_log = False
                     queue.remove(pending)
                     changed = True
                 else:
@@ -734,7 +803,8 @@ class StationWorkflowService:
         cycle.io_state.setdefault('channel_errors', {})[error_key] = {
             'message': message, 'at': timezone.now().isoformat(), 'pending': pending,
         }
-        record(CATEGORIES.get(trigger, 'connection'), f'[报警] 本路执行失败，其他监听继续：{message}')
+        if not getattr(self, '_skip_channel_failure_log', False):
+            record(CATEGORIES.get(trigger, 'connection'), f'[报警] 本路执行失败，其他监听继续：{message}')
         self._save_io(cycle)
 
     def _set_phase(self, cycle, phase, *, event_type='', source=EventSource.SYSTEM,
@@ -775,13 +845,15 @@ class StationWorkflowService:
         return str(value)
 
     def _record_input(self, name, value, offset):
-        plc_points = getattr(self.plc, 'points_by_name', POINTS_BY_NAME)
+        raw_points = getattr(self.plc, 'points_by_name', None)
+        plc_points = raw_points if isinstance(raw_points, dict) else get_points_by_name()
         point = plc_points.get(name) or POINTS_BY_NAME.get(name)
         label = f'{point.description}（{name}）' if point else name
         display = self._format_point_value(value)
         point_offset = point.offset if point else offset
         point_bit = point.bit if point else 0
-        db_number = getattr(self.plc, 'db_number', get_db_number())
+        raw_db = getattr(self.plc, 'db_number', None)
+        db_number = raw_db if isinstance(raw_db, int) else get_db_number()
         from apps.devices.plc_db100 import format_db_address
         address = format_db_address(point.data_type, point_offset, point_bit, db_number=db_number)
         event('plc', 'PLC 输入发生变化', f'读取 {label} = {display}', '已保存信号，后续按上升沿及业务条件分派',
@@ -795,9 +867,11 @@ class StationWorkflowService:
         # Only commissioned outputs participate in PLC I/O.
         if name not in ACTIVE_OUTPUT_NAMES:
             return
-        plc_points = getattr(self.plc, 'points_by_name', POINTS_BY_NAME)
+        raw_points = getattr(self.plc, 'points_by_name', None)
+        plc_points = raw_points if isinstance(raw_points, dict) else get_points_by_name()
         point = plc_points.get(name) or POINTS_BY_NAME[name]
-        db_number = getattr(self.plc, 'db_number', get_db_number())
+        raw_db = getattr(self.plc, 'db_number', None)
+        db_number = raw_db if isinstance(raw_db, int) else get_db_number()
         actual_offset = point.offset
         from apps.devices.plc_db100 import format_db_address
         address = format_db_address(point.data_type, actual_offset, point.bit, db_number=db_number)
@@ -830,13 +904,15 @@ class StationWorkflowService:
                  'mark_trigger': StationPhase.WAIT_PRODUCT, 'rack_trigger': StationPhase.WAIT_RACK,
                  'foam_trigger': StationPhase.WAIT_FOAM, 'boxing_trigger': StationPhase.WAIT_BOXING}.get(trigger, cycle.phase)
         if phase == StationPhase.WAIT_POSITION:
-            from apps.devices.plc_db100 import POSITION_FAILURE_OFFSET
+            from apps.devices.plc_db100 import POSITION_FAILURE_OFFSET, normalize_rack_slot, rack_z_point_names
             from time import perf_counter
             clearing_started = perf_counter()
+            pending_data = (cycle.io_state.get('pending') or {}).get('data') or {}
+            rack_slot = normalize_rack_slot(pending_data.get('rack_slot') or 1)
+            z_names = rack_z_point_names(rack_slot)
             failed_axes = []
             # Attempt every result address even if one write/readback fails.
-            for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2'):
-                name = f'layer_delta_{axis}'
+            for name in z_names:
                 try:
                     self._write(name, POSITION_FAILURE_OFFSET, POINTS_BY_NAME[name].offset)
                     if self.plc.read_point(name) != POSITION_FAILURE_OFFSET:
@@ -847,9 +923,11 @@ class StationWorkflowService:
             from apps.vision.task_lifecycle import plc_feedback
             plc_feedback((cycle.io_state.get('pending') or {}).get('position_job_id'),
                          'CLEAR_FAILED' if failed_axes else 'CLEARED', ', '.join(failed_axes))
-            event('plc', '本次 3D 定位或回写失败', '向两组 XYZ 写入失败值 0',
-                  '清零未完成：' + ', '.join(failed_axes) if failed_axes else '六个清零写调用及回读确认完成',
-                  level='ERROR' if failed_axes else 'WARN', event_code='plc.failure_zero_result', elapsed_ms=round((perf_counter()-clearing_started)*1000,2), cycle_id=getattr(cycle, 'pk', None),
+            event('plc', '本次 3D 定位或回写失败', f'向料架{rack_slot} Z_{rack_slot}[0..4] 写入失败值 0',
+                  '清零未完成：' + ', '.join(failed_axes) if failed_axes else f'料架{rack_slot} 5 个 Z 补偿清零写调用及回读确认完成',
+                  level='ERROR' if failed_axes else 'WARN', event_code='plc.failure_zero_result',
+                  rack_slot=rack_slot, elapsed_ms=round((perf_counter()-clearing_started)*1000,2),
+                  cycle_id=getattr(cycle, 'pk', None),
                   job_id=(cycle.io_state.get('pending') or {}).get('position_job_id'))
             try:
                 self._write('position_success', False, 71)
@@ -887,7 +965,8 @@ class StationWorkflowService:
             raise StationStepError(rack_validation.error_message, AlarmSource.SCANNER)
         rack = self.production.get_or_create_rack(rack_validation.cleaned_code)
         pending['rack_id'] = rack.pk
-        self._write('product_mes_upload_success', False, 48)
+        if not pending.get('feedback_cleared'):
+            self._write('product_mes_upload_success', False, 48)
         if not pending.get('product_id'):
             debug_product_id = None
             if pending.get('debug_repeat'):
@@ -1110,34 +1189,60 @@ class StationWorkflowService:
             if task and (task.status != 'SUCCESS' or (task.deadline_at and timezone.now() >= task.deadline_at)):
                 raise StationStepError('3D 结果已失效或超过回写时限，禁止写入旧补偿', AlarmSource.VISION)
         values = pending['values']
-        from apps.devices.plc_db100 import position_values
-        values = position_values({f'compensation_{axis}': value for axis, value in values.items()})
-        audit = dict(cycle_id=cycle.pk, job_id=pending.get('position_job_id'), accepted_at=pending.get('accepted_at'))
+        from apps.devices.plc_db100 import normalize_rack_slot, position_z_values
+        rack_slot = normalize_rack_slot((pending.get('data') or {}).get('rack_slot') or 1)
+        z_values = position_z_values(values, rack_slot=rack_slot)
+        local_xyz = {
+            axis: float(values[axis])
+            for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2', 'x3', 'y3', 'z3', 'x4', 'y4', 'z4')
+            if axis in values and values[axis] is not None
+        }
+        active_points = get_points_by_name()
+        z_offsets = [active_points[name].offset for name in z_values]
+        raw_db = getattr(self.plc, 'db_number', get_db_number())
+        db_num = raw_db if isinstance(raw_db, int) else get_db_number()
+        addr_range = f'DB{db_num}.DBD{min(z_offsets)}～{max(z_offsets)}'
+        audit = dict(
+            cycle_id=cycle.pk,
+            rack_slot=rack_slot,
+            job_id=pending.get('position_job_id'),
+            accepted_at=pending.get('accepted_at'),
+        )
         from time import perf_counter
         plc_started = perf_counter()
         from apps.vision.task_lifecycle import plc_feedback
         plc_feedback(pending.get('position_job_id'), 'WRITING')
-        event('plc', '3D 补偿有效且通过限值校验', '写入 DB2.DBD72～92 两组 XYZ', '开始写入及逐值回读', event_code='plc.write_started', values=values, **audit)
-        for axis, value in values.items():
-            name = f'layer_delta_{axis}'
+        event('plc', '3D 补偿有效且通过限值校验', f'写入料架{rack_slot} {addr_range} 层高补偿 Z_{rack_slot}[0..4]',
+              '开始写入及逐值回读', event_code='plc.write_started', z_values=z_values, values=local_xyz, **audit)
+        for name, value in z_values.items():
             self._write(name, value, POINTS_BY_NAME[name].offset)
-        for axis, value in values.items():
-            actual = self.plc.read_point(f'layer_delta_{axis}')
+        for name, value in z_values.items():
+            actual = self.plc.read_point(name)
             if actual != value:
-                raise StationStepError(f'{axis} 写后回读不一致：期望 {value}，实际 {actual}', AlarmSource.DEVICE)
+                raise StationStepError(f'{name} 写后回读不一致：期望 {value}，实际 {actual}', AlarmSource.DEVICE)
         self._write('position_success', True, 71)
         self._write('position_done', True, 71)
         plc_feedback(pending.get('position_job_id'), 'VERIFIED')
-        event('plc', '两组 XYZ 已写入且逐值回读通过', '完成本次定位回写', '六个值回读一致，执行成功', event_code='plc.write_verified', elapsed_ms=round((perf_counter()-plc_started)*1000,2), values=values, **audit)
-        delta_z = Decimal(str(values['z']))
+        event('plc', f'料架{rack_slot}层高补偿 Z_{rack_slot}[0..4] 已写入且逐值回读通过', '完成本次定位回写',
+              f'料架{rack_slot} 5 个 Z 值回读一致，执行成功', event_code='plc.write_verified',
+              elapsed_ms=round((perf_counter()-plc_started)*1000,2), z_values=z_values, values=local_xyz, **audit)
+        delta_z = Decimal(str(z_values[f'layer_delta_z{rack_slot}_1']))
         cycle.position_delta_z = delta_z
-        cycle.positioning_matrix = [[values[a] for a in ('x', 'y', 'z')],
-                                    [values[a] for a in ('x2', 'y2', 'z2')]]
+        matrix = [
+            [local_xyz.get(a, 0.0) for a in ('x', 'y', 'z')],
+            [local_xyz.get(a, 0.0) for a in ('x2', 'y2', 'z2')],
+        ]
+        if all(a in local_xyz for a in ('x3', 'y3', 'z3')):
+            matrix.append([local_xyz['x3'], local_xyz['y3'], local_xyz['z3']])
+        if all(a in local_xyz for a in ('x4', 'y4', 'z4')):
+            matrix.append([local_xyz['x4'], local_xyz['y4'], local_xyz['z4']])
+        cycle.positioning_matrix = matrix
         cycle.save(update_fields=['position_delta_z', 'positioning_matrix', 'updated_at'])
         self._set_phase(
             cycle, StationPhase.WAIT_POSITION_RESET, event_type='POSITIONED',
-            source=EventSource.VISION, message='当前层两组 XYZ 已写入 DB2.DBD72～92',
-            payload=values, workflow_state=WorkflowState.RACK_LOCATED,
+            source=EventSource.VISION, message=f'料架{rack_slot}层高补偿 Z_{rack_slot}[0..4] 已写入 {addr_range}',
+            payload={**local_xyz, 'rack_slot': rack_slot, 'z_values': z_values},
+            workflow_state=WorkflowState.RACK_LOCATED,
         )
         return True
 

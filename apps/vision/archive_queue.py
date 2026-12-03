@@ -156,7 +156,9 @@ def run_one():
                 service.create_package(cloud, p['hand_eye'], p['robot_pose'], recipe.roi_config, recipe,
                     p['layer'], {**p['metadata'].get('camera', {}), 'source': p['metadata'].get('source','unknown')}, result=p['result'],
                     image_2d_path=p.get('image'), history_task=job.task,
-                    pointcloud_path=p['source'], preview_path=p.get('preview'), include_ply=False)
+                    pointcloud_path=p['source'], preview_path=p.get('preview'), include_ply=True)
+            elif not (destination / 'pointcloud.ply').is_file() and (destination / 'pointcloud.npy').is_file():
+                service.convert_npy_to_ply(destination / 'pointcloud.npy', destination / 'pointcloud.ply')
             job.status, job.package_path, job.error_message = 'DONE', str(destination), ''
         except Exception as exc:
             job.error_message = str(exc)

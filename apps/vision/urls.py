@@ -38,6 +38,7 @@ urlpatterns = [
     path('offline/packages/<str:package_name>/', offline_data_views.package_detail, name='offline_package_detail'),
     path('offline/packages/<str:package_name>/load/', offline_data_views.load_package, name='offline_load_package'),
     path('offline/packages/<str:package_name>/reprocess/', offline_data_views.reprocess_package, name='offline_reprocess_package'),
+    path('offline/packages/<str:package_name>/export-ply/', offline_data_views.export_package_ply, name='offline_export_package_ply'),
     path('offline/packages/<str:package_name>/delete/', offline_data_views.delete_package, name='offline_delete_package'),
     path('offline/packages/<str:package_name>/preview/', offline_data_views.package_preview, name='offline_package_preview'),
     path('offline/packages/<str:package_name>/raw-preview/', offline_data_views.raw_preview, name='offline_raw_preview'),

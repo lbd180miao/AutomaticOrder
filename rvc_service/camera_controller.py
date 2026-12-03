@@ -158,6 +158,8 @@ class RvcCameraController:
 
     def __init__(self, config_path: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
+        self._capturing = threading.Event()
+        self._status_snapshot: Optional[Dict[str, Any]] = None
         self._inited = False
         self._discovery_cache = None
         self._discovery_checked = 0.0
@@ -324,6 +326,9 @@ class RvcCameraController:
 
     def list_devices(self, *, max_age: float = 0) -> List[Dict[str, Any]]:
         """枚举所有 GigE/USB 设备（只读，不打开相机）。"""
+        if (max_age > 0 and self._capturing.is_set()
+                and self._discovery_cache is not None):
+            return [dict(item) for item in self._discovery_cache]
         self.system_init()
         with self._lock:
             if (max_age > 0 and self._discovery_cache is not None
@@ -349,9 +354,15 @@ class RvcCameraController:
         scan_result = RVC.SystemListDevices(RVC.SystemListDeviceTypeEnum.All)
         devices = scan_result[1] if isinstance(scan_result, tuple) else scan_result
         if len(devices) == 0:
+            try:
+                from camera_network import DEFAULTS as _camera_defaults
+                fallback_ip = _camera_defaults['rvc_ip']
+            except Exception:
+                fallback_ip = '192.168.192.160'
+            target_ip = ip or fallback_ip
             raise RvcControllerError(
                 "未发现任何 RVC 设备：请检查相机电源、网线/网卡网段"
-                "（相机 169.254.10.202，网卡需同网段），并关闭 RVCManager"
+                f"（相机 {target_ip}，网卡需同网段），并关闭 RVCManager"
             )
         resolved: List[tuple] = []
         for dev in devices:
@@ -667,176 +678,192 @@ class RvcCameraController:
         with self._lock:
             mark("lock_wait_ms")
             self._ensure_connected_locked()
+            self._status_snapshot = self._build_status_locked()
+            self._capturing.set()
+            try:
+                self._reload_config()
+                native_mode = self.resolve_mode(mode or self.state.mode)
+                if native_mode in LINE_SCAN_MODES:
+                    raise RvcControllerError(
+                        f"{native_mode} 为线扫模式，需要工件/相机配合运动采集，"
+                        "普通拍照接口不支持，请改用线扫流程"
+                    )
 
-            self._reload_config()
-            native_mode = self.resolve_mode(mode or self.state.mode)
-            if native_mode in LINE_SCAN_MODES:
-                raise RvcControllerError(
-                    f"{native_mode} 为线扫模式，需要工件/相机配合运动采集，"
-                    "普通拍照接口不支持，请改用线扫流程"
+                output_dir = Path(output_dir)
+                output_dir.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d_%H%M%S")
+                token = f"{stamp}_{self.capture_count + 1:06d}"
+
+                options, native_mode = self._build_options(self._dev.family, overrides)
+                mark("prepare_ms")
+                # IsOpen can remain true on a stale SDK handle. Rebuild it on a
+                # failed acquisition, then retry only once (before saving any output).
+                for attempt in range(2):
+                    try:
+                        if not self._dev.camera.Capture(options):
+                            raise RvcControllerError(RVC.GetLastErrorMessage() or "Capture 返回 False")
+                        break
+                    except Exception as exc:
+                        self.last_error = str(exc)
+                        self._close_locked()
+                        if attempt:
+                            raise RvcControllerError(f"重连后采集仍失败: {exc}") from exc
+                        logger.warning("3D 采集失败，重建连接后重试一次: %s", exc)
+                        self._ensure_connected_locked()
+                        options, native_mode = self._build_options(self._dev.family, overrides)
+
+                mark("sdk_capture_ms")
+                scale = (
+                    float(pointcloud_scale)
+                    if pointcloud_scale is not None
+                    else self.state.pointcloud_scale
                 )
 
-            output_dir = Path(output_dir)
-            output_dir.mkdir(parents=True, exist_ok=True)
-            stamp = time.strftime("%Y%m%d_%H%M%S")
-            token = f"{stamp}_{self.capture_count + 1:06d}"
+                result: Dict[str, Any] = {
+                    "config_path": str(self.config_path),
+                    "unsupported_config_fields": list(self.unsupported_config_fields),
+                    "frame_index": self.capture_count + 1,
+                    "mode": native_mode,
+                    "family": self._dev.family,
+                    "sn": getattr(self._dev.info, "sn", ""),
+                    "name": getattr(self._dev.info, "name", ""),
+                    "ip": self._dev.ip,
+                }
 
-            options, native_mode = self._build_options(self._dev.family, overrides)
-            mark("prepare_ms")
-            # IsOpen can remain true on a stale SDK handle. Rebuild it on a
-            # failed acquisition, then retry only once (before saving any output).
-            for attempt in range(2):
-                try:
-                    if not self._dev.camera.Capture(options):
-                        raise RvcControllerError(RVC.GetLastErrorMessage() or "Capture 返回 False")
-                    break
-                except Exception as exc:
-                    self.last_error = str(exc)
-                    self._close_locked()
-                    if attempt:
-                        raise RvcControllerError(f"重连后采集仍失败: {exc}") from exc
-                    logger.warning("3D 采集失败，重建连接后重试一次: %s", exc)
-                    self._ensure_connected_locked()
-                    options, native_mode = self._build_options(self._dev.family, overrides)
+                # ── 点云：SDK 示例 pm_np = np.array(pm, copy=False).reshape(-1, 3) ──
+                point_map = self._dev.camera.GetPointMap()
+                if point_map is None or not point_map.IsValid():
+                    raise RvcControllerError("采集成功但点云无效，请检查曝光/模式或相机状态")
+                # SDK 示例使用 copy=False；reshape(-1,3) 展平为 N×3，再按尺寸还原组织化
+                pm_flat = np.array(point_map, copy=False).reshape(-1, 3).astype(np.float64)
+                size = point_map.GetSize()
+                width = int(getattr(size, "width", 0) or getattr(size, "cols", 0))
+                height = int(getattr(size, "height", 0) or getattr(size, "rows", 0))
+                if width > 0 and height > 0 and pm_flat.shape[0] == width * height:
+                    cloud = pm_flat.reshape(height, width, 3)
+                else:
+                    # 兜底：保留展平格式
+                    cloud = pm_flat
+                if scale != 1.0:
+                    # pm_flat already owns a float64 copy; do not allocate another
+                    # full cloud, and never modify the SDK-owned PointMap buffer.
+                    cloud *= scale
+                result["width"] = width
+                result["height"] = height
+                if cloud.ndim == 3:
+                    result["point_count"] = int(np.isfinite(cloud).all(axis=2).sum())
+                else:
+                    result["point_count"] = int(np.isfinite(cloud).all(axis=1).sum())
 
-            mark("sdk_capture_ms")
-            scale = (
-                float(pointcloud_scale)
-                if pointcloud_scale is not None
-                else self.state.pointcloud_scale
-            )
-
-            result: Dict[str, Any] = {
-                "config_path": str(self.config_path),
-                "unsupported_config_fields": list(self.unsupported_config_fields),
-                "frame_index": self.capture_count + 1,
-                "mode": native_mode,
-                "family": self._dev.family,
-                "sn": getattr(self._dev.info, "sn", ""),
-                "name": getattr(self._dev.info, "name", ""),
-                "ip": self._dev.ip,
-            }
-
-            # ── 点云：SDK 示例 pm_np = np.array(pm, copy=False).reshape(-1, 3) ──
-            point_map = self._dev.camera.GetPointMap()
-            if point_map is None or not point_map.IsValid():
-                raise RvcControllerError("采集成功但点云无效，请检查曝光/模式或相机状态")
-            # SDK 示例使用 copy=False；reshape(-1,3) 展平为 N×3，再按尺寸还原组织化
-            pm_flat = np.array(point_map, copy=False).reshape(-1, 3).astype(np.float64)
-            size = point_map.GetSize()
-            width = int(getattr(size, "width", 0) or getattr(size, "cols", 0))
-            height = int(getattr(size, "height", 0) or getattr(size, "rows", 0))
-            if width > 0 and height > 0 and pm_flat.shape[0] == width * height:
-                cloud = pm_flat.reshape(height, width, 3)
-            else:
-                # 兜底：保留展平格式
-                cloud = pm_flat
-            if scale != 1.0:
-                # pm_flat already owns a float64 copy; do not allocate another
-                # full cloud, and never modify the SDK-owned PointMap buffer.
-                cloud *= scale
-            result["width"] = width
-            result["height"] = height
-            if cloud.ndim == 3:
-                result["point_count"] = int(np.isfinite(cloud).all(axis=2).sum())
-            else:
-                result["point_count"] = int(np.isfinite(cloud).all(axis=1).sum())
-
-            mark("pointcloud_convert_ms")
-            npy_path = output_dir / f"pointcloud_{token}.npy"
-            np.save(npy_path, cloud)
-            result["pointcloud_npy"] = str(npy_path)
-            mark("save_npy_ms")
-
-            if save_ply:
-                ply_path = output_dir / f"pointcloud_{token}.ply"
-                try:
-                    # SDK 示例：pm.Save(path, RVC.PointMapUnitEnum.Millimeter, True)
-                    saved = bool(
-                        point_map.Save(str(ply_path), RVC.PointMapUnitEnum.Millimeter, True)
-                    )
-                except Exception:
+                mark("pointcloud_convert_ms")
+                if save_ply:
+                    ply_path = output_dir / f"pointcloud_{token}.ply"
                     try:
-                        # 兼容旧版 SDK 不同枚举路径
+                        # SDK 示例：pm.Save(path, RVC.PointMapUnitEnum.Millimeter, True)
                         saved = bool(
-                            point_map.Save(
-                                str(ply_path), RVC.PointMapTypeEnum.PointsOnly,
-                                RVC.Millimeter, True,
-                            )
+                            point_map.Save(str(ply_path), RVC.PointMapUnitEnum.Millimeter, True)
                         )
                     except Exception:
-                        saved = False
-                if saved:
-                    result["pointcloud_ply"] = str(ply_path)
+                        try:
+                            # 兼容旧版 SDK 不同枚举路径
+                            saved = bool(
+                                point_map.Save(
+                                    str(ply_path), RVC.PointMapTypeEnum.PointsOnly,
+                                    RVC.Millimeter, True,
+                                )
+                            )
+                        except Exception:
+                            saved = False
+                    if saved:
+                        result["pointcloud_ply"] = str(ply_path)
 
-            mark("save_ply_ms")
-            # ── 2D 图像：X2 需传 camera_id（SDK 示例：img = x2.GetImage(camera_id)）──
-            if save_2d:
-                try:
-                    if self._dev.family == "X2":
-                        # 优先 Extra，否则 Left（与 SDK QuickCaptureX2 示例一致）
-                        info = self._dev.info
-                        cam_id_for_img = (
-                            RVC.CameraID_Extra
-                            if getattr(info, "support_extra", False)
-                            else RVC.CameraID_Left
-                        )
-                        image = self._dev.camera.GetImage(cam_id_for_img)
+                mark("save_ply_ms")
+                # ── 2D 图像：X2 需传 camera_id（SDK 示例：img = x2.GetImage(camera_id)）──
+                if save_2d:
+                    try:
+                        if self._dev.family == "X2":
+                            # 优先 Extra，否则 Left（与 SDK QuickCaptureX2 示例一致）
+                            info = self._dev.info
+                            cam_id_for_img = (
+                                RVC.CameraID_Extra
+                                if getattr(info, "support_extra", False)
+                                else RVC.CameraID_Left
+                            )
+                            image = self._dev.camera.GetImage(cam_id_for_img)
+                        else:
+                            image = self._dev.camera.GetImage()
+                    except Exception:
+                        image = None
+
+                    if image is not None and image.IsValid():
+                        img_size = image.GetSize()
+                        img_w = int(getattr(img_size, "width", 0) or getattr(img_size, "cols", 0))
+                        img_h = int(getattr(img_size, "height", 0) or getattr(img_size, "rows", 0))
+                        img_path = output_dir / f"image2d_{token}.png"
+                        if bool(image.SaveImage(str(img_path))):
+                            result["image_2d"] = str(img_path)
+                            result["image_width"] = img_w
+                            result["image_height"] = img_h
+                        image_array = np.array(image, copy=False)
+                        result["image_shape"] = list(image_array.shape)
                     else:
-                        image = self._dev.camera.GetImage()
-                except Exception:
-                    image = None
+                        result["image_2d"] = ""
 
-                if image is not None and image.IsValid():
-                    img_size = image.GetSize()
-                    img_w = int(getattr(img_size, "width", 0) or getattr(img_size, "cols", 0))
-                    img_h = int(getattr(img_size, "height", 0) or getattr(img_size, "rows", 0))
-                    img_path = output_dir / f"image2d_{token}.png"
-                    if bool(image.SaveImage(str(img_path))):
-                        result["image_2d"] = str(img_path)
-                        result["image_width"] = img_w
-                        result["image_height"] = img_h
-                    image_array = np.array(image, copy=False)
-                    result["image_shape"] = list(image_array.shape)
-                else:
-                    result["image_2d"] = ""
+                self.capture_count += 1
+                self.state.mode = native_mode
+                self.last_error = ""
+                self._status_snapshot = self._build_status_locked()
+                mark("save_2d_ms")
+            finally:
+                self._capturing.clear()
 
-            self.capture_count += 1
-            self.state.mode = native_mode
-            self.last_error = ""
-            mark("save_2d_ms")
-            timings["total_ms"] = round((time.perf_counter() - started) * 1000, 2)
-            result["timings"] = timings
-            logger.info("3D 采集耗时 frame=%s mode=%s timings=%s", self.capture_count, native_mode, timings)
-            return result
+        # Persist the owned numpy copy outside the camera lock so /status and
+        # the next request do not block behind disk I/O.
+        npy_path = output_dir / f"pointcloud_{token}.npy"
+        np.save(npy_path, cloud)
+        result["pointcloud_npy"] = str(npy_path)
+        mark("save_npy_ms")
+        timings["total_ms"] = round((time.perf_counter() - started) * 1000, 2)
+        result["timings"] = timings
+        logger.info("3D 采集耗时 frame=%s mode=%s timings=%s", self.capture_count, native_mode, timings)
+        return result
 
 
     # ── 状态 ────────────────────────────────────────────────────────────
+    def _build_status_locked(self) -> Dict[str, Any]:
+        connected = False
+        if self._dev is not None and self._dev.opened and self._dev.camera is not None:
+            try:
+                if self._dev.family == "X1":
+                    connected = bool(RVC.X1.IsOpen(self._dev.camera))
+                else:
+                    connected = bool(RVC.X2.IsOpen(self._dev.camera))
+            except Exception:
+                connected = False
+        data: Dict[str, Any] = {
+            "connected": connected,
+            "streaming": connected,   # RVC 为单次触发采集，连接即视为可采
+            "sdk_version": str(RVC.GetVersion()),
+            "mode": self.state.mode,
+            "exposure_2d": self.state.exposure_2d,
+            "exposure_3d": self.state.exposure_3d,
+            "projector_brightness": self.state.projector_brightness,
+            "config_path": str(self.config_path),
+            "unsupported_config_fields": self.unsupported_config_fields,
+            "capture_count": self.capture_count,
+            "last_error": self.last_error,
+        }
+        if self._dev is not None and getattr(self._dev, "device", None) is not None:
+            data["device"] = self._info_dict(self._dev.device, getattr(self._dev, "ip", ""))
+            data["family"] = getattr(self._dev, "family", "")
+        elif self._dev is not None and getattr(self._dev, "family", None):
+            data["family"] = self._dev.family
+        return data
+
     def status(self) -> Dict[str, Any]:
+        if self._capturing.is_set() and self._status_snapshot is not None:
+            return dict(self._status_snapshot)
         with self._lock:
-            connected = False
-            if self._dev is not None and self._dev.opened and self._dev.camera is not None:
-                try:
-                    if self._dev.family == "X1":
-                        connected = bool(RVC.X1.IsOpen(self._dev.camera))
-                    else:
-                        connected = bool(RVC.X2.IsOpen(self._dev.camera))
-                except Exception:
-                    connected = False
-            data: Dict[str, Any] = {
-                "connected": connected,
-                "streaming": connected,   # RVC 为单次触发采集，连接即视为可采
-                "sdk_version": str(RVC.GetVersion()),
-                "mode": self.state.mode,
-                "exposure_2d": self.state.exposure_2d,
-                "exposure_3d": self.state.exposure_3d,
-                "projector_brightness": self.state.projector_brightness,
-                "config_path": str(self.config_path),
-                "unsupported_config_fields": self.unsupported_config_fields,
-                "capture_count": self.capture_count,
-                "last_error": self.last_error,
-            }
-            if self._dev is not None:
-                data["device"] = self._info_dict(self._dev.device, self._dev.ip)
-                data["family"] = self._dev.family
+            data = self._build_status_locked()
+            self._status_snapshot = dict(data)
             return data

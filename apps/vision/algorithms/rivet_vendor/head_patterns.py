@@ -36,19 +36,42 @@ def patterns():
     return templates, negatives
 
 
-def proposals(gray, threshold=THRESHOLD):
+@lru_cache(maxsize=1)
+def _normalized_template_matrix():
+    templates, _ = patterns()
+    matrix = np.asarray(templates, dtype=np.float32).reshape(len(templates), -1)
+    matrix = matrix - matrix.mean(1, keepdims=True)
+    matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-6)
+    return np.ascontiguousarray(matrix.T)
+
+
+def proposals(gray, threshold=THRESHOLD, *, plane=None):
     if min(gray.shape) < 23:
         return []
-    templates, _ = patterns()
-    plane = feature(gray)
-    response = np.zeros((gray.shape[0]-22,gray.shape[1]-22),np.float32)
-    for template in templates:
-        np.maximum(response, cv2.matchTemplate(plane,template,cv2.TM_CCOEFF_NORMED),out=response)
-    variance = cv2.boxFilter(plane*plane,-1,(23,23))-cv2.boxFilter(plane,-1,(23,23))**2
-    response[variance[11:-11,11:-11] < 225] = 0
-    ys,xs = np.where((response >= threshold) &
-                     (response == cv2.dilate(response,np.ones((19,19),np.uint8))))
-    return sorted([(float(response[y,x]),int(x+11),int(y+11)) for y,x in zip(ys,xs)],reverse=True)
+    if plane is None:
+        plane = feature(gray)
+    mean_p = cv2.boxFilter(plane, -1, (23, 23))
+    variance = cv2.boxFilter(plane * plane, -1, (23, 23)) - mean_p * mean_p
+    valid_mask = variance[11:-11, 11:-11] >= 225
+    h2, w2 = valid_mask.shape
+    response = np.zeros((h2, w2), np.float32)
+    valid_flat = np.flatnonzero(valid_mask)
+    if len(valid_flat):
+        from numpy.lib.stride_tricks import sliding_window_view
+        windows = sliding_window_view(plane, (23, 23)).reshape(h2 * w2, 529)
+        tpl_t = _normalized_template_matrix()
+        resp_flat = response.reshape(-1)
+        chunk_size = 4096
+        for start in range(0, len(valid_flat), chunk_size):
+            idx = valid_flat[start:start + chunk_size]
+            patches = windows[idx].astype(np.float32, copy=True)
+            patches -= patches.mean(1, keepdims=True)
+            norms = np.linalg.norm(patches, axis=1, keepdims=True)
+            patches /= np.maximum(norms, 1e-6)
+            resp_flat[idx] = (patches @ tpl_t).max(axis=1)
+    ys, xs = np.where((response >= threshold) &
+                      (response == cv2.dilate(response, np.ones((19, 19), np.uint8))))
+    return sorted([(float(response[y, x]), int(x + 11), int(y + 11)) for y, x in zip(ys, xs)], reverse=True)
 
 
 def detect(gray):
@@ -57,7 +80,7 @@ def detect(gray):
     _, negatives = patterns()
     plane = feature(gray)
     hits = []
-    for score,u,v in proposals(gray):
+    for score, u, v in proposals(gray, plane=plane):
         if any(np.hypot(u-h['u'],v-h['v']) < 18 for h in hits):
             continue
         patch = plane[v-11:v+12,u-11:u+12].reshape(-1).copy()

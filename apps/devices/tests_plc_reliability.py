@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase, RequestFactory, override_settings
+from django.test import SimpleTestCase, TestCase, RequestFactory, override_settings
 from django.conf import settings
 
 from .adapters.plc import PLCAdapter, MemoryPLCTransport
@@ -351,3 +351,114 @@ class ScanSchedulingTests(SimpleTestCase):
             with ownership('foam'):
                 pass
             sleep.assert_called_once_with(0.5)
+
+
+class BarcodeDecodeResilienceTests(TestCase):
+    def test_decode_s7_string_supports_standard_and_raw_ascii_without_header(self):
+        from apps.devices.plc_db100 import DEFAULT_OUTER_PROFILE, decode_value, encode_value
+
+        point = DEFAULT_OUTER_PROFILE.points_by_name['product_barcode']
+        self.assertEqual(decode_value(point, encode_value(point, 'PROD001')), 'PROD001')
+        self.assertEqual(decode_value(point, encode_value(point, '')), '')
+        self.assertEqual(decode_value(point, b'\x00' * 22), '')
+        self.assertEqual(decode_value(point, bytes([20, 3]) + b'ABCDE' + b'\x00' * 15), 'ABC')
+
+        self.assertEqual(decode_value(point, b'ABCD1234'.ljust(22, b'\x00')), 'ABCD1234')
+        self.assertEqual(decode_value(point, b'AS123123'.ljust(22, b'\x00')), 'AS123123')
+        self.assertEqual(decode_value(point, b'AS234234'.ljust(20, b' ') + b'\x00\x00'), 'AS234234')
+        self.assertEqual(decode_value(point, b'A'.ljust(22, b'\x00')), 'A')
+        self.assertEqual(decode_value(point, b' ' * 20 + b'\x00\x00'), '')
+        self.assertEqual(decode_value(point, b'12345678901234567890ZZ'), '12345678901234567890')
+
+        for bad in (
+            bytes([0, 5]) + b'\x00' * 20,
+            bytes([20, 25]) + b'\x00' * 20,
+            bytes([0xFF, 0x80]) + b'\x00' * 20,
+            b'A\x00\xff' + b'\x00' * 19,
+        ):
+            with self.subTest(bad=bad[:4]):
+                with self.assertRaises(ValueError):
+                    decode_value(point, bad)
+
+        transport = MemoryPLCTransport(size=DEFAULT_OUTER_PROFILE.db_size)
+        transport.connect()
+        transport.write(2, 142, b'ABCD1234'.ljust(20, b'\x00'))
+        transport.write(2, 166, b'AS123123'.ljust(20, b'\x00'))
+        transport.write(2, 188, b'AS234234'.ljust(20, b'\x00'))
+        adapter = PLCAdapter(transport=transport)
+        low = adapter.read_listener_snapshot()
+        self.assertEqual(low['product_barcode'], 'ABCD1234')
+        self.assertEqual(low['rack_barcode'], 'AS123123')
+        self.assertEqual(low['rack_barcode_2'], 'AS234234')
+        self.assertFalse(low['scan_complete'])
+
+        transport.write(2, 142, b'NEXT9999'.ljust(20, b'\x00'))
+        transport.write(2, 164, bytes([1]))
+        high = adapter.read_listener_snapshot()
+        self.assertTrue(high['scan_complete'])
+        self.assertEqual(high['product_barcode'], 'NEXT9999')
+
+    def test_corrupt_single_barcode_does_not_disconnect_plc_and_recovers_cleanly(self):
+        from apps.devices import health
+        from apps.devices.models import Device, PLCListenerLog
+        from apps.devices.plc_db100 import DEFAULT_OUTER_PROFILE
+        from apps.devices.repeated_events import RepeatedEvents
+        from apps.workflow import listener
+
+        PLCListenerLog.objects.all().delete()
+        transport = MemoryPLCTransport(size=DEFAULT_OUTER_PROFILE.db_size)
+        transport.connect()
+        transport.write(2, 142, bytes([0xFF, 0x80]) + b'\x01' * 20)
+        transport.write(2, 166, b'AS123123'.ljust(20, b'\x00'))
+        transport.write(2, 188, b'AS234234'.ljust(20, b'\x00'))
+        transport.write(2, 210, bytes([1 << 3]))  # position_trigger = True
+
+        incidents = RepeatedEvents(interval=60)
+        warned_points = set()
+        adapter = PLCAdapter(transport=transport)
+        sampler = listener.PLCInputSampler(adapter, interval=0.01)
+        try:
+            self.assertIsNone(sampler.error)
+            sample = sampler.drain()[-1]
+            self.assertEqual(sample['product_barcode'], '')
+            self.assertEqual(sample['rack_barcode'], 'AS123123')
+            self.assertEqual(sample['rack_barcode_2'], 'AS234234')
+            self.assertTrue(sample['position_trigger'])
+
+            status = listener.input_status()
+            self.assertEqual(status['error'], '')
+            self.assertIn('product_barcode', status['warnings'])
+            warned_points = listener.sync_decode_warnings(incidents, warned_points, sampler.latest_warnings())
+            self.assertEqual(warned_points, {'product_barcode'})
+            self.assertTrue(
+                PLCListenerLog.objects.filter(
+                    event_code='plc.decode.product_barcode.changed',
+                    level='WARN',
+                ).exists()
+            )
+
+            Device.objects.create(
+                code='PLC-REAL-WARN', name='S7-1200', device_type='PLC',
+                address='192.168.192.10', protocol='S7', enabled=True,
+            )
+            with patch.object(health.threading, 'Thread'), \
+                 patch.object(listener, 'listener_running', return_value=True):
+                plc_row = health.snapshot()['devices'][0]
+            self.assertEqual(plc_row['state'], 'online')
+            self.assertIn('已忽略异常条码', plc_row['detail'])
+
+            transport.write(2, 142, b'RECOVER01'.ljust(20, b'\x00'))
+            self.assertTrue(sampler.changed.wait(1.0))
+            recovered = sampler.drain()[-1]
+            self.assertEqual(recovered['product_barcode'], 'RECOVER01')
+            self.assertEqual(listener.input_status()['warnings'], {})
+            warned_points = listener.sync_decode_warnings(incidents, warned_points, sampler.latest_warnings())
+            self.assertEqual(warned_points, set())
+            self.assertTrue(
+                PLCListenerLog.objects.filter(
+                    event_code='plc.decode.product_barcode.changed',
+                    level='INFO',
+                ).exists()
+            )
+        finally:
+            sampler.close()

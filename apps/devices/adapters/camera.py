@@ -52,15 +52,16 @@ class CameraAdapter(BaseDeviceAdapter):
     _dll_directories_added = set()
     # 预览和正式检测可能由 Django 的不同请求线程同时触发。海康相机采用独占
     # 打开方式，进程内串行化比让 SDK busy 后进行 1s/2s 退避重试更快且稳定。
-    _capture_lock = threading.Lock()
+    _capture_lock = threading.RLock()
     _worker = None
     _worker_key = None
     _stream_active = False
 
     @classmethod
     def close_worker(cls):
-        worker, cls._worker = cls._worker, None
-        cls._worker_key = None
+        with cls._capture_lock:
+            worker, cls._worker = cls._worker, None
+            cls._worker_key = None
         if worker is not None:
             try:
                 if worker.stdin:

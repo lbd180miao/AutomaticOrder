@@ -262,96 +262,254 @@ def detect(gray, roi, min_radius=4, max_radius=13, *, counts=None, include_appea
     return candidates
 
 
-def measure(cloud, candidate, radius_ratio=.65, *, min_valid_ratio=.25):
-    """Mean Z inside an image-space disk; XYZ follows the center camera ray.
+def _valid_points_mask(patch):
+    z = patch[..., 2]
+    return np.isfinite(patch).all(2) & (z > 1e-3) & (z < 1e6)
 
-    Never compare pixel u,v with physical point-cloud X,Y. The organized
-    cloud must already have passed load_frame's registration checks.
+
+def _fit_camera_ray(cloud, u, v, r):
+    """Estimate normalized camera ray (X/Z, Y/Z) at subpixel (u, v)."""
+    h, w = cloud.shape[:2]
+    max_span = float(max(h, w))
+    best_ray = None
+    best_cond = float('inf')
+    for ray_rad in (max(16.0, 2.0 * r), 48.0, 120.0, 300.0, max_span):
+        x0, x1 = max(0, int(np.floor(u - ray_rad))), min(w, int(np.ceil(u + ray_rad)) + 1)
+        y0, y1 = max(0, int(np.floor(v - ray_rad))), min(h, int(np.ceil(v + ray_rad)) + 1)
+        stride = max(1, int(ray_rad // 64)) if ray_rad > 64.0 else 1
+        patch = cloud[y0:y1:stride, x0:x1:stride]
+        sub_good = _valid_points_mask(patch)
+        ys, xs = np.nonzero(sub_good)
+        if len(xs) < 3:
+            if stride > 1:
+                patch = cloud[y0:y1, x0:x1]
+                ys, xs = np.nonzero(_valid_points_mask(patch))
+                stride = 1
+            if len(xs) < 3:
+                continue
+        if len(xs) > 1000:
+            step = max(1, len(xs) // 1000)
+            xs, ys = xs[::step], ys[::step]
+        pts = patch[ys, xs].astype(np.float64)
+        design = np.c_[x0 + xs * stride - u, y0 + ys * stride - v, np.ones(len(xs))]
+        try:
+            fit, _, rank, _ = np.linalg.lstsq(design, pts[:, :2] / pts[:, 2:3], rcond=None)
+        except np.linalg.LinAlgError:
+            continue
+        if rank == 3 and np.isfinite(fit[2]).all():
+            try:
+                cond = float(np.linalg.cond(design))
+            except np.linalg.LinAlgError:
+                cond = float('inf')
+            if cond < best_cond:
+                best_cond = cond
+                best_ray = fit[2]
+            if cond < 1e4:
+                return best_ray
+    return best_ray
+
+
+def measure(cloud, candidate, radius_ratio=.65, *, min_valid_ratio=.0):
+    """Direct 2D-to-3D lookup at (u, v), with threshold-free neighborhood estimation.
+
+    1. Look up 3D coordinates directly at pixel (u, v) via bilinear interpolation
+       (if all 4 surrounding pixels are valid) or the nearest valid pixel.
+    2. If center depth is missing or unstable, progressively expand around (u, v)
+       and estimate Z by local median and (X, Y) along pixel (u, v)'s camera ray.
+    No quality checks or rejection thresholds are applied.
     """
-    u, v, r = [candidate[k] for k in ('u', 'v', 'radius_px')]
+    h, w = cloud.shape[:2]
+    u = float(candidate['u'])
+    v = float(candidate['v'])
+    r = float(candidate.get('radius_px', 8.0))
     if (not np.isfinite([u, v, r, radius_ratio]).all() or r <= 0
-            or not 0 < radius_ratio <= 1 or not 0 <= u < cloud.shape[1]
-            or not 0 <= v < cloud.shape[0]):
+            or not 0 < radius_ratio <= 1 or not 0 <= u < w or not 0 <= v < h):
         raise ValueError('无效的中心、半径或采样比例')
-    limit = candidate.get('sampling_radius_limit_px', r)
-    if not np.isfinite(limit) or limit <= 0:
-        raise ValueError('无效的采样半径上限')
-    ellipse = candidate.get('ellipse_axes_px')
-    if ellipse is None:
-        r = min(r, limit/radius_ratio)
-    x0, x1 = max(0, int(u-r)), min(cloud.shape[1], int(u+r)+2)
-    y0, y1 = max(0, int(v-r)), min(cloud.shape[0], int(v+r)+2)
-    yy, xx = np.mgrid[y0:y1, x0:x1]
-    mask = (xx-u)**2 + (yy-v)**2 <= (radius_ratio*r)**2
-    if ellipse is not None:
-        axes = np.asarray(ellipse, dtype=float)*radius_ratio/2
-        angle = float(candidate['ellipse_angle_deg'])
-        if axes.shape != (2,) or not np.isfinite(axes).all() or np.any(axes <= 0) or not np.isfinite(angle):
-            raise ValueError('无效的椭圆采样范围')
-        theta = np.deg2rad(angle)
-        a = (xx-u)*np.cos(theta)+(yy-v)*np.sin(theta)
-        b = -(xx-u)*np.sin(theta)+(yy-v)*np.cos(theta)
-        mask = (a/axes[0])**2+(b/axes[1])**2 <= 1
-    patch = cloud[y0:y1, x0:x1]
-    good = mask & np.isfinite(patch).all(2) & (patch[..., 2] > 0)
-    points = patch[good].astype(float)
-    result = {'xyz_mm': None, 'valid_count': len(points), 'sample_count': int(mask.sum()),
-              'valid_ratio': float(good.sum()/max(mask.sum(), 1)), 'status': 'NO_DEPTH',
-              'radius_ratio': radius_ratio, 'sampling_radius_px': float(radius_ratio*r),
-              'method': '中心邻域有效点 → MAD剔除异常Z → Z算术平均 → 中心射线还原XYZ',
-              'quality_reasons': []}
-    if ellipse is not None:
-        result.update(sampling_shape='ellipse', sampling_semiaxes_px=axes.tolist(),
-                      sampling_angle_deg=angle)
-    if len(points):
-        raw_z = points[:, 2]
-        result.update(raw_z_mean_mm=float(raw_z.mean()), raw_z_min_mm=float(raw_z.min()),
-                      raw_z_max_mm=float(raw_z.max()), raw_z_median_mm=float(np.median(raw_z)))
-    if len(points) < 6 or result['valid_ratio'] < min_valid_ratio:
-        if len(points) < 6:
-            result['quality_reasons'].append(f'有效点仅{len(points)}个，至少需要6个')
-        if result['valid_ratio'] < min_valid_ratio:
-            result['quality_reasons'].append(f'有效比例低于{min_valid_ratio:.0%}')
+
+    # Informational sample statistics around the detected radius (never used to reject).
+    sample_r = max(1.0, radius_ratio * r)
+    sx0, sx1 = max(0, int(np.floor(u - sample_r))), min(w, int(np.ceil(u + sample_r)) + 1)
+    sy0, sy1 = max(0, int(np.floor(v - sample_r))), min(h, int(np.ceil(v + sample_r)) + 1)
+    syy, sxx = np.mgrid[sy0:sy1, sx0:sx1]
+    smask = (sxx - u) ** 2 + (syy - v) ** 2 <= sample_r ** 2
+    spatch = cloud[sy0:sy1, sx0:sx1]
+    sgood = smask & _valid_points_mask(spatch)
+    spoints = spatch[sgood].astype(float)
+    sample_count = int(smask.sum())
+
+    result = {
+        'xyz_mm': None,
+        'valid_count': len(spoints),
+        'sample_count': sample_count,
+        'valid_ratio': float(len(spoints) / max(sample_count, 1)),
+        'status': 'NO_DEPTH',
+        'radius_ratio': radius_ratio,
+        'sampling_radius_px': float(sample_r),
+        'method': '',
+        'quality_reasons': [],
+    }
+    if len(spoints):
+        sz = spoints[:, 2]
+        result.update(
+            raw_z_mean_mm=float(sz.mean()),
+            raw_z_min_mm=float(sz.min()),
+            raw_z_max_mm=float(sz.max()),
+            raw_z_median_mm=float(np.median(sz)),
+            z_mean_mm=float(sz.mean()),
+            z_min_mm=float(sz.min()),
+            z_max_mm=float(sz.max()),
+            z_std_mm=float(sz.std()),
+            z_median_mm=float(np.median(sz)),
+            depth_spread_mm=float(np.percentile(sz, 90) - np.percentile(sz, 10)),
+            inlier_count=len(spoints),
+        )
+
+    # Step 1: Direct 2D -> 3D lookup at (u, v), guarded against isolated
+    # single-pixel reflection spikes when surrounding rivet points disagree wildly.
+    def _direct_consistent(z_val):
+        if len(spoints) < 5:
+            return True
+        sz = spoints[:, 2]
+        med = float(np.median(sz))
+        mad = float(np.median(np.abs(sz - med)))
+        return abs(float(z_val) - med) <= max(10.0, 4.0 * 1.4826 * mad)
+
+    u0 = min(int(np.floor(u)), w - 1)
+    v0 = min(int(np.floor(v)), h - 1)
+    u1 = min(u0 + 1, w - 1)
+    v1 = min(v0 + 1, h - 1)
+    cell = cloud[v0:v1 + 1, u0:u1 + 1]
+    cell_valid = _valid_points_mask(cell)
+    if cell_valid.all():
+        du, dv = u - u0, v - v0
+        p00 = cell[0, 0].astype(float)
+        p10 = cell[0, u1 - u0].astype(float)
+        p01 = cell[v1 - v0, 0].astype(float)
+        p11 = cell[v1 - v0, u1 - u0].astype(float)
+        xyz = ((1.0 - du) * (1.0 - dv) * p00 + du * (1.0 - dv) * p10
+               + (1.0 - du) * dv * p01 + du * dv * p11)
+        if _direct_consistent(xyz[2]):
+            result['xyz_mm'] = [float(xyz[0]), float(xyz[1]), float(xyz[2])]
+            result['status'] = 'DIRECT_LOOKUP'
+            result['method'] = '二维坐标直接查表（双线性插值）'
+            return result
+
+    ui = int(np.clip(round(u), 0, w - 1))
+    vi = int(np.clip(round(v), 0, h - 1))
+    p_near = cloud[vi, ui]
+    if np.isfinite(p_near).all() and 1e-3 < p_near[2] < 1e6 and _direct_consistent(p_near[2]):
+        result['xyz_mm'] = [float(p_near[0]), float(p_near[1]), float(p_near[2])]
+        result['status'] = 'DIRECT_LOOKUP'
+        result['method'] = '二维坐标直接查表（最近像素）'
         return result
-    z = points[:, 2]
-    median = np.median(z)
-    mad = float(np.median(np.abs(z-median)))
-    keep = np.abs(z-median) <= max(1.0, 3 * 1.4826 * mad)
-    points = points[keep]
-    pixels = np.c_[xx[good], yy[good]][keep]
-    spread = float(np.percentile(points[:, 2], 90)-np.percentile(points[:, 2], 10))
-    retained_ratio = float(keep.mean())
-    result.update(inlier_count=len(points), depth_spread_mm=spread, depth_mad_mm=mad,
-                  retained_ratio=retained_ratio, rejected_count=int((~keep).sum()),
-                  z_mean_mm=float(points[:, 2].mean()), z_min_mm=float(points[:, 2].min()),
-                  z_max_mm=float(points[:, 2].max()), z_std_mm=float(points[:, 2].std()),
-                  z_median_mm=float(np.median(points[:, 2])),
-                  outlier_threshold_mm=float(max(1., 3*1.4826*mad)))
-    if len(points) < 6:
-        result['status'] = 'UNSTABLE_DEPTH'
+
+    # Step 2: Center pixel has no valid depth or was rejected as an isolated
+    # reflection spike. If the 0.65*r rivet disk already has enough points,
+    # filter out spike outliers and estimate directly from those local inliers.
+    spike_rejected = (
+        (cell_valid.all() or (np.isfinite(p_near).all() and 1e-3 < p_near[2] < 1e6))
+        and len(spoints) >= 5
+    )
+    if spike_rejected:
+        sz = spoints[:, 2]
+        med_s = float(np.median(sz))
+        mad_s = float(np.median(np.abs(sz - med_s)))
+        inliers = spoints[np.abs(sz - med_s) <= max(10.0, 4.0 * 1.4826 * mad_s)]
+        if len(inliers):
+            z_est = float(np.median(inliers[:, 2]))
+            ray = _fit_camera_ray(cloud, u, v, r)
+            if ray is not None:
+                result['xyz_mm'] = [float(ray[0] * z_est), float(ray[1] * z_est), z_est]
+                result['status'] = 'ESTIMATED'
+                result['method'] = '局部邻域抗飞点中值深度 + 中心射线预估'
+                return result
+            result['xyz_mm'] = [float(np.median(inliers[:, 0])), float(np.median(inliers[:, 1])), z_est]
+            result['status'] = 'ESTIMATED'
+            result['method'] = '局部邻域抗飞点中值预估'
+            return result
+
+    # Center pixel has no valid depth; estimate 3D coordinates from the nearest
+    # non-empty neighborhood without allocating full-frame mgrid arrays.
+    max_diag = float(np.hypot(h, w))
+    radii = sorted({
+        2.0,
+        max(4.0, r),
+        max(6.0, 1.5 * r),
+        max(8.0, 2.0 * r),
+        max(12.0, 3.0 * r),
+        max(20.0, 5.0 * r),
+        max(32.0, 8.0 * r),
+        max(64.0, 16.0 * r),
+        max_diag,
+    })
+    est_pts = None
+    est_dists = None
+    est_sample_count = 0
+    used_rad = None
+    for rad in radii:
+        x0, x1 = max(0, int(np.floor(u - rad))), min(w, int(np.ceil(u + rad)) + 1)
+        y0, y1 = max(0, int(np.floor(v - rad))), min(h, int(np.ceil(v + rad)) + 1)
+        patch = cloud[y0:y1, x0:x1]
+        sub_good = _valid_points_mask(patch)
+        ys, xs = np.nonzero(sub_good)
+        if len(xs) == 0:
+            continue
+        d2 = (x0 + xs - u) ** 2 + (y0 + ys - v) ** 2
+        in_circle = d2 <= rad ** 2
+        if np.any(in_circle):
+            sel_y = ys[in_circle]
+            sel_x = xs[in_circle]
+            sel_d2 = d2[in_circle]
+            # For large fallback radii, keep only the nearest valid points so
+            # distant background structures do not pull the rivet estimate.
+            if rad > max(12.0, 2.0 * r) and len(sel_d2) > 64:
+                k = 64
+                top_idx = np.argpartition(sel_d2, k)[:k]
+                sel_y = sel_y[top_idx]
+                sel_x = sel_x[top_idx]
+                sel_d2 = sel_d2[top_idx]
+            est_pts = patch[sel_y, sel_x].astype(float)
+            est_dists = sel_d2
+            patch_area = (y1 - y0) * (x1 - x0)
+            est_sample_count = min(patch_area, max(len(est_pts), int(round(np.pi * rad * rad))))
+            used_rad = rad
+            break
+
+    if est_pts is None:
+        result['method'] = '点云无有效深度数据'
+        result['quality_reasons'].append('整帧点云无有效深度点')
         return result
-    # Locally interpolate X/Z,Y/Z at the subpixel center; do not average X,Y
-    # from asymmetrically missing samples (that moves the detected center).
-    design = np.c_[pixels[:, 0]-u, pixels[:, 1]-v, np.ones(len(pixels))]
-    fit, _, rank, _ = np.linalg.lstsq(design, points[:, :2]/points[:, 2, None], rcond=None)
-    hull = cv2.convexHull(design[:, :2].astype(np.float32))
-    result['center_surrounded'] = cv2.pointPolygonTest(hull, (0., 0.), False) > 0
-    result['geometry_condition'] = float(np.linalg.cond(design)) if rank == 3 else None
-    if rank < 3:
-        result['status'] = 'INSUFFICIENT_GEOMETRY'
-        return result
-    z_est = result['z_mean_mm']
-    result['xyz_mm'] = [float(fit[2, 0]*z_est), float(fit[2, 1]*z_est), z_est]
-    result['status'] = 'OK_ESTIMATE'
-    # A majority plane must not hide a substantial second depth layer.
-    if spread > 8 or retained_ratio < .7:
-        result['candidate_xyz_mm'] = result['xyz_mm']
-        result['xyz_mm'] = None
-        result['status'] = 'UNSTABLE_DEPTH'
-        if spread > 8:
-            result['quality_reasons'].append('保留点Z的P90-P10超过8 mm')
-        if retained_ratio < .7:
-            result['quality_reasons'].append('异常点超过有效点的30%')
+
+    ez = est_pts[:, 2]
+    z_est = float(np.median(ez))
+    result.update(
+        valid_count=len(est_pts),
+        sample_count=est_sample_count,
+        valid_ratio=float(len(est_pts) / max(est_sample_count, 1)),
+        sampling_radius_px=float(used_rad),
+        inlier_count=len(est_pts),
+        raw_z_mean_mm=float(ez.mean()),
+        raw_z_min_mm=float(ez.min()),
+        raw_z_max_mm=float(ez.max()),
+        raw_z_median_mm=z_est,
+        z_mean_mm=float(ez.mean()),
+        z_min_mm=float(ez.min()),
+        z_max_mm=float(ez.max()),
+        z_std_mm=float(ez.std()),
+        z_median_mm=z_est,
+        depth_spread_mm=float(np.percentile(ez, 90) - np.percentile(ez, 10)),
+    )
+
+    ray = _fit_camera_ray(cloud, u, v, r)
+    if ray is not None:
+        result['xyz_mm'] = [float(ray[0] * z_est), float(ray[1] * z_est), z_est]
+        result['status'] = 'ESTIMATED'
+        result['method'] = f'邻域中值深度 + 中心射线预估（半径 {used_rad:.1f} px）'
+    else:
+        nearest_pt = est_pts[int(np.argmin(est_dists))]
+        result['xyz_mm'] = [float(nearest_pt[0]), float(nearest_pt[1]), float(nearest_pt[2])]
+        result['status'] = 'ESTIMATED'
+        result['method'] = f'最近有效点预估（半径 {used_rad:.1f} px）'
     return result
 
 
@@ -388,7 +546,8 @@ def annotated(gray, result):
     m = result['measurement']
     if m and m['xyz_mm']:
         lines.append('XYZ estimate (mm): ' + ', '.join(f'{n:.3f}' for n in m['xyz_mm']))
-        lines.append(f"Valid: {m['valid_ratio']:.0%}  depth P90-P10: {m['depth_spread_mm']:.3f}mm")
+        spread_str = f"  depth P90-P10: {m['depth_spread_mm']:.3f}mm" if m.get('depth_spread_mm') is not None else ''
+        lines.append(f"Valid: {m['valid_ratio']:.0%}{spread_str}")
     elif m and m.get('candidate_xyz_mm'):
         lines.append('REJECTED XYZ (mm): ' + ', '.join(f'{n:.3f}' for n in m['candidate_xyz_mm']))
     for i, line in enumerate(lines):
@@ -516,9 +675,9 @@ def gui(data, output, roi):
 
         def details(self):
             r = self.result; d = r['detection']; m = r['measurement']
-            status = {'OK_ESTIMATE':'已识别，获得表面坐标估计', 'NOT_FOUND':'未找到可靠圆形亮目标',
-                      'AMBIGUOUS':'多个候选接近，请缩小 ROI', 'NO_DEPTH':'目标深度不足，不输出坐标',
-                      'UNSTABLE_DEPTH':'深度分散或分层，候选坐标不合格', 'INSUFFICIENT_GEOMETRY':'有效点几何不足'}
+            status = {'DIRECT_LOOKUP': '二维坐标直接查表', 'ESTIMATED': '邻域预估三维坐标',
+                      'OK_ESTIMATE': '已识别，获得表面坐标估计', 'NOT_FOUND': '未找到可靠圆形亮目标',
+                      'AMBIGUOUS': '多个候选接近，请缩小 ROI', 'NO_DEPTH': '点云无有效深度数据'}
             text = f"样本：{r['sample']}\n状态：{status.get(r['status'],r['status'])}\nROI：{self.roi}\n\n"
             if d: text += f"中心像素：({d['u']:.2f}, {d['v']:.2f})\n半径：{d['radius_px']:.2f} px\n二维亮度分：{d['score']:.1f}/100\n\n"
             if m:

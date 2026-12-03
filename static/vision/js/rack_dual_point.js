@@ -75,7 +75,9 @@
           fmt(pixel[0], 2), fmt(pixel[1], 2), ...[0, 1, 2].map(i => fmt(coords?.[i]))]
           .forEach(value => cell(row, value));
         const statusCell = cell(row, m.xyz_mm
-          ? (m.status === 'SPARSE_ESTIMATE' ? '扩大范围估算' : '坐标可用')
+          ? (m.status === 'DIRECT_LOOKUP' ? '二维直取坐标'
+            : m.status === 'ESTIMATED' ? '邻域估算坐标'
+            : m.status === 'SPARSE_ESTIMATE' ? '扩大范围估算' : '坐标可用')
           : estimated ? '估算值 · 仅供参考' : '无法估算');
         statusCell.className = 'dp-coordinate-status';
         if (!coords || (!estimated && m.quality_reasons?.length)) {
@@ -118,7 +120,7 @@
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
     $('dp-empty').querySelector('small').textContent = '分别框选所选铆钉，保存参考状态模板';
     $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，点击开始计算后显示铆钉中心和相机 XYZ。' : $('dp-rack-layers').value === '4' ? '分别框选上、中、下横杆的 3 颗铆钉，与本配方标准坐标比较。仅显示三组偏差，暂不发送 PLC。' : twoLayer() ? "框选当前料架的横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。" : `分别框选 1 号上横杆、2 号下横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方。修改 ROI 后需重新保存模板。`;
+    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，点击开始计算后显示铆钉中心和相机 XYZ。' : $('dp-rack-layers').value === '4' ? '分别框选上、中、下横杆的 3 颗铆钉，与本配方标准坐标比较。调整 ROI 仅改变搜索区域，可直接复用已保存标准模板。' : twoLayer() ? "框选当前料架的横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方；调整 ROI 仅改变搜索区域。" : `分别框选 1 号上横杆、2 号下横杆铆钉，与本配方标准坐标比较。调整 ROI 仅改变搜索区域，已保存标准坐标可直接复用；修改料架层数后需重新保存模板。`;
     $('dp-targets').querySelectorAll('button').forEach((button, index) => {
       button.hidden = !activeTargets().includes(targets[index]);
       button.textContent = (single() ? "框选铆钉" : targetLabel(index)) + (state.config?.rois.some(r => r.target === targets[index]) ? ' ✓' : '');
@@ -373,7 +375,9 @@
       state.dirty = false; state.redraw = false;
       const name = $('recipe-select')?.selectedOptions?.[0]?.textContent.trim() || selectedRecipe;
       saveFeedback = '已保存到配方';
-      status(`ROI 已保存到配方「${name}」。请点击「开始计算」，检查中心点后再保存标准模板。`);
+      status(state.reference
+        ? `ROI 已保存到配方「${name}」。点击「开始计算」即可按新 ROI 计算当前铆钉坐标与标准模板的差值。`
+        : `ROI 已保存到配方「${name}」。请点击「开始计算」，确认标准位置中心点后保存标准模板。`);
     } catch (error) {
       saveFeedback = `保存失败：${error.message}`;
       status(saveFeedback);

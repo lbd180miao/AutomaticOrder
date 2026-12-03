@@ -155,11 +155,11 @@ def _dark_heads(gray, roi, min_radius, max_radius):
 
 def detect_image(gray, roi, min_radius=4, max_radius=20):
     # A complete fitted boundary is stronger evidence than a small texture patch.
-    # Do not promote enclosing-circle fallbacks (which can be head fragments).
-    hits = rivet_test.detect(gray, roi, min_radius, max_radius, include_appearance=False)
+    # Run the fast annular ring detector first; only invoke Hough/ellipse scan if needed.
     rings = _annular_heads(gray, roi, min_radius, max_radius)
     if rings:
         return rings, {'annular_verified': len(rings)}
+    hits = rivet_test.detect(gray, roi, min_radius, max_radius, include_appearance=False)
     verified = [hit for hit in hits
                 if hit['center_method'] in ('boundary_circle_fit', 'stable_ellipse')]
     # A crescent reflection on a dark head can itself fit a stable ellipse.

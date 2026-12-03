@@ -5,7 +5,7 @@ import os
 import tempfile
 from pathlib import Path
 
-DEFAULTS = {'rvc_ip': '192.168.192.220', 'hik_ip': '192.168.192.221'}
+DEFAULTS = {'rvc_ip': '192.168.192.160', 'hik_ip': '192.168.192.253'}
 
 
 def validate(values):

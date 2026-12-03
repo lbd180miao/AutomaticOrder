@@ -1,0 +1,255 @@
+{
+  "active_slot": "primary",
+  "profiles": {
+    "primary": {
+      "db_number": 2,
+      "points": {
+        "product_barcode": {
+          "offset": 142,
+          "bit": 0
+        },
+        "scan_complete": {
+          "offset": 164,
+          "bit": 0
+        },
+        "rack_barcode": {
+          "offset": 166,
+          "bit": 0
+        },
+        "rack_barcode_2": {
+          "offset": 188,
+          "bit": 0
+        },
+        "position_trigger": {
+          "offset": 210,
+          "bit": 3
+        },
+        "foam_trigger": {
+          "offset": 210,
+          "bit": 4
+        },
+        "boxing_trigger": {
+          "offset": 210,
+          "bit": 5
+        },
+        "boxing_trigger_2": {
+          "offset": 210,
+          "bit": 6
+        },
+        "rack_working": {
+          "offset": 210,
+          "bit": 7
+        },
+        "rack_working_2": {
+          "offset": 211,
+          "bit": 0
+        },
+        "position_trigger_2": {
+          "offset": 211,
+          "bit": 1
+        },
+        "heartbeat": {
+          "offset": 70,
+          "bit": 0
+        },
+        "product_mes_upload_done": {
+          "offset": 70,
+          "bit": 3
+        },
+        "product_mes_upload_success": {
+          "offset": 70,
+          "bit": 4
+        },
+        "position_done": {
+          "offset": 71,
+          "bit": 1
+        },
+        "position_success": {
+          "offset": 71,
+          "bit": 2
+        },
+        "foam_done": {
+          "offset": 96,
+          "bit": 0
+        },
+        "foam_ok": {
+          "offset": 96,
+          "bit": 1
+        },
+        "rack_type_code": {
+          "offset": 98,
+          "bit": 0
+        },
+        "rack_type_code_2": {
+          "offset": 100,
+          "bit": 0
+        },
+        "layer_delta_z1_0": {
+          "offset": 212,
+          "bit": 0
+        },
+        "layer_delta_z1_1": {
+          "offset": 216,
+          "bit": 0
+        },
+        "layer_delta_z1_2": {
+          "offset": 220,
+          "bit": 0
+        },
+        "layer_delta_z1_3": {
+          "offset": 224,
+          "bit": 0
+        },
+        "layer_delta_z1_4": {
+          "offset": 228,
+          "bit": 0
+        },
+        "layer_delta_z2_0": {
+          "offset": 232,
+          "bit": 0
+        },
+        "layer_delta_z2_1": {
+          "offset": 236,
+          "bit": 0
+        },
+        "layer_delta_z2_2": {
+          "offset": 240,
+          "bit": 0
+        },
+        "layer_delta_z2_3": {
+          "offset": 244,
+          "bit": 0
+        },
+        "layer_delta_z2_4": {
+          "offset": 248,
+          "bit": 0
+        }
+      }
+    },
+    "copy": {
+      "db_number": 2,
+      "points": {
+        "product_barcode": {
+          "offset": 142,
+          "bit": 0
+        },
+        "scan_complete": {
+          "offset": 164,
+          "bit": 0
+        },
+        "rack_barcode": {
+          "offset": 166,
+          "bit": 0
+        },
+        "rack_barcode_2": {
+          "offset": 188,
+          "bit": 0
+        },
+        "position_trigger": {
+          "offset": 210,
+          "bit": 3
+        },
+        "foam_trigger": {
+          "offset": 210,
+          "bit": 4
+        },
+        "boxing_trigger": {
+          "offset": 210,
+          "bit": 5
+        },
+        "boxing_trigger_2": {
+          "offset": 210,
+          "bit": 6
+        },
+        "rack_working": {
+          "offset": 210,
+          "bit": 7
+        },
+        "rack_working_2": {
+          "offset": 211,
+          "bit": 0
+        },
+        "position_trigger_2": {
+          "offset": 211,
+          "bit": 1
+        },
+        "heartbeat": {
+          "offset": 70,
+          "bit": 0
+        },
+        "product_mes_upload_done": {
+          "offset": 70,
+          "bit": 3
+        },
+        "product_mes_upload_success": {
+          "offset": 70,
+          "bit": 4
+        },
+        "position_done": {
+          "offset": 71,
+          "bit": 1
+        },
+        "position_success": {
+          "offset": 71,
+          "bit": 2
+        },
+        "foam_done": {
+          "offset": 96,
+          "bit": 0
+        },
+        "foam_ok": {
+          "offset": 96,
+          "bit": 1
+        },
+        "rack_type_code": {
+          "offset": 98,
+          "bit": 0
+        },
+        "rack_type_code_2": {
+          "offset": 100,
+          "bit": 0
+        },
+        "layer_delta_z1_0": {
+          "offset": 212,
+          "bit": 0
+        },
+        "layer_delta_z1_1": {
+          "offset": 216,
+          "bit": 0
+        },
+        "layer_delta_z1_2": {
+          "offset": 220,
+          "bit": 0
+        },
+        "layer_delta_z1_3": {
+          "offset": 224,
+          "bit": 0
+        },
+        "layer_delta_z1_4": {
+          "offset": 228,
+          "bit": 0
+        },
+        "layer_delta_z2_0": {
+          "offset": 232,
+          "bit": 0
+        },
+        "layer_delta_z2_1": {
+          "offset": 236,
+          "bit": 0
+        },
+        "layer_delta_z2_2": {
+          "offset": 240,
+          "bit": 0
+        },
+        "layer_delta_z2_3": {
+          "offset": 244,
+          "bit": 0
+        },
+        "layer_delta_z2_4": {
+          "offset": 248,
+          "bit": 0
+        }
+      }
+    }
+  }
+}

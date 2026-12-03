@@ -37,9 +37,9 @@ class CaptureCompletionTests(TestCase):
 
         step(state, plc, capture)
         self.assertEqual([c.args[0] for c in plc.write_point.call_args_list],
-                         ['layer_delta_' + axis for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')])
+                         [f'layer_delta_z1_{i}' for i in range(5)])
         self.assertTrue(plc.read_point('position_trigger'))
-        self.assertEqual(plc.read_point('layer_delta_z2'), 0)
+        self.assertEqual([plc.read_point(f'layer_delta_z1_{i}') for i in range(5)], [0.0, 3.0, 0.0, 0.0, 0.0])
         step(state, plc, Mock(side_effect=AssertionError('duplicate capture')))
         self.assertEqual(state['phase'], 'WAIT_ACK')
         plc.write_point('position_trigger', False)
@@ -56,7 +56,7 @@ class CaptureCompletionTests(TestCase):
             step({'phase': 'WAIT_TRIGGER', 'recipe_id': 1, 'layer_no': 1}, plc,
                  Mock(side_effect=RuntimeError('camera disconnected')))
         self.assertEqual([c.args for c in write.call_args_list],
-                         [('layer_delta_' + axis, 0) for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')])
+                         [(f'layer_delta_z1_{i}', 0.0) for i in range(5)])
         self.assertTrue(plc.read_point('position_trigger'))
 
     def test_real_capture_boundary_precedes_calculation(self):
@@ -86,9 +86,19 @@ class CaptureCompletionTests(TestCase):
         result['robot_groups']['B'] = {'coordinate_system': 'camera'}
         self.assertFalse(dual_group_position(result, recipe)['is_success'])
 
-    def test_partial_second_group_is_not_silently_zeroed(self):
+    def test_non_finite_z_compensation_is_rejected_and_missing_defaults_zero(self):
+        self.assertEqual(
+            position_values({'offset_z': 3.5}, rack_slot=1),
+            {'layer_delta_z1_0': 0.0, 'layer_delta_z1_1': 3.5, 'layer_delta_z1_2': 0.0,
+             'layer_delta_z1_3': 0.0, 'layer_delta_z1_4': 0.0},
+        )
+        self.assertEqual(
+            position_values({'z_compensations': [99.0, 1.5, None, -2.5, 4.0]}, rack_slot=2),
+            {'layer_delta_z2_0': 0.0, 'layer_delta_z2_1': 1.5, 'layer_delta_z2_2': 0.0,
+             'layer_delta_z2_3': -2.5, 'layer_delta_z2_4': 4.0},
+        )
         with self.assertRaises(ValueError):
-            position_values({'offset_x': 1, 'offset_y': 2, 'offset_z': 3, 'offset_x2': 4})
+            position_values({'offset_z': float('nan')}, rack_slot=1)
 
 
 class AutomaticCaptureHistoryTests(TestCase):

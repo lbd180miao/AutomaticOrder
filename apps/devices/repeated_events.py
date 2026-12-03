@@ -6,8 +6,9 @@ from .listener_logs import event
 
 
 class RepeatedEvents:
-    def __init__(self, interval=60, clock=None):
+    def __init__(self, interval=60, clock=None, *, emit_summaries=True):
         self.interval, self.clock = interval, clock or (lambda: time.monotonic())
+        self.emit_summaries = emit_summaries
         self.states = {}
         self.lock = threading.RLock()
 
@@ -17,7 +18,7 @@ class RepeatedEvents:
             previous = self.states.get(key)
             if previous and previous['state'] == state:
                 previous['count'] += 1
-                if now - previous['reported'] < self.interval or level == 'INFO':
+                if not self.emit_summaries or now - previous['reported'] < self.interval or level == 'INFO':
                     return
                 previous['reported'] = now
                 event(category, cause, action, outcome, level=level, trace_id=previous['trace'],

@@ -51,10 +51,12 @@ def robot_point_difference(current, reference, context):
         raise ValueError('标准模板横杆点必须为 P1、P1/P2 或 P1/P2/P3')
 
     partial = (reference or {}).get('config', {}).get('rack_layers') == 4
-    from .rack_rivet import valid_point
-    standard_valid = {p['name'] for p in reference['measurement']['points'] if valid_point(p)}
+    from .rack_rivet import resolve_point_xyz
+    ref_measurement = reference['measurement']
+    standard_valid = {p['name'] for p in ref_measurement['points']
+                      if resolve_point_xyz(p, ref_measurement) is not None}
     active = [p['name'] for p in (current or {}).get('points', [])
-              if valid_point(p) and p['name'] in standard_valid]
+              if resolve_point_xyz(p, current) is not None and p['name'] in standard_valid]
     if partial and len(active) < 2:
         raise ValueError('四层料架至少需要两个模板与当前帧均有效的同编号铆钉')
     selected = tuple(n for n in names if n in active) if partial else names
@@ -63,8 +65,13 @@ def robot_point_difference(current, reference, context):
         if not measurement or not measurement.get('success') or measurement.get('coordinateSystem') != 'camera' or measurement.get('unit') != 'mm':
             raise ValueError('需要有效的相机坐标模板和当前测量结果')
         by_name = {p['name']: p for p in measurement['points']}
-        result = np.asarray([by_name[name]['xyz'] for name in selected], float)
-        if len(measurement['points']) != len(names) or set(by_name) != set(names) or result.shape != (len(selected), 3) or not np.isfinite(result).all() or not all(by_name[n].get('success') for n in selected):
+        if len(measurement['points']) != len(names) or set(by_name) != set(names):
+            raise ValueError('参考点坐标无效或与模板不一致')
+        resolved = [resolve_point_xyz(by_name[name], measurement) for name in selected]
+        if any(item is None for item in resolved):
+            raise ValueError('参考点坐标无效或与模板不一致')
+        result = np.asarray(resolved, float)
+        if result.shape != (len(selected), 3) or not np.isfinite(result).all():
             raise ValueError('参考点坐标无效或与模板不一致')
         return result
 
@@ -88,11 +95,93 @@ def robot_point_difference(current, reference, context):
             'same_pose_assumed': previous is None, 'plc_publish_allowed': False}
 
 
-def evaluate_robot_points(current, reference, recipe=None):
+def _partial_robot_point_difference(current, reference, context, error_message=''):
+    """Compute per-point robot-base offsets on partial/NG frames for diagnostics.
+
+    Always sets success=False and plc_publish_allowed=False so partial or
+    fallback measurements can never be written to PLC as valid compensation.
+    """
+    from .views_hand_eye import _validate_homogeneous_matrix
+    from .rack_rivet import resolve_point_xyz
+
+    def _transform(ctx):
+        t_bf = np.asarray(ctx['T_base_flange'], float)
+        t_fc = np.asarray(ctx['T_flange_camera'], float)
+        _validate_homogeneous_matrix(t_bf, 'T_base_flange')
+        _validate_homogeneous_matrix(t_fc, 'T_flange_camera')
+        return t_bf @ t_fc
+
+    standard = (reference or {}).get('measurement') or {}
+    std_points = standard.get('points') or []
+    names = tuple(p['name'] for p in std_points)
+    if not names:
+        return {'success': False, 'errorMessage': error_message, 'plc_publish_allowed': False}
+    previous = standard.get('robot_transform_context')
+    reference_context = previous or context
+    tc, ts = _transform(context), _transform(reference_context)
+    std_by_name = {p['name']: resolve_point_xyz(p, standard) for p in std_points}
+    cur_by_name = {p['name']: p for p in (current or {}).get('points') or []}
+
+    offsets = []
+    diagnostic_offsets = []
+    cur_robot = []
+    std_robot = []
+    for name in names:
+        std_xyz = std_by_name.get(name)
+        cur_pt = cur_by_name.get(name)
+        if std_xyz is None:
+            offsets.append(None)
+            diagnostic_offsets.append(None)
+            cur_robot.append(None)
+            std_robot.append(None)
+            continue
+        std_r = (np.asarray(std_xyz, float) @ ts[:3, :3].T + ts[:3, 3])
+        std_robot.append(std_r.tolist())
+        cur_xyz = resolve_point_xyz(cur_pt, current) if cur_pt else None
+        if cur_xyz is not None:
+            cur_r = (np.asarray(cur_xyz, float) @ tc[:3, :3].T + tc[:3, 3])
+            cur_robot.append(cur_r.tolist())
+            offsets.append((cur_r - std_r).tolist())
+            diagnostic_offsets.append(None)
+            continue
+        cur_robot.append(None)
+        offsets.append(None)
+        diag_xyz = (cur_pt or {}).get('diagnostic_xyz_mm')
+        if diag_xyz is not None:
+            arr = np.asarray(diag_xyz, float)
+            if arr.shape == (3,) and np.isfinite(arr).all():
+                diag_r = (arr @ tc[:3, :3].T + tc[:3, 3])
+                diagnostic_offsets.append((diag_r - std_r).tolist())
+                continue
+        diagnostic_offsets.append(None)
+
+    return {
+        'success': False,
+        'partial_diagnostic': True,
+        'errorMessage': error_message,
+        'coordinateSystem': 'robot_base',
+        'unit': 'mm',
+        'standard': std_robot,
+        'current': cur_robot,
+        'offsets': offsets,
+        'diagnostic_offsets': diagnostic_offsets,
+        'context': context,
+        'reference_context': reference_context,
+        'same_pose_assumed': previous is None,
+        'plc_publish_allowed': False,
+    }
+
+
+def evaluate_robot_points(current, reference, recipe=None, *, allow_partial=False):
     try:
         context = workspace_context(recipe)
         if current.get('success'):
             current['robot_transform_context'] = context
-        return robot_point_difference(current, reference, context)
+        try:
+            return robot_point_difference(current, reference, context)
+        except (ValueError, KeyError, TypeError) as exc:
+            if not allow_partial:
+                raise
+            return _partial_robot_point_difference(current, reference, context, error_message=str(exc))
     except (ValueError, KeyError, TypeError) as exc:
         return {'success': False, 'errorMessage': str(exc), 'plc_publish_allowed': False}

@@ -301,8 +301,11 @@ class RivetRecipeContractTests(TestCase):
                 device=Mock(adapter=adapter)
                 response=PlcVisionResultWriter(device_service=device).write(record)
                 self.assertTrue(response['success'])
-                expected=[-2,1,3,0,0,0] if layers == 2 else [-2,1,3,-5,-4,-6]
-                self.assertEqual([adapter.read_point('layer_delta_'+axis) for axis in ('x','y','z','x2','y2','z2')],expected)
+                expected_z=[0.0,3.0,0.0,0.0,0.0] if layers == 2 else [0.0,3.0,-6.0,0.0,0.0]
+                self.assertEqual([adapter.read_point(f'layer_delta_z1_{i}') for i in range(5)],expected_z)
+                self.assertEqual(record.result_data['robot_groups']['A']['translation_mm'],{'x':-2,'y':1,'z':3})
+                if layers == 3:
+                    self.assertEqual(record.result_data['robot_groups']['B']['translation_mm'],{'x':-5,'y':-4,'z':-6})
                 recipe.roi_config=copy.deepcopy(recipe.roi_config)
                 recipe.roi_config['cloud_center_config']['rois'][0]['x']+=1
                 self.assertFalse(dual_group_position(payload,recipe)['is_success'])
@@ -374,18 +377,18 @@ class FourLayerRivetTests(TestCase):
         np.testing.assert_allclose(payload['robot_result']['offsets'], [[-2,1,3], [-5,-4,-6], [8,7,9]])
         self.assertEqual(set(payload['robot_groups']), {'A', 'B', 'C'})
         self.assertTrue(payload['plc_publish_allowed'])
-        self.assertTrue(payload['plc_partial_groups'])
-        self.assertEqual(payload['local_only_groups'], ['C'])
+        self.assertFalse(payload['plc_partial_groups'])
+        self.assertEqual(payload['local_only_groups'], [])
+        self.assertEqual(payload['plc_written_groups'], ['A', 'B', 'C'])
         self.assertTrue(payload['plc_payload']['compensation_valid'])
         self.assertTrue(payload['robot_groups']['A']['plc_publish_allowed'])
         self.assertTrue(payload['robot_groups']['B']['plc_publish_allowed'])
-        self.assertFalse(payload['robot_groups']['C']['plc_publish_allowed'])
-        self.assertNotIn('compensation_x3', payload['plc_payload'])
-        self.assertNotIn('compensation_y3', payload['plc_payload'])
-        self.assertNotIn('compensation_z3', payload['plc_payload'])
+        self.assertTrue(payload['robot_groups']['C']['plc_publish_allowed'])
+        self.assertEqual(payload['plc_payload']['z_compensations'], [0.0, 3.0, -6.0, 9.0, 0.0])
         converted = dual_group_position(payload, self.recipe)
         self.assertTrue(converted['is_success'])
-        self.assertEqual(converted['plc_omitted_groups'], ['C'])
+        self.assertEqual(converted['plc_omitted_groups'], [])
+        self.assertEqual(converted['z_compensations'], [0.0, 3.0, -6.0, 9.0, 0.0])
         record = save_result(self.recipe, payload, layer_no=4)
         record.refresh_from_db()
         self.assertEqual(record.result_data['robot_groups']['C']['translation_mm'], {'x':8, 'y':7, 'z':9})
@@ -396,9 +399,8 @@ class FourLayerRivetTests(TestCase):
         sent = device.adapter.send_rack_offsets.call_args.args[0]
         self.assertEqual((sent['compensation_x'], sent['compensation_y'], sent['compensation_z']), (-2.0, 1.0, 3.0))
         self.assertEqual((sent['compensation_x2'], sent['compensation_y2'], sent['compensation_z2']), (-5.0, -4.0, -6.0))
-        self.assertNotIn('compensation_x3', sent)
-        self.assertNotIn('compensation_y3', sent)
-        self.assertNotIn('compensation_z3', sent)
+        self.assertEqual((sent['compensation_x3'], sent['compensation_y3'], sent['compensation_z3']), (8.0, 7.0, 9.0))
+        self.assertEqual(sent['z_compensations'], [0.0, 3.0, -6.0, 9.0, 0.0])
 
     def test_third_crossbar_limit_is_checked(self):
         payload = self.evaluate([[0,0,0], [0,0,0], [0,0,11]])
@@ -420,7 +422,10 @@ class FourLayerRivetTests(TestCase):
                 self.assertIsNone(payload['result']['delta_camera_mm'][missing])
                 self.assertIsNone(payload['robot_result']['offsets'][missing])
                 self.assertNotIn('ABC'[missing], payload['robot_groups'])
-                self.assertEqual(payload['plc_publish_allowed'], missing == 2)
+                self.assertTrue(payload['plc_publish_allowed'])
+                expected_z = [0.0, 3.0, 3.0, 3.0, 0.0]
+                expected_z[missing + 1] = 0.0
+                self.assertEqual(payload['plc_payload']['z_compensations'], expected_z)
                 for i in set(range(3)) - {missing}:
                     np.testing.assert_allclose(payload['robot_result']['offsets'][i], [-2, 1, 3])
 
@@ -572,8 +577,26 @@ class FourLayerRivetTests(TestCase):
             result=response.json()
             self.assertTrue(result['is_success'],result)
             self.assertFalse(result['detection_only'])
-            self.assertTrue(result['plc_partial_groups'])
-            self.assertEqual(result['local_only_groups'], ['C'])
+            self.assertFalse(result['plc_partial_groups'])
+            self.assertEqual(result['local_only_groups'], [])
             self.assertTrue(result['plc_publish_allowed'])
-            self.assertIn('前两组（A/B）', result['plc_note'])
+            self.assertIn('层高 Z 补偿', result['plc_note'])
             self.assertEqual(len(result['robot_result']['offsets']),3)
+
+    def test_legacy_template_with_candidate_xyz_computes_all_three_groups(self):
+        f = self.fixture
+        legacy_ref = copy.deepcopy(self.reference)
+        legacy_ref['measurement']['points'][1].update(success=False, xyz=None, status='UNSTABLE_DEPTH')
+        legacy_ref['measurement']['detections'][1]['measurement'] = {
+            'xyz_mm': None,
+            'candidate_xyz_mm': f.xyz[1].tolist(),
+            'status': 'UNSTABLE_DEPTH',
+        }
+        self.recipe.roi_config['cloud_center_reference'] = legacy_ref
+        self.recipe.save(update_fields=['roi_config'])
+        payload = self.evaluate([[1, 2, 3], [-4, 5, -6], [7, -8, 9]])
+        self.assertTrue(payload['is_success'], payload['error_message'])
+        self.assertTrue(payload['plc_publish_allowed'], payload['plc_block_reason'])
+        self.assertEqual(set(payload['robot_groups']), {'A', 'B', 'C'})
+        self.assertEqual(payload['local_calculation']['skipped_points'], [])
+        np.testing.assert_allclose(payload['robot_result']['offsets'], [[-2, 1, 3], [-5, -4, -6], [8, 7, 9]])

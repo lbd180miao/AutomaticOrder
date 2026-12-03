@@ -12,7 +12,7 @@ datas += [(str(p), '2d_SDK') for p in Path('2d_SDK').glob('*.mfs')]
 datas += [(str(Path('mes_gateway_project') / name), 'mes_gateway_project')
           for name in ('web.html', 'app.css')]
 binaries = []
-hiddenimports = ['waitress', 'chg_hik', 'LW_DM_Api', 'LW_DM_Type']
+hiddenimports = ['waitress', 'chg_hik', 'LW_DM_Api', 'LW_DM_Type', 'camera_network']
 hiddenimports += collect_submodules('AutomaticOrder')
 hiddenimports += collect_submodules('apps')
 hiddenimports += collect_submodules('rvc_service')

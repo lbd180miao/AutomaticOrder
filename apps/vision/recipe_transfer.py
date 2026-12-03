@@ -168,6 +168,24 @@ def import_recipe(request, kind):
             else:
                 if assets:
                     raise ValueError('3D 配方不支持外部模板文件')
+                from .recipe_paths import (
+                    DEFAULT_HISTORY_3D_DIR,
+                    DEFAULT_VIDEO_2D_DIR,
+                    get_global_history_3d_dir_raw,
+                    get_global_video_2d_dir_raw,
+                    validate_history_3d_dir,
+                    validate_video_2d_dir,
+                )
+                if 'history_3d_dir' in data:
+                    validate_history_3d_dir(data['history_3d_dir'])
+                if 'video_2d_dir' in data:
+                    validate_video_2d_dir(data['video_2d_dir'])
+                global_3d = get_global_history_3d_dir_raw()
+                global_2d = get_global_video_2d_dir_raw()
+                if 'history_3d_dir' not in data or global_3d != DEFAULT_HISTORY_3D_DIR:
+                    data['history_3d_dir'] = global_3d
+                if 'video_2d_dir' not in data or global_2d != DEFAULT_VIDEO_2D_DIR:
+                    data['video_2d_dir'] = global_2d
                 for name in ('camera_device', 'camera_config', 'hand_eye_calibration'):
                     reference = relations.get(name)
                     if reference is not None:

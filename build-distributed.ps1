@@ -40,7 +40,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Model changes require migrations before packaging' }
     & $Python -m unittest rvc_service.test_reconnect
     if ($LASTEXITCODE -ne 0) { throw '3D camera reconnection regression checks failed' }
-    & $Python manage.py test apps.vision.tests_foam_trigger_video apps.vision.tests_foam_stream apps.vision.tests_foam_plc apps.vision.tests_dual_defaults apps.vision.tests_visual_recipe_color apps.vision.tests_rack_rivet apps.workflow.tests_dual_rack apps.workflow.tests_async_position --noinput
+    & $Python manage.py test apps.devices.tests_camera_network apps.vision.tests_foam_trigger_video apps.vision.tests_foam_stream apps.vision.tests_foam_plc apps.vision.tests_dual_defaults apps.vision.tests_visual_recipe_color apps.vision.tests_rack_rivet apps.workflow.tests_dual_rack apps.workflow.tests_async_position --noinput
     if ($LASTEXITCODE -ne 0) { throw 'Rivet and dual-default regression checks failed' }
 
     & $Python tools/prepare_distributed.py

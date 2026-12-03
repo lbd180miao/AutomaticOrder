@@ -58,6 +58,13 @@ def record_directory(result_id, created_at=None):
         folder = next(root().glob(f'*_{result_id}'), None)
         if folder and folder.is_dir():
             return folder
+    from .recipe_paths import configured_video_2d_dirs
+    for candidate_dir in configured_video_2d_dirs():
+        if candidate_dir.is_dir() and any(
+            (candidate_dir / name).is_file()
+            for name in (f'{result_id}_original.png', f'{result_id}_result.png', f'{result_id}.json')
+        ):
+            return candidate_dir
     return Path(settings.BASE_DIR) / '2d_SDK' / 'pic'
 
 

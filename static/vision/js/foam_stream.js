@@ -16,7 +16,7 @@
   function updateRecipeHint(){
     $('recipe').disabled=recipeBusy||opening;
     $('recipe-hint').textContent=mode==='live'&&!manual
-      ? '当前为自动触发模式（DB2.DBX68.4），检测使用默认配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
+      ? '当前为自动触发模式（DB2.DBX210.4），检测使用默认配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
       : '此处选择仅用于调试；退出相机调试后，自动恢复使用默认视觉配方。';
   }
   const waitForFrame=async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,20));};
@@ -105,9 +105,9 @@
     pause();clearTimeout(liveTimer);generation++;mode=next;lastLiveResponse=0;modeKnown=false;modePendingSince=0;updateRecipeHint();
     for(const name of ['video','live']){$(`${name}-tab`).classList.toggle('active',name===next);$(`${name}-tab`).setAttribute('aria-selected',String(name===next));$(`${name}-controls`).hidden=name!==next;}
     setText('mode-label',next==='video'?'调试模式 · 不回写 PLC':'海康相机 · 2D 触发检测 / 手动调试');
-    setText('plc',next==='video'?'视频调试，不回写 PLC':'DB2.DBX68.4 触发 → DB2.DBX96.1');
+    setText('plc',next==='video'?'视频调试，不回写 PLC':'DB2.DBX210.4 触发 → DB2.DBX96.1');
     setText('empty-title',next==='live'?'等待 2D 触发或手动调试画面':'导入视频，边播放边检测');
-    setText('empty-help',next==='live'?'自动模式等待 DB2.DBX68.4 上升沿按配方时间录制检测；点击“进入手动连续调试”可实时观察相机':'支持 AVI、MP4、MOV、MKV · 最大 256 MB');
+    setText('empty-help',next==='live'?'自动模式等待 DB2.DBX210.4 上升沿按配方时间录制检测；点击“进入手动连续调试”可实时观察相机':'支持 AVI、MP4、MOV、MKV · 最大 256 MB');
     resetDisplay();$('image').hidden=true;$('empty').hidden=false;$('overlay').hidden=true;
     if(next==='live') {await waitForFrame();await closeCurrent();pollLive();}else{setText('source','等待导入视频');setText('connection','未连接');for(const b of ['play','step','restart','seek'])$(b).disabled=true;}
   }
@@ -133,19 +133,19 @@
     const activeDuration=Number(data.recording_duration||data.selection?.foam_duration_seconds||data.configured_duration)||null;
     const recordingSeconds=activeDuration?`${activeDuration} 秒`:'配方时长';
     const phase={
-      waiting:'等待 2D 触发（68.4）',
+      waiting:'等待 2D 触发（210.4）',
       recording:`${data.manual_recording?'手动录制':'2D 触发已收到'} · 正在录制 ${recordingSeconds}`,
       analyzing:`正在分析本次 ${recordingSeconds}录像`,
       complete:'本次录像检测完成 · 等待下一次触发',
       failed:'本次检测失败 · 等待重新触发',
     }[data.trigger_phase];
     const errorLabel=effectiveManual?'相机异常 / 正在重连':(data.trigger_phase==='failed'?'本次检测失败 · 等待重新触发':'2D 触发检测异常');
-    const connectionText=data.error?errorLabel:!data.running?'等待服务启动':effectiveManual?'手动持续采集中':(phase||'等待 2D 触发（68.4）');
+    const connectionText=data.error?errorLabel:!data.running?'等待服务启动':effectiveManual?'手动持续采集中':(phase||'等待 2D 触发（210.4）');
     setText('source','海康 2D 相机');
     setText('connection',connectionText);
     if($('connection').title!==connectionText)$('connection').title=connectionText;
-    setText('mode-label',showPendingUi?'PLC 操作中 · 模式状态待刷新':effectiveManual?'手动连续调试 · 自动工序已暂停':'自动触发 · 等待 DB2.DBX68.4 上升沿');
-    setText('plc',showPendingUi?'模式状态读取中':(effectiveManual||data.manual_recording)?'手动调试，不自动回写 PLC':'DB2.DBX68.4 触发 → DB2.DBX96.1（合格=1，其余=0）');
+    setText('mode-label',showPendingUi?'PLC 操作中 · 模式状态待刷新':effectiveManual?'手动连续调试 · 自动工序已暂停':'自动触发 · 等待 DB2.DBX210.4 上升沿');
+    setText('plc',showPendingUi?'模式状态读取中':(effectiveManual||data.manual_recording)?'手动调试，不自动回写 PLC':'DB2.DBX210.4 触发 → DB2.DBX96.1（合格=1，其余=0）');
     $('start-live').disabled=liveBusy||showPendingUi||effectiveManual;
     $('stop-live').disabled=liveBusy||showPendingUi||!effectiveManual;
     $('record-live').disabled=liveBusy||showPendingUi||effectiveManual||['recording','analyzing'].includes(data.trigger_phase);
@@ -157,7 +157,7 @@
     render({...data,image:showImage?displayImage:null});
     if(data.stale){
       const reason=!effectiveManual&&data.running&&!data.error&&!data.processing_error
-        ?(phase||'等待 DB2.DBX68.4 上升沿按配方时间录制检测')
+        ?(phase||'等待 DB2.DBX210.4 上升沿按配方时间录制检测')
         :'暂无有效检测结果，请检查相机连接、配方及算法状态';
       invalidateLive(reason);
     }else{

@@ -4,7 +4,7 @@ import json
 from django.utils import timezone
 from .models import PLCListenerLog, PLCLogWindow
 
-CATEGORIES = {'foam_trigger': '2d', 'position_trigger': '3d',
+CATEGORIES = {'foam_trigger': '2d', 'position_trigger': '3d', 'position_trigger_2': '3d',
               'rack_trigger': 'rack', 'mark_trigger': 'mes', 'local_stage': 'mes',
               'boxing_trigger': 'mes'}
 

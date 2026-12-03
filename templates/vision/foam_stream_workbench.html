@@ -6,7 +6,7 @@
 <section id="foam-stream" class="fs-workbench" data-api="/vision/api/foam/stream/">
   {% csrf_token %}
   <header class="fs-heading">
-    <div><div class="fs-eyebrow">2D VISION · TRIGGERED &amp; MANUAL INSPECTION</div><h1>泡棉倒伏检测</h1><p>自动模式由 DB2.DBX68.4 上升沿触发按配方时长录像分析；手动调试支持连续实时观察。</p></div>
+    <div><div class="fs-eyebrow">2D VISION · TRIGGERED &amp; MANUAL INSPECTION</div><h1>泡棉倒伏检测</h1><p>自动模式由 DB2.DBX210.4 上升沿触发按配方时长录像分析；手动调试支持连续实时观察。</p></div>
   </header>
   <section class="fs-recipe-bar" aria-label="调试配方选择">
     <label for="fs-recipe">调试视觉配方</label>
@@ -40,7 +40,7 @@
       </div>
       <div id="fs-live-controls" class="fs-controls" hidden>
         <div class="fs-actions"><button id="fs-start-live" class="btn btn-primary">进入手动连续调试</button><button id="fs-stop-live" class="btn btn-secondary">退出调试并恢复自动</button><button id="fs-reset-live" class="btn btn-secondary">开始新一轮检测</button><button id="fs-record-live" class="btn btn-primary" disabled>手动录制</button></div>
-        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>手动录制按自动默认配方的时长和路径保存视频并分析，仅用于调试，不回写 PLC。自动模式空闲时不打开相机，等待 DB2.DBX68.4 上升沿按当前配方检测时间录制并分析，结果写入 DB2.DBX96.1（OK（含原未确认）=1，NG 或检测失败=0；先写结果，再写 DB2.DBX96.0=1）。进入手动调试会暂停软件自动工序分派并连续实时采图，不自动回写 PLC；关闭网页仍保持调试，需点击“退出调试并恢复自动”。</p>
+        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>手动录制按自动默认配方的时长和路径保存视频并分析，仅用于调试，不回写 PLC。自动模式空闲时不打开相机，等待 DB2.DBX210.4 上升沿按当前配方检测时间录制并分析，结果写入 DB2.DBX96.1（OK（含原未确认）=1，NG 或检测失败=0；先写结果，再写 DB2.DBX96.0=1）。进入手动调试会暂停软件自动工序分派并连续实时采图，不自动回写 PLC；关闭网页仍保持调试，需点击“退出调试并恢复自动”。</p>
       </div>
       <div id="fs-error" class="fs-error" role="alert" hidden></div>
     </section>

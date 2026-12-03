@@ -14,12 +14,19 @@
   const isRivet = (result, reference) => [result, reference].some(item => item?.algorithm_version?.startsWith('rivet_') || item?.points?.some(p => p.name === 'P3'));
   const isLegacy = (result, reference) => [result, reference].some(item => item?.algorithm_version === 'rivet_relative_v1');
   const pointLabel = (name, names) => `${name.slice(1)} 号 · ${names.length === 3 ? {P1:'上', P2:'中', P3:'下'}[name] : names.length === 2 ? {P1:'上', P2:'下'}[name] : ''}横杆`;
-  const statuses = {OK_ESTIMATE: '表面估计通过', SPARSE_ESTIMATE: '稀疏点估计通过', NO_DEPTH: '有效深度不足',
-    ONE_SIDED_SUPPORT: '中心单侧支撑', INSUFFICIENT_GEOMETRY: '几何支撑不足', UNSTABLE_DEPTH: '深度不稳定'};
+  const statuses = {DIRECT_LOOKUP: '二维直取坐标', ESTIMATED: '邻域估算坐标',
+    OK_ESTIMATE: '表面估计通过', SPARSE_ESTIMATE: '稀疏点估计通过', CENTER_CONSENSUS_ESTIMATE: '中心一致估计通过',
+    NO_DEPTH: '无有效深度', ONE_SIDED_SUPPORT: '中心单侧支撑',
+    INSUFFICIENT_GEOMETRY: '几何支撑不足', UNSTABLE_DEPTH: '深度不稳定'};
   function headers(body, labels) {
     const row = body.closest('table')?.querySelector('thead tr');
     if (row) { row.replaceChildren(); labels.forEach(label => cell(row, label, true)); }
   }
+  const resolveXYZ = (point, measurement) => {
+    if (point?.success && validXYZ(point.xyz)) return point.xyz;
+    const m = measurement?.detections?.find(d => d.name === point?.name)?.measurement;
+    return validXYZ(m?.candidate_xyz_mm) ? m.candidate_xyz_mm : null;
+  };
   function camera(body, result, reference, names) {
     body.replaceChildren();
     const rivet = isRivet(result, reference) || names.includes('P3');
@@ -31,14 +38,15 @@
     for (const name of names) {
       const standardPoint = reference?.points?.find(point => point.name === name);
       const currentPoint = result?.points?.find(point => point.name === name);
-      const standard = reference?.coordinateSystem === 'camera' && reference?.success && standardPoint?.success ? standardPoint.xyz : null;
+      const standard = reference?.coordinateSystem === 'camera' && reference?.success ? resolveXYZ(standardPoint, reference) : null;
       const candidate = result?.registration && !result.success;
-      const current = result?.registration && result?.coordinateSystem === 'camera' && ((result?.success && currentPoint?.success) || candidate) ? currentPoint?.xyz : null;
+      const current = result?.registration && result?.coordinateSystem === 'camera' && ((result?.success && (currentPoint?.success || validXYZ(resolveXYZ(currentPoint, result)))) || candidate) ? resolveXYZ(currentPoint, result) : null;
       // Display measured coordinate differences only; PLC compensation retains its backend gates.
       const delta = compatible && validXYZ(standard) && validXYZ(current)
         ? current.map((value, axis) => value - standard[axis]) : null;
       const row = document.createElement('tr'); cell(row, `${rivet ? pointLabel(name, names) : `模板区域 ${names.indexOf(name) + 1}`}${candidate && !currentPoint?.success ? '（未通过）' : ''}`, true);
-      [standard, current].forEach(values => cell(row, validXYZ(values) ? xyz(values) : '—'));
+      cell(row, validXYZ(standard) ? xyz(standard) : (reference && validXYZ(current) ? '模板未存（请重存模板）' : '—'));
+      cell(row, validXYZ(current) ? xyz(current) : '—');
       {
         const region = result?.registration?.regions?.find(item => item.name === name);
         const detection = result?.detections?.find(item => item.name === name);

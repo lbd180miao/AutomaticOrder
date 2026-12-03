@@ -67,6 +67,30 @@ def _probe(spec):
     return {'state': 'online', **_isolated(spec)}
 
 
+def _same_device_status_logged_today(kind, state, address):
+    """Avoid re-logging an unchanged device presence state across process restarts on the same day."""
+    try:
+        from datetime import time as dt_time, timedelta
+        from django.utils import timezone as dj_tz
+        from .models import PLCListenerLog
+        today = dj_tz.localdate()
+        start = dj_tz.make_aware(datetime.combine(today, dt_time.min))
+        end = start + timedelta(days=1)
+        latest = (
+            PLCListenerLog.objects
+            .filter(category='connection', created_at__gte=start, created_at__lt=end, context__device=kind)
+            .order_by('-created_at', '-pk')
+            .first()
+        )
+        if latest is None:
+            return False
+        ctx = latest.context if isinstance(latest.context, dict) else {}
+        logged_state = ctx.get('state') or ctx.get('device_state')
+        return logged_state == state and str(ctx.get('address') or '') == str(address or '')
+    except Exception:
+        return False
+
+
 def _run(key, spec):
     try:
         result = _probe(spec)
@@ -83,11 +107,33 @@ def _run(key, spec):
 
     if result['state'] != (previous_result or {}).get('state'):
         from django.db import close_old_connections
-        from .listener_logs import record
+        from .listener_logs import event
         try:
-            label = {'online': '连接成功', 'offline': '检测到断线', 'simulated': '模拟模式',
-                     'disabled': '已禁用', 'unconfigured': '未配置'}.get(result['state'], result['state'])
-            record('connection', f"{spec['name']} {spec['address']}：{label}；{result.get('detail', '')}")
+            address = spec.get('address') or spec.get('serial') or ''
+            if previous_result is None and _same_device_status_logged_today(spec['kind'], result['state'], address):
+                return
+            labels = {
+                'online': ('设备在线', 'INFO'),
+                'offline': ('设备离线', 'ERROR'),
+                'simulated': ('模拟模式', 'INFO'),
+                'disabled': ('已禁用', 'WARN'),
+                'unconfigured': ('未配置', 'WARN'),
+            }
+            label, level = labels.get(result['state'], (result['state'], 'INFO'))
+            detail = str(result.get('detail') or '')
+            event(
+                'connection',
+                f"{spec['name']} {address}".strip(),
+                '设备在线状态检测',
+                f'{label}；{detail}' if detail else label,
+                level=level,
+                event_code='device.status.changed',
+                device=spec['kind'],
+                device_name=spec['name'],
+                address=address,
+                state=result['state'],
+                detail=detail,
+            )
         finally:
             close_old_connections()
 
@@ -121,50 +167,6 @@ def snapshot():
     rows = []
     with _lock:
         for spec in specs:
-            if spec['kind'] == 'plc':
-                from . import plc_simulation
-                if plc_simulation.is_real_plc_auto():
-                    from apps.workflow.listener import listener_running, input_status
-                    sample = input_status()
-                    age = time.monotonic() - sample.get('sampled_at', 0)
-                    addr_range = plc_simulation.input_range_summary()
-                    if not listener_running():
-                        state, detail = 'offline', f'本页真实 PLC 自动读取（{addr_range}）监听未运行'
-                    elif sample.get('error'):
-                        state, detail = 'offline', f'本页真实 PLC（{addr_range}）读取失败，正在重连：' + sample['error']
-                    elif age > STALE_AFTER or not sample.get('values'):
-                        state, detail = 'offline', f'本页真实 PLC（{addr_range}）未收到有效采样或已超时'
-                    else:
-                        state, detail = 'online', f'本页真实 PLC 自动读取正常（监听 {addr_range}，与外边 DB2.DBB0～69 隔离）'
-                        warnings = sample.get('warnings') or {}
-                        if warnings:
-                            detail += '；注意（已忽略异常条码，未断连）：' + '；'.join(warnings.values())
-                    rows.append(dict(
-                        name=spec['name'], kind='plc',
-                        address=f'{spec["address"]}（{addr_range}）',
-                        state=state, detail=detail,
-                        checked_at=sample.get('checked_at') or datetime.now(timezone.utc).isoformat(),
-                        last_online=sample.get('checked_at') if state == 'online' else None,
-                    ))
-                    continue
-                if plc_simulation.is_enabled():
-                    from apps.workflow.listener import listener_running, input_status
-                    sample = input_status()
-                    running = listener_running()
-                    addr_range = plc_simulation.input_range_summary()
-                    detail = (
-                        f'已启用 PLC 手动模拟模式，真实 PLC 自动模式已停止；当前使用本地模拟 {addr_range} 驱动业务流程'
-                        if running else
-                        '已启用 PLC 手动模拟模式，模拟监听未运行'
-                    )
-                    rows.append(dict(
-                        name=spec['name'], kind='plc',
-                        address=f'手动模拟 ({addr_range})',
-                        state='simulated', detail=detail,
-                        checked_at=sample.get('checked_at') or datetime.now(timezone.utc).isoformat(),
-                        last_online=sample.get('checked_at'),
-                    ))
-                    continue
             spec['simulated'] = spec['kind'] != 'external' and conf.get('USE_SIMULATED_DEVICES', False)
             if spec['kind'] == 'plc' and not spec.get('blocked') and not spec['simulated']:
                 from apps.workflow.listener import listener_running, input_status

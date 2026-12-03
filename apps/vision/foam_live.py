@@ -41,7 +41,7 @@ class LiveFoamRuntime:
         self._completion_reset_pending = False
         self.trigger_phase = 'waiting'
         self.trigger_value = None
-        self.recording_source = 'DB2.DBX68.4 0→1'
+        self.recording_source = 'DB2.DBX210.4 0→1'
         self.recording_path = ''
         self.recording_duration = None
         self.configured_duration = None
@@ -54,7 +54,7 @@ class LiveFoamRuntime:
         self._cached_selection = None
         self._selection_checked_at = 0.0
         from apps.devices.repeated_events import RepeatedEvents
-        self.audit_summary = RepeatedEvents()
+        self.audit_summary = RepeatedEvents(emit_summaries=False)
 
     def _audit(self, key, state, cause, action, result, level='INFO', *,
                category='2d', event_code=None, generation=None, **extra):
@@ -111,7 +111,7 @@ class LiveFoamRuntime:
                     self.generation += 1
                     self.trigger_pending.clear()
                     self.trigger_phase = 'waiting'
-                    self.recording_source = 'DB2.DBX68.4 0→1'
+                    self.recording_source = 'DB2.DBX210.4 0→1'
                     self.recording_duration = None
                     self.result = self.image = None
                     self.result_at = 0
@@ -140,7 +140,7 @@ class LiveFoamRuntime:
             save()
             self.reset()
             self._audit('mode', bool(enabled), '人工切换检测模式',
-                        '进入手动观察' if enabled else '恢复自动观察', '自动模式等待 68.4 上升沿按配方时间录制；手动模式连续观察且暂停回写')
+                        '进入手动观察' if enabled else '恢复自动观察', '自动模式等待 210.4 上升沿按配方时间录制；手动模式连续观察且暂停回写')
 
     def select_debug_recipe(self, recipe_id):
         from apps.devices.plc_position_debug import ownership
@@ -211,19 +211,22 @@ class LiveFoamRuntime:
             if selection is None:
                 self._refresh_selection_after_recipe_change()
             return
+        # Load DB selection and disk templates outside self.lock so status()/UI
+        # and PLC threads never stall behind slow I/O.
+        processing_error = ''
+        try:
+            selection = selection or current_selection()
+            detector = FoamStreamInspector(profile_path(selection.get('foam_algorithm', 'rack_2_3')), foam_color=selection['foam_color'], foam_algorithm=selection.get('foam_algorithm', 'rack_2_3'))
+        except Exception as exc:
+            # Preview must remain available while recipe/algorithm setup retries.
+            selection, detector = None, None
+            processing_error = f'检测初始化失败，正在重试：{exc}'
+        started_selection = selection
         with self.lock:
             if any(t.is_alive() for t in self.threads):
                 if self.halt.is_set():
                     raise RuntimeError('相机正在停止，请稍后重试')
                 return
-            processing_error = ''
-            try:
-                selection = selection or current_selection()
-                detector = FoamStreamInspector(profile_path(selection.get('foam_algorithm', 'rack_2_3')), foam_color=selection['foam_color'], foam_algorithm=selection.get('foam_algorithm', 'rack_2_3'))
-            except Exception as exc:
-                # Preview must remain available while recipe/algorithm setup retries.
-                selection, detector = None, None
-                processing_error = f'检测初始化失败，正在重试：{exc}'
             from apps.devices.adapters.camera import CameraAdapter
             with CameraAdapter._capture_lock:
                 if CameraAdapter._stream_active:
@@ -264,13 +267,14 @@ class LiveFoamRuntime:
                     CameraAdapter._stream_active = False
                 self.halt.set()
                 raise
-            self._audit('lifecycle', 'running', '收到 2D 泡棉触发检测启动请求', '启动触发监听与检测线程',
-                        f'已启动；使用模板 {profile_path((selection or {}).get("foam_algorithm", "rack_2_3"))}；自动模式等待 DB2.DBX68.4 上升沿并回写 DB2.DBX96.0 / DB2.DBX96.1')
+        self._audit('lifecycle', 'running', '收到 2D 泡棉触发检测启动请求', '启动触发监听与检测线程',
+                    f'已启动；使用模板 {profile_path((started_selection or {}).get("foam_algorithm", "rack_2_3"))}；自动模式等待 DB2.DBX210.4 上升沿并回写 DB2.DBX96.0 / DB2.DBX96.1')
 
     def stop(self):
         was_running = any(t.is_alive() for t in self.threads)
         self.halt.set()
         self.changed.set()
+        self.trigger_pending.set()
         for thread in self.threads:
             thread.join(timeout=1)
         if was_running:
@@ -279,12 +283,14 @@ class LiveFoamRuntime:
                         '仍有线程退出中' if any(t.is_alive() for t in self.threads) else '采集和检测线程已停止')
 
     def reset(self):
+        reset_generation = None
         with self.lock:
             if any(t.is_alive() for t in self.threads):
                 self.generation += 1
+                reset_generation = self.generation
                 self.trigger_pending.clear()
                 self.trigger_phase = 'waiting'
-                self.recording_source = 'DB2.DBX68.4 0→1'
+                self.recording_source = 'DB2.DBX210.4 0→1'
                 self.recording_duration = None
                 self.result = self.image = None
                 self.result_at = 0
@@ -294,7 +300,8 @@ class LiveFoamRuntime:
                 self._last_plc_sync_at = 0.0
                 self._selection_checked_at = 0.0
                 self.audit_states.pop('decision', None)
-                self._audit('reset', self.generation, '检测模式或模板重置', '清除上一轮判定', '等待新触发或新帧重新判断；自动模式由结果线程同步 PLC')
+        if reset_generation is not None:
+            self._audit('reset', reset_generation, '检测模式或模板重置', '清除上一轮判定', '等待新触发或新帧重新判断；自动模式由结果线程同步 PLC', generation=reset_generation)
 
     def _capture(self):
         from django.db import close_old_connections
@@ -347,7 +354,7 @@ class LiveFoamRuntime:
                                 self.result = self.image = None
                                 self.result_at = 0
                                 self.trigger_phase = 'failed'
-                        self._audit('trigger', 'failed', str(exc), '结束本次检测', '等待下一次 68.4 上升沿', 'ERROR')
+                        self._audit('trigger', 'failed', str(exc), '结束本次检测', '等待下一次 210.4 上升沿', 'ERROR')
                     continue
                 with self.lock:
                     generation = self.generation
@@ -582,14 +589,14 @@ class LiveFoamRuntime:
             self._last_plc_phase = phase
             self._last_plc_sync_at = time.monotonic()
             self.plc_error = ''
+        if self.audit_states.get('plc') == 'failed':
+            self._audit('plc', 'ok', 'PLC 通信恢复', '恢复泡棉触发监听与结果回写', '泡棉 PLC 通信正常')
 
     def _write_plc(self):
-        from apps.devices import plc_simulation
         from apps.devices.services import get_plc_adapter
         from apps.devices.plc_position_debug import DebugBusy
         from django.db import close_old_connections
         adapter = None
-        adapter_generation = None
         last_db_cleanup = time.monotonic()
         try:
             while not self.halt.is_set():
@@ -599,20 +606,7 @@ class LiveFoamRuntime:
                     if adapter is None or now - last_db_cleanup >= 5.0:
                         close_old_connections()
                         last_db_cleanup = now
-                    current_generation = plc_simulation.mode_generation()
-                    if adapter is not None and adapter_generation != current_generation:
-                        try:
-                            adapter.disconnect()
-                        except Exception:
-                            pass
-                        adapter = None
-                        with self.lock:
-                            self.trigger_value = None
-                            self._last_plc_passed = None
-                            self._last_plc_sync_at = 0.0
-                            self.plc_error = ''
                     if adapter is None:
-                        adapter_generation = current_generation
                         adapter = get_plc_adapter()
                     self.observe_trigger(bool(adapter.read_point('foam_trigger')), adapter=adapter)
                     self._sync_plc(adapter, force=False)
@@ -651,16 +645,17 @@ class LiveFoamRuntime:
         with self.lock:
             changed = self.trigger_value is None or value != self.trigger_value
         if changed:
-            from apps.devices.plc_db100 import POINTS_BY_NAME, format_db_address, get_db_number
+            from apps.devices.plc_db100 import get_points_by_name, format_db_address, get_db_number
             points = getattr(adapter, 'points_by_name', None)
-            point = (points.get('foam_trigger') if isinstance(points, dict) else None) or POINTS_BY_NAME['foam_trigger']
+            point = (points.get('foam_trigger') if isinstance(points, dict) else None) or get_points_by_name()['foam_trigger']
             db = getattr(adapter, 'db_number', None)
             db = db if isinstance(db, int) else get_db_number()
+            foam_addr = format_db_address(point.data_type, point.offset, point.bit, db_number=db)
             self._audit('trigger-input', bool(value), 'PLC 输入发生变化',
                         '读取泡棉视觉检测触发', '已读取触发电平', category='plc',
                         event_code='plc.input_changed', point='foam_trigger', value=bool(value),
                         db=db, offset=point.offset, bit=point.bit,
-                        address=format_db_address(point.data_type, point.offset, point.bit, db_number=db))
+                        address=foam_addr)
         with self.lock:
             rising = value and self.trigger_value is False
             if not rising:
@@ -670,9 +665,20 @@ class LiveFoamRuntime:
         with self.lock:
             rising = value and self.trigger_value is False
             self.trigger_value = value
-            if not rising or manual:
+            if not rising:
                 return False
-            return self._queue_recording('DB2.DBX68.4 0→1')
+            from apps.devices.plc_db100 import format_db_address, get_active_profile
+            active_profile = get_active_profile()
+            foam_pt = active_profile.points_by_name['foam_trigger']
+            trigger_label = format_db_address(foam_pt.data_type, foam_pt.offset, foam_pt.bit, db_number=active_profile.db_number)
+            if manual:
+                self._audit('trigger-manual-ignored', (self.generation, trigger_label),
+                            f'收到 2D 泡棉触发信号 {trigger_label} 0→1',
+                            '当前处于手动调试模式，忽略本次自动触发',
+                            '请退出手动调试后再由 PLC 触发自动检测', 'WARN',
+                            event_code='foam.trigger_ignored')
+                return False
+            return self._queue_recording(f'{trigger_label} 0→1')
 
     def manual_record(self):
         from apps.devices.plc_position_debug import ownership, active

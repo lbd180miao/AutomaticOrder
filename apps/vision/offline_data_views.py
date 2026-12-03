@@ -188,6 +188,23 @@ def reprocess_package(request, package_name):
         return _error(error_msg, 500)
 
 
+@require_http_methods(["POST"])
+def export_package_ply(request, package_name):
+    """将已有数据包/3D历史记录中的 pointcloud.npy 转为 pointcloud.ply（保留两种格式）。"""
+    try:
+        data = _request_json(request) if request.body else {}
+        service = OfflineDataPackageService.for_library(
+            request.GET.get("library"),
+            recipe_id=request.GET.get("recipe_id"),
+        )
+        converted = service.ensure_package_ply(package_name, overwrite=bool(data.get("overwrite")))
+        return JsonResponse({"success": True, "ply": converted})
+    except OfflineDataPackageError as exc:
+        return _error(exc, 404)
+    except (ValueError, json.JSONDecodeError, OSError) as exc:
+        return _error(exc, 400)
+
+
 @require_http_methods(["DELETE"])
 def delete_package(request, package_name):
     try:

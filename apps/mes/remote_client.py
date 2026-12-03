@@ -62,6 +62,30 @@ def rows():
         return [dict(row) for row in db.execute('SELECT * FROM tasks ORDER BY created DESC LIMIT 100')]
 
 
+def _transport_error_key(text):
+    raw = str(text or '').strip()
+    if not raw:
+        return ''
+    lower = raw.lower()
+    if any(token in lower for token in (
+        'timed out', 'timeout', 'remotedisconnected', 'connection aborted',
+        'connectionreseterror', 'connection refused', 'connectionerror',
+        'failed to establish a new connection', 'max retries exceeded',
+        'newconnectionerror', 'name or service not known', 'getaddrinfo',
+        'broken pipe', 'offline', '10054', '10061', '10060',
+    )):
+        return 'network_unreachable'
+    return raw
+
+
+def _transport_error_changed(previous, current):
+    prev_key = _transport_error_key(previous)
+    curr_key = _transport_error_key(current)
+    if not curr_key:
+        return False
+    return prev_key != curr_key
+
+
 def log_event(db, task_id, kind, data):
     trace = db.execute('SELECT trace_id FROM task_traces WHERE task_id=?', (task_id,)).fetchone()
     data = {**data, 'trace_id': trace['trace_id'] if trace else task_id, 'event_code': 'mes.' + kind}
@@ -153,7 +177,8 @@ def deliver_once():
                     json={'id': task['id'], 'trace_id': trace['trace_id'] if trace else task['id'],
                           'action': task['action'], 'payload': json.loads(task['payload'])},
                     timeout=(3, 5))
-                if 400 <= response.status_code < 500 and response.status_code not in (401, 403, 408, 429):
+                status_code = getattr(response, 'status_code', None)
+                if isinstance(status_code, int) and 400 <= status_code < 500 and status_code not in (401, 403, 408, 429):
                     try:
                         err_body = response.json()
                         err_msg = err_body.get('error') or f'HTTP {response.status_code}'
@@ -191,10 +216,11 @@ def deliver_once():
                     except Exception:
                         logging.getLogger(__name__).warning('对账失败 task=%s', task['id'], exc_info=True)
             except Exception as exc:
+                err_text = str(exc)
                 with database() as db:
-                    if task['error'] != str(exc):
-                        log_event(db, task['id'], 'transport_error', {'error': str(exc)})
-                    db.execute('UPDATE tasks SET error=?,updated=? WHERE id=?', (str(exc), time.time(), task['id']))
+                    if _transport_error_changed(task['error'], err_text):
+                        log_event(db, task['id'], 'transport_error', {'error': err_text})
+                    db.execute('UPDATE tasks SET error=?,updated=? WHERE id=?', (err_text, time.time(), task['id']))
                 break
         # Receipts are committed with the result and retried independently, even
         # after the task is terminal or the AGV process has restarted.

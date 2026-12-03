@@ -10,7 +10,13 @@ from pathlib import Path
 
 from django.conf import settings
 
-from .plc_db100 import POSITION_FAILURE_OFFSET, PLC_SCAN_INTERVAL
+from .plc_db100 import (
+    POSITION_FAILURE_OFFSET,
+    PLC_SCAN_INTERVAL,
+    normalize_rack_slot,
+    position_z_values,
+    rack_z_point_names,
+)
 from .log_context import traced
 
 _init_lock = threading.Lock()
@@ -137,14 +143,29 @@ def ownership(mode=None, *, scan=False, stopping=False, wait_timeout=0):
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def _extract_local_xyz(result):
+    local = {}
+    for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2', 'x3', 'y3', 'z3', 'x4', 'y4', 'z4'):
+        key = f'compensation_{axis}'
+        if key in result and result[key] is not None:
+            local[axis] = float(result[key])
+    for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2'):
+        local.setdefault(axis, 0.0)
+    return local
+
+
 def step(state, plc, capture, save=lambda: None):
-    """Compute once per input high and overwrite only six REAL results."""
-    trigger = plc.read_point('position_trigger')
+    """Compute once per input high and overwrite only the target rack's Z[0..4] REAL results."""
+    rack_slot = normalize_rack_slot(state.get('rack_slot') or 1)
+    trigger_point = 'position_trigger_2' if rack_slot == 2 else 'position_trigger'
+    z_names = rack_z_point_names(rack_slot)
+    trigger = plc.read_point(trigger_point)
+    state['rack_slot'] = rack_slot
     state['trigger'] = trigger
     phase = state['phase']
     if phase == 'ARMING':
         if not trigger:
-            state.update(phase='WAIT_TRIGGER', message='等待 PLC 3D 触发')
+            state.update(phase='WAIT_TRIGGER', message=f'等待 PLC 料架{rack_slot} 3D 触发')
         return
     if phase in ('WAIT_ACK', 'WAIT_RESET'):
         if not trigger:
@@ -160,11 +181,12 @@ def step(state, plc, capture, save=lambda: None):
             # A previous request died after consuming the trigger. Never capture it twice.
             state['pending_result'] = {
                 'ok': False, 'error': '上次采集被中断，回写失败结果',
-                'values': dict.fromkeys(('x', 'y', 'z', 'x2', 'y2', 'z2'), POSITION_FAILURE_OFFSET),
+                'z_values': dict.fromkeys(z_names, POSITION_FAILURE_OFFSET),
+                'local_values': None,
             }
         elif phase != 'WRITE_PENDING':
-            state.update(phase='CAPTURING', message='正在采集点云并计算双组三轴补偿',
-                         error='', values=None, result_id=None, done=False, ok=False, capture_done=False)
+            state.update(phase='CAPTURING', message=f'正在采集点云并计算料架{rack_slot}层高视觉补偿',
+                         error='', values=None, z_values=None, result_id=None, done=False, ok=False, capture_done=False)
             save()
             try:
 
@@ -176,28 +198,43 @@ def step(state, plc, capture, save=lambda: None):
                 state['result_id'] = result.get('result_id')
                 if result.get('detection_only'):
                     state.update(phase='WAIT_ACK', ok=bool(result.get('is_success')), done=True,
-                                 error=result.get('error_message', ''), values=None,
+                                 error=result.get('error_message', ''), values=None, z_values=None,
                                  count=state.get('count', 0) + 1,
-                                 message='四层本机检测完成：' + ('OK' if result.get('is_success') else 'NG') + '；未写入 PLC')
+                                 message='本机检测完成：' + ('OK' if result.get('is_success') else 'NG') + '；未写入 PLC')
                     save()
                     return
                 if not result.get('is_success'):
                     raise ValueError(result.get('error_message') or '3D 定位失败')
-                from .plc_db100 import position_values
-                values = position_values(result)
-                pending = {'ok': True, 'error': '', 'values': values}
+                z_values = position_z_values(result, rack_slot=rack_slot)
+                pending = {
+                    'ok': True,
+                    'error': '',
+                    'z_values': z_values,
+                    'local_values': _extract_local_xyz(result),
+                }
             except Exception as exc:
-                pending = {'ok': False, 'error': str(exc),
-                           'values': dict.fromkeys(('x', 'y', 'z', 'x2', 'y2', 'z2'), POSITION_FAILURE_OFFSET)}
+                pending = {
+                    'ok': False,
+                    'error': str(exc),
+                    'z_values': dict.fromkeys(z_names, POSITION_FAILURE_OFFSET),
+                    'local_values': None,
+                }
             state['pending_result'] = pending
         state['phase'] = 'WRITE_PENDING'
         save()
         pending = state['pending_result']
         from .listener_logs import event
-        audit = dict(result_id=state.get('result_id'), recipe_id=state.get('recipe_id'), values=pending['values'])
+        audit = dict(
+            result_id=state.get('result_id'),
+            recipe_id=state.get('recipe_id'),
+            rack_slot=rack_slot,
+            z_values=pending['z_values'],
+            values=pending.get('local_values'),
+        )
         if not state.get('write_audit_started'):
             event('plc', '调试定位计算完成' if pending['ok'] else pending['error'],
-                  '写入两组补偿' if pending['ok'] else '写入两组失败值 0', '开始写入并回读校验', event_code='plc.write_started', **audit)
+                  f'写入料架{rack_slot}层高补偿 Z_{rack_slot}[0..4]' if pending['ok'] else f'写入料架{rack_slot}失败值 0',
+                  '开始写入并回读校验', event_code='plc.write_started', **audit)
             state['write_audit_started'] = True
 
         def verified(name, value):
@@ -206,8 +243,8 @@ def step(state, plc, capture, save=lambda: None):
                 raise ValueError(f'{name} 写后回读不一致')
 
         try:
-            for axis, value in pending['values'].items():
-                verified(f'layer_delta_{axis}', value)
+            for name, value in pending['z_values'].items():
+                verified(name, value)
         except Exception as exc:
             if state.get('write_audit_error') != str(exc):
                 event('plc', str(exc), '处理定位调试回写', '未完整回写；保留结果，下一轮只重试回写，不重复拍照', level='ERROR', event_code='plc.write_retry', **audit)
@@ -216,15 +253,17 @@ def step(state, plc, capture, save=lambda: None):
                          message='结果尚未完整回写，将重试回写，不重复拍照')
             save()
             return
-        event('plc', '六个值写后回读一致', '完成定位调试回写',
-              '补偿已写入，等待触发复位' if pending['ok'] else '定位失败，两组失败值 0 已回读确认', event_code='plc.write_verified', **audit)
+        event('plc', f'料架{rack_slot} Z_{rack_slot}[0..4] 写后回读一致', '完成定位调试回写',
+              f'料架{rack_slot} Z 补偿已写入，等待触发复位' if pending['ok'] else f'定位失败，料架{rack_slot} Z_{rack_slot}[0..4] 已清零并回读确认',
+              event_code='plc.write_verified', **audit)
         state.pop('write_audit_started', None)
         state.pop('write_audit_error', None)
-        state.update(phase='WAIT_ACK', values=pending['values'], ok=pending['ok'], done=True,
+        state.update(phase='WAIT_ACK', values=pending.get('local_values'), z_values=pending['z_values'],
+                     ok=pending['ok'], done=True,
                      error=pending['error'], count=state.get('count', 0) + 1,
                      completed_at=time.strftime('%Y-%m-%d %H:%M:%S'),
-                     message=('补偿已覆盖写入，等待触发复位' if pending['ok'] else
-                              '定位失败，两组X/Y/Z已覆盖写入0'))
+                     message=(f'料架{rack_slot} Z 补偿已覆盖写入，等待触发复位' if pending['ok'] else
+                              f'定位失败，料架{rack_slot} Z_{rack_slot}[0..4] 已覆盖写入 0'))
         state.pop('pending_result', None)
         save()
 
@@ -402,7 +441,7 @@ def _attach_capture_images(task, captured, *, recipe=None, mark_ng=False):
 
 
 def dual_group_position(result, recipe, *, detection_only=False):
-    """Map A/B robot-base translations to both PLC XYZ groups (mm)."""
+    """Map robot-base translations to local XYZ groups and PLC Z[0..4] (mm)."""
     try:
         if not result.get('locate_ok'):
             raise ValueError(result.get('error_message') or '3D 定位失败')
@@ -429,17 +468,20 @@ def dual_group_position(result, recipe, *, detection_only=False):
             if not measured.get('success') or [p.get('name') for p in measured.get('points', [])] != names:
                 raise ValueError('铆钉测量点与所选料架不一致')
         layers = config.get('rack_layers', getattr(recipe, 'layer_count', 3 if 'B' in groups else 2))
-        if layers not in (2, 3, 4):
+        if layers not in (2, 3, 4, 5):
             layers = 3 if 'B' in groups else 2
+        group_specs = (('A', '', 1), ('B', '2', 2), ('C', '3', 3), ('D', '4', 4))
+        active_specs = group_specs[:max(1, layers - 1)]
         values = {}
-        if layers == 4 and len([n for n in ('A', 'B', 'C') if groups.get(n)]) < 2:
-            raise ValueError('四层料架至少需要两组有效机器人补偿')
-        for name, suffix in (('A', ''), ('B', '2'), ('C', '3'))[:3 if layers == 4 else 2]:
+        z_compensations = [0.0, 0.0, 0.0, 0.0, 0.0]
+        written_groups = []
+        if layers in (4, 5) and len([n for n, _, _ in active_specs if groups.get(n)]) < 2:
+            raise ValueError(f'{"四" if layers == 4 else "五"}层料架至少需要两组有效机器人补偿')
+        for name, suffix, z_index in active_specs:
             group = (result.get('robot_groups') or {}).get(name)
-            if layers == 4 and not group and (detection_only or name == 'C'):
-                continue
-            if name == 'B' and layers == 2:
-                values.update({f'compensation_{axis}2': 0.0 for axis in 'xyz'})
+            if layers in (4, 5) and not group:
+                if name in ('A', 'B'):
+                    values.update({f'compensation_{axis}{suffix}': 0.0 for axis in 'xyz'})
                 continue
             if not group:
                 raise ValueError(f'缺少{name}组机器人补偿，请保存双组标准及手眼标定')
@@ -454,9 +496,16 @@ def dual_group_position(result, recipe, *, detection_only=False):
             rz = float(group['rotation_deg']['rz'])
             if not math.isfinite(rz):
                 raise ValueError(f'{name}组 Rz 数值无效')
+            z_compensations[z_index] = values[f'compensation_z{suffix}']
+            written_groups.append(name)
+        if layers == 2:
+            values.update({f'compensation_{axis}2': 0.0 for axis in 'xyz'})
+        group_label = '+'.join(name for name, _, _ in active_specs)
+        plc_label = '+'.join(written_groups) if written_groups else 'NONE'
         return {'result_id': result.get('result_id'), 'is_success': True,
-                'error_message': '', 'compensation_group': 'A+B+C' if layers == 4 else 'A+B',
-                'plc_groups': 'A+B', 'plc_omitted_groups': ['C'] if layers == 4 else [], **values}
+                'error_message': '', 'compensation_group': group_label,
+                'plc_groups': plc_label, 'plc_written_groups': written_groups,
+                'plc_omitted_groups': [], 'z_compensations': z_compensations, **values}
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         return {'result_id': result.get('result_id'), 'is_success': False,
                 'error_message': str(exc), 'compensation_group': 'A+B'}

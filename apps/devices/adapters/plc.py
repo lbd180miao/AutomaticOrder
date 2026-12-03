@@ -16,6 +16,7 @@ from apps.devices.plc_db100 import (
     decode_value,
     encode_value,
     format_db_address,
+    get_active_profile,
 )
 
 from .base import BaseDeviceAdapter
@@ -27,8 +28,9 @@ class Snap7Transport:
         self.rack = int(rack)
         self.slot = int(slot)
         self.tcp_port = int(tcp_port)
-        self.heartbeat_db = DEFAULT_OUTER_PROFILE.db_number if heartbeat_db is None else int(heartbeat_db)
-        default_hb = DEFAULT_OUTER_PROFILE.points_by_name['heartbeat'].offset
+        active_profile = get_active_profile()
+        self.heartbeat_db = active_profile.db_number if heartbeat_db is None else int(heartbeat_db)
+        default_hb = active_profile.points_by_name['heartbeat'].offset
         self.heartbeat_offset = default_hb if heartbeat_offset is None else int(heartbeat_offset)
         self.client = None
         self.connected = False
@@ -111,7 +113,7 @@ class MemoryPLCTransport:
     """In-memory Siemens DB transport for deterministic integration tests."""
 
     def __init__(self, size=None):
-        self.buffer = bytearray(DEFAULT_OUTER_PROFILE.db_size if size is None else size)
+        self.buffer = bytearray(get_active_profile().db_size if size is None else size)
         self.connected = False
 
     def _ensure_capacity(self, needed):
@@ -154,24 +156,31 @@ class PLCAdapter(BaseDeviceAdapter):
         tcp_port=102,
         heartbeat_interval=1,
         db_profile: DBMappingProfile | None = None,
-        on_output_written=None,
         audit_heartbeat=False,
     ):
-        self.db_profile = db_profile or DEFAULT_OUTER_PROFILE
-        self._on_output_written = on_output_written
+        self._explicit_db_profile = db_profile
         self.audit_heartbeat = audit_heartbeat
-        hb_point = self.db_profile.points_by_name.get('heartbeat')
+        active_profile = self.db_profile
+        hb_point = active_profile.points_by_name.get('heartbeat')
         self.transport = transport or Snap7Transport(
             address,
             rack,
             slot,
             tcp_port,
-            heartbeat_db=self.db_profile.db_number,
+            heartbeat_db=active_profile.db_number,
             heartbeat_offset=hb_point.offset if hb_point else 70,
         )
         self.heartbeat_interval = 0.5  # Fixed half-period, including legacy DB settings.
         self._scan_complete = None
         self.last_decode_warnings: dict[str, str] = {}
+
+    @property
+    def db_profile(self) -> DBMappingProfile:
+        return self._explicit_db_profile or get_active_profile()
+
+    @db_profile.setter
+    def db_profile(self, value: DBMappingProfile | None) -> None:
+        self._explicit_db_profile = value
 
     @property
     def db_number(self) -> int:
@@ -244,11 +253,6 @@ class PLCAdapter(BaseDeviceAdapter):
                     interval=self.heartbeat_interval,
                     short_address=f'{point.offset}.{point.bit}',
                 )
-        if callable(self._on_output_written):
-            try:
-                self._on_output_written(name, decode_value(point, data))
-            except Exception:
-                pass
 
     def _check_output_overlap(self, point):
         if point.direction != 'OUT':
@@ -398,6 +402,9 @@ class PLCAdapter(BaseDeviceAdapter):
             return False
         db_number = self.db_profile.db_number
         point = points['heartbeat']
+        if self._explicit_db_profile is None and hasattr(self.transport, 'heartbeat_db'):
+            self.transport.heartbeat_db = db_number
+            self.transport.heartbeat_offset = point.offset
         address = f'DB{db_number}.DBX{point.offset}.{point.bit}'
         short_address = f'{point.offset}.{point.bit}'
         self._check_output_overlap(point)
@@ -447,11 +454,6 @@ class PLCAdapter(BaseDeviceAdapter):
             event('plc', '每 0.5 秒心跳翻转', '向 PLC 写入在线心跳', '写调用完成',
                   event_code='plc.output_written', point='heartbeat', value=val,
                   db=db_number, offset=point.offset, bit=point.bit, address=address)
-        if callable(self._on_output_written):
-            try:
-                self._on_output_written('heartbeat', val)
-            except Exception:
-                pass
         return val
 
     @contextmanager
@@ -505,17 +507,19 @@ class PLCAdapter(BaseDeviceAdapter):
         """
         raise NotImplementedError
 
-    def send_rack_offsets(self, payload: dict) -> dict:
-        """下发 XYZ；第二组整体缺省时写零，部分缺失时拒绝写入。"""
-        from apps.devices.plc_db100 import position_values
-        values = position_values(payload)
-        for axis, value in values.items():
-            self.write_point(f'layer_delta_{axis}', value)
-        for axis, value in values.items():
-            if self.read_point(f'layer_delta_{axis}') != value:
-                raise ValueError(f'{axis} 写后回读不一致')
-        return {'success': True, 'echo': payload,
-                'sent': {f'layer_delta_{axis}': value for axis, value in values.items()}}
+    def send_rack_offsets(self, payload: dict, *, rack_slot: int | None = None) -> dict:
+        """下发指定料架层高视觉补偿 Z[0..4]；Z[0] 固定为 0，未计算的层默认写 0。"""
+        from apps.devices.plc_db100 import normalize_rack_slot, position_z_values
+        slot = normalize_rack_slot(
+            rack_slot if rack_slot is not None else (payload.get('rack_slot', 1) if isinstance(payload, dict) else 1)
+        )
+        values = position_z_values(payload, rack_slot=slot)
+        for name, value in values.items():
+            self.write_point(name, value)
+        for name, value in values.items():
+            if self.read_point(name) != value:
+                raise ValueError(f'{name} 写后回读不一致')
+        return {'success': True, 'rack_slot': slot, 'echo': payload, 'sent': values}
 
     def send_offsets(self, product_code, side, x, y, z):
         """已废弃，请改用 send_rack_offsets()。保留以兼容旧代码。"""

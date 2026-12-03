@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}设备设置 - AutomaticBoxing{% endblock %}
 {% block page_class %}device-overview{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261130-plc-sim">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261202">{% endblock %}
 {% block content %}
 {% csrf_token %}
 <p><a href="{% url 'devices:status' %}">← 返回设备页面</a></p>
@@ -17,9 +17,9 @@
   <p>设置软件连接的相机地址，不修改相机硬件 IP。保存后请退出并重新启动软件，使连接与在线检测使用新地址。</p>
   <form method="post" action="{% url 'devices:settings' %}" style="display:flex;flex-wrap:wrap;align-items:end;gap:20px">
     {% csrf_token %}
-    <label for="rvc-ip">3D 相机 IP<br><input id="rvc-ip" name="rvc_ip" value="{{ camera_values.rvc_ip }}" placeholder="192.168.192.220" required maxlength="15" inputmode="decimal" style="padding:10px;margin-top:8px"></label>
-    <label for="hik-ip">2D 相机 IP<br><input id="hik-ip" name="hik_ip" value="{{ camera_values.hik_ip }}" placeholder="192.168.192.221" required maxlength="15" inputmode="decimal" style="padding:10px;margin-top:8px"></label>
-    <button type="submit" class="plc-sim-btn-primary">保存相机 IP</button>
+    <label for="rvc-ip">3D 相机 IP<br><input id="rvc-ip" name="rvc_ip" value="{{ camera_values.rvc_ip }}" placeholder="{{ camera_defaults.rvc_ip }}" required maxlength="15" inputmode="decimal" style="padding:10px;margin-top:8px"></label>
+    <label for="hik-ip">2D 相机 IP<br><input id="hik-ip" name="hik_ip" value="{{ camera_values.hik_ip }}" placeholder="{{ camera_defaults.hik_ip }}" required maxlength="15" inputmode="decimal" style="padding:10px;margin-top:8px"></label>
+    <button type="submit">保存相机 IP</button>
   </form>
   {% if camera_error %}<p role="alert" style="color:#b91c1c">{{ camera_error }}</p>{% endif %}
   {% if camera_saved %}<p role="status">相机 IP 已保存，请退出并重新启动软件后生效。</p>{% endif %}
@@ -31,6 +31,10 @@
   <div><h2 id="hand-eye-title">手眼标定 &amp; 坐标配置</h2><p>管理相机与机器人之间的坐标转换。</p></div>
   <a class="detail-label" href="{% url 'vision:hand_eye_page' %}">进入管理<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
 </section>
+<section class="mapping-library mapping-heading" id="plc-points-section" aria-labelledby="plc-points-title">
+  <div><h2 id="plc-points-title">PLC 点位设置</h2><p>管理 DB2点位 与 DB2点位副本 的 DB 块编号及点位偏移地址。当前监听：<strong>{{ plc_mapping.active_slot_label }} · DB{{ plc_mapping.db_number }} · {{ plc_mapping.db_size }} 字节</strong>。</p></div>
+  <a class="detail-label" href="{% url 'devices:plc_points' %}">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
+</section>
 <section class="mapping-library mapping-heading" aria-labelledby="plc-mapping-title">
   <div><h2 id="plc-mapping-title">PLC映射库</h2><p>管理料框类型与 PLC 写入值的对应关系。</p></div>
   <a class="detail-label" href="{% url 'devices:plc_mapping_library' %}">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
@@ -39,28 +43,7 @@
   <div><h2 id="device-alarm-title">报警记录</h2><p>查看设备异常报警，支持按日期查询记录和查看详情。</p></div>
   <a class="detail-label" href="{% url 'devices:alarm_records' %}">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
 </section>
-<section class="mapping-library mapping-heading plc-sim-clickable-card" id="plc-manual-sim-card" aria-labelledby="plc-manual-sim-title">
-  <div>
-    <div class="plc-sim-card-title">
-      <h2 id="plc-manual-sim-title">PLC手动模拟</h2>
-      <span id="plc-sim-mode-badge" class="plc-sim-badge" data-active="{% if manual_simulation %}true{% else %}false{% endif %}" data-mode="{% if real_plc_auto %}real_plc_auto{% elif manual_simulation %}manual_simulation{% else %}auto{% endif %}">{% if real_plc_auto %}真实PLC调试中{% elif manual_simulation %}手动模拟中{% else %}自动模式{% endif %}</span>
-    </div>
-    <p>手动修改 DB 配置表并翻转布尔触发位，暂停真实 PLC 自动模式以调试本机业务流程。</p>
-  </div>
-  <a class="detail-label" id="plc-manual-sim-entry" href="{% url 'devices:plc_simulation' %}"><span id="plc-manual-sim-entry-label">{% if manual_simulation %}进入调试台{% else %}进入模拟{% endif %}</span><img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
-</section>
-<dialog id="plc-sim-confirm-dialog" class="plc-sim-dialog" aria-labelledby="plc-sim-confirm-title">
-  <div class="plc-sim-dialog-box">
-    <h3 id="plc-sim-confirm-title">切换至 PLC 手动模拟模式</h3>
-    <p class="plc-sim-dialog-question">是否进行手动模拟PLC模式，停止自动模式？</p>
-    <p class="plc-sim-dialog-note">确认后将停止真实 PLC 自动监听，切换为本机内存模拟 DB 配置表；您可以在调试页面直接修改条码、点击按钮翻转布尔值驱动业务流程，调试结束后可随时恢复自动模式。</p>
-    <p id="plc-sim-dialog-error" class="plc-sim-dialog-error" role="alert"></p>
-    <div class="plc-sim-dialog-actions">
-      <button type="button" id="plc-sim-cancel-btn" class="plc-sim-btn-secondary">取消</button>
-      <button type="button" id="plc-sim-confirm-btn" class="plc-sim-btn-primary">确认进入手动模拟</button>
-    </div>
-  </div>
-</dialog>
+{{ plc_mapping|json_script:"plc-mapping-data" }}
 <script>
 (function () {
   const healthGrid = document.getElementById('device-health-grid');
@@ -88,11 +71,11 @@
           ${index === 0 ? `<section class="plc-listener-records"><div class="plc-listener-heading"><h3>PLC 监听记录</h3><button type="button" id="plc-debug-toggle" class="plc-debug-toggle" aria-pressed="false" disabled>调试监听：读取中</button></div><p id="plc-debug-note" role="status">正常 PLC 逻辑</p>
           <p class="plc-log-state"></p>
           <div id="plc-input-status"></div>
-          <p class="device-note">十项监听：三路条码、五路触发信号（含 68.4 2D 泡棉触发）与两路料箱工作状态位（68.7/69.0）。料箱 1/2 工作中只要为 true 即执行对应料箱流程与步骤；扫码完成 22.0 上升沿读取产品条码并绑定到当前工作料框，封箱触发上传对应料框。触发输入由 PLC 自行复位。</p>
-          <p class="device-note">回写两组 XYZ：72/76/80/84/88/92，料架种类1/2：98/100，以及泡棉检测结果：96.1。两个料架共用 XYZ；泡棉由 68.4 上升沿触发，按配方检测时间（默认 5 秒）录制后检测。</p>
+          <p class="device-note">十一项监听：三路条码（142/166/188）、六路触发信号（扫码完成 164.0、3D定位触发1 210.3、3D定位触发2 211.1、2D泡棉触发 210.4、封箱触发1/2 210.5/210.6）与两路料箱工作状态位（210.7/211.0）。触发输入由 PLC 自行复位。</p>
+          <p class="device-note">回写层高视觉补偿 Z_1[0..4]（212～228）与 Z_2[0..4]（232～248，Z[0] 固定为 0，未计算层默认写 0，本机完整保留并展示 XYZ 偏差）、料架种类1/2（98/100）以及泡棉检测结果（96.1）。泡棉由 210.4 上升沿触发，按配方检测时间（默认 5 秒）录制后检测。</p>
           <h4>最近记录</h4><div id="plc-log-rows">正在加载…</div>
           <details class="plc-diagnostics"><summary>诊断详情</summary>
-          <p>DB2 · 记录保留 48 小时。触发位（扫码完成 22.0、3D 68.3、2D 68.4、封箱 68.5/68.6）启动或重连先读取基线，仅实际 False→True（0→1）触发；料箱 1/2 工作中（68.7/69.0）为状态位，只要为 true 即执行对应料箱的绑定与 3D/2D 配方选择，无需每次复位再触发，两路同时为 true 时报冲突。扫码完成 22.0 上升沿读取并锁定 0.0 的 String[20] 产品条码（允许同码重扫）；空码/NoRead 扫码需重新触发；两路料框码按有效值变化查询 MES。</p>
+          <p>DB2 · 记录保留 48 小时。3D 定位触发1（210.3）与 3D 定位触发2（211.1）读到 True 即分别触发料架 1 / 料架 2 进行 3D 拍照并记录精确触发时刻；扫码完成（164.0）、2D 泡棉（210.4）、封箱（210.5/210.6）仅实际 False→True（0→1）触发；料箱 1/2 工作中（210.7/211.0）为状态位，只要为 true 即执行对应料箱绑定。扫码完成 164.0 上升沿读取并锁定 142.0 的 String[20] 产品条码（允许同码重扫）；空码/NoRead 扫码需重新触发；两路料框码按有效值变化查询 MES。</p>
           <pre id="plc-connection-logs"></pre></details></section>` : ''}
           ${index === 3 ? '<p class="device-note"><a href="{% url 'mes:communication' %}?configure=1">修改通信配置</a></p>' : ''}
           ${index === 2 ? '<p class="device-note">2D 相机在线仅表示设备可发现，不代表采集已验证。</p>' : ''}
@@ -131,99 +114,8 @@
   let debugEnabled = false;
   let debugChanging = false;
   let debugRevision = 0;
-  let manualSimulationEnabled = {{ manual_simulation|yesno:"true,false" }};
-  let realPlcAutoEnabled = {{ real_plc_auto|yesno:"true,false" }};
-  const simBadge = document.getElementById('plc-sim-mode-badge');
-  const simEntry = document.getElementById('plc-manual-sim-entry');
-  const simEntryLabel = document.getElementById('plc-manual-sim-entry-label');
-  const simDialog = document.getElementById('plc-sim-confirm-dialog');
-  const simConfirmBtn = document.getElementById('plc-sim-confirm-btn');
-  const simCancelBtn = document.getElementById('plc-sim-cancel-btn');
-  const simDialogError = document.getElementById('plc-sim-dialog-error');
-  function syncManualSimUI(active, realPlcAuto) {
-    manualSimulationEnabled = !!active;
-    if (typeof realPlcAuto === 'boolean') realPlcAutoEnabled = realPlcAuto;
-    if (simBadge) {
-      simBadge.dataset.active = String(manualSimulationEnabled);
-      simBadge.dataset.mode = realPlcAutoEnabled ? 'real_plc_auto' : (manualSimulationEnabled ? 'manual_simulation' : 'auto');
-      simBadge.textContent = realPlcAutoEnabled ? '真实PLC调试中' : (manualSimulationEnabled ? '手动模拟中' : '自动模式');
-    }
-    if (simEntryLabel) {
-      simEntryLabel.textContent = manualSimulationEnabled ? '进入调试台' : '进入模拟';
-    }
-  }
-  function openSimDialog() {
-    if (!simDialog) return;
-    simDialogError.textContent = '';
-    simConfirmBtn.disabled = false;
-    simCancelBtn.disabled = false;
-    simConfirmBtn.textContent = '确认进入手动模拟';
-    if (typeof simDialog.showModal === 'function') {
-      if (!simDialog.open) simDialog.showModal();
-    } else {
-      simDialog.setAttribute('open', 'open');
-    }
-  }
-  function closeSimDialog() {
-    if (!simDialog) return;
-    if (typeof simDialog.close === 'function') {
-      if (simDialog.open) simDialog.close();
-    } else {
-      simDialog.removeAttribute('open');
-    }
-  }
-  if (simEntry) {
-    simEntry.addEventListener('click', event => {
-      if (manualSimulationEnabled) return;
-      event.preventDefault();
-      openSimDialog();
-    });
-  }
-  const simCard = document.getElementById('plc-manual-sim-card');
-  if (simCard && simEntry) {
-    simCard.addEventListener('click', event => {
-      if (event.target.closest('a, button')) return;
-      simEntry.click();
-    });
-  }
-  if (simCancelBtn) {
-    simCancelBtn.addEventListener('click', closeSimDialog);
-  }
-  if (simDialog) {
-    simDialog.addEventListener('click', event => {
-      if (event.target === simDialog) closeSimDialog();
-    });
-  }
-  if (simConfirmBtn) {
-    simConfirmBtn.addEventListener('click', async () => {
-      simDialogError.textContent = '';
-      simConfirmBtn.disabled = true;
-      simCancelBtn.disabled = true;
-      simConfirmBtn.textContent = '正在切换…';
-      try {
-        const response = await fetch('{% url "devices:api_plc_simulation" %}', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
-          },
-          body: JSON.stringify({action: 'enable'})
-        });
-        const data = await response.json();
-        if (!response.ok || !data.success) {
-          throw new Error(data.error || '切换手动模拟模式失败');
-        }
-        syncManualSimUI(true, Boolean(data.real_plc_auto));
-        closeSimDialog();
-        window.location.href = simEntry.href;
-      } catch (error) {
-        simDialogError.textContent = error.message || '切换失败，请重试';
-        simConfirmBtn.disabled = false;
-        simCancelBtn.disabled = false;
-        simConfirmBtn.textContent = '确认进入手动模拟';
-      }
-    });
-  }
+  const currentPlcMapping = JSON.parse(document.getElementById('plc-mapping-data').textContent);
+
   function updateDebugButton(state) {
     if (debugChanging) return;
     debugEnabled = !!state.enabled;
@@ -232,7 +124,9 @@
     button.disabled = true;
     button.setAttribute('aria-pressed', String(debugEnabled));
     button.textContent = '双料框 · 上升沿模式';
-    document.getElementById('plc-debug-note').textContent = '扫码完成 22.0：False→True 时读取新条码，同码也算新扫码；持续 True 不重复触发。';
+    const scanPt = (currentPlcMapping.points || []).find(pt => pt.name === 'scan_complete');
+    const scanAddr = scanPt ? scanPt.offset_text : '164.0';
+    document.getElementById('plc-debug-note').textContent = `扫码完成 ${scanAddr}：False→True 时读取新条码，同码也算新扫码；持续 True 不重复触发。`;
   }
   healthGrid.addEventListener('click', async event => {
     const button = event.target.closest('#plc-debug-toggle');
@@ -258,39 +152,19 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '查询失败');
       if (revision === debugRevision && data.debug) updateDebugButton(data.debug);
-      if (typeof data.manual_simulation === 'boolean') syncManualSimUI(data.manual_simulation, Boolean(data.real_plc_auto));
       const names = {'2d':'2D', '3d':'3D', mes:'MES', rack:'料框码', connection:'连接', plc:'PLC'};
       const waiting = data.auto_start ? '正在启动自动监听' : '外部电脑手动模式';
       const sample = data.inputs || {};
       const warnings = sample.warnings || {};
       const hasWarnings = Object.keys(warnings).length > 0;
-      const simRange = data.sim_input_range || 'DB2.DBB102～171';
       let stateText = waiting;
-      if (data.real_plc_auto) {
-        stateText = sample.error
-          ? `真实 PLC 调试读取异常（${simRange}）· 正在重连`
-          : (hasWarnings
-            ? `真实 PLC 调试读取运行中（${simRange}，部分条码格式异常已忽略）`
-            : `真实 PLC 调试读取运行中（监听 ${simRange}，与外边 DB2.DBB0～69 隔离）`);
-      } else if (data.manual_simulation) {
-        stateText = '手动模拟模式运行中（已停止真实 PLC 自动模式）';
-      } else if (data.running) {
+      if (data.running) {
         stateText = sample.error ? '连接异常 · 正在重连' : (hasWarnings ? '监听中（部分条码格式异常已忽略）' : '监听中');
       }
       document.querySelector('.plc-log-state').textContent = stateText;
-      const inputs = [
-        ['product_barcode', '当前产品条码', 'DB2.DBB0 · String[20]'],
-        ['scan_complete', '扫码完成', 'DB2.DBX22.0 · Bool'],
-        ['rack_barcode', '料框码 1', 'DB2.DBB24 · String[20]'],
-        ['rack_barcode_2', '料框码 2', 'DB2.DBB46 · String[20]'],
-        ['position_trigger', '3D定位触发', 'DB2.DBX68.3 · Bool'],
-        ['foam_trigger', '2D泡棉触发', 'DB2.DBX68.4 · Bool'],
-        ['boxing_trigger', 'MES封箱上传触发 1', 'DB2.DBX68.5 · Bool'],
-        ['boxing_trigger_2', 'MES封箱上传触发 2', 'DB2.DBX68.6 · Bool'],
-        ['rack_working', '料箱 1 工作中', 'DB2.DBX68.7 · Bool'],
-        ['rack_working_2', '料箱 2 工作中', 'DB2.DBX69.0 · Bool']
-      ];
-      const liveAddresses = data.point_addresses || {};
+      const inputs = (currentPlcMapping.points || [])
+        .filter(pt => pt.direction === 'IN')
+        .map(pt => [pt.name, pt.description, `${pt.address} · ${pt.data_type}`]);
       const panel = document.getElementById('plc-input-status');
       panel.replaceChildren();
       const stale = !sample.checked_at || Date.now() - Date.parse(sample.checked_at) > 15000;
@@ -303,7 +177,7 @@
           : stale ? '正在连接，等待读取' : warnMsg ? '格式异常（已忽略）'
           : value == null ? '等待读取'
           : typeof value === 'boolean' ? (value ? 'TRUE · 高电平' : 'FALSE · 等待上升沿') : '已读到：' + (value || '空');
-        [title, liveAddresses[key] || address, state].forEach(text => { const cell = document.createElement('span'); cell.textContent = text; row.appendChild(cell); });
+        [title, address, state].forEach(text => { const cell = document.createElement('span'); cell.textContent = text; row.appendChild(cell); });
         panel.appendChild(row);
       });
       output.replaceChildren();

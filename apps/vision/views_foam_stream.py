@@ -20,21 +20,25 @@ def owner(request):
 @require_GET
 def configuration(request):
     from .models import RackLocationRecipe
+    from .recipe_paths import effective_video_2d_dir_raw, get_global_video_2d_dir_raw
     default_error = ''
     try:
         selection = current_selection()
     except ValueError as exc:
         selection = {'recipe_id': None, 'recipe_name': '未选择有效默认配方', 'foam_color': None,
-                     'foam_duration_seconds': None, 'video_2d_dir': None}
+                     'foam_duration_seconds': None, 'video_2d_dir': get_global_video_2d_dir_raw()}
         default_error = str(exc)
     path = videos.profile_path(selection.get('foam_algorithm', 'rack_2_3'))
     profile = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
+    recipe_rows = list(RackLocationRecipe.objects.filter(enabled=True).order_by('recipe_name').values(
+        'id', 'recipe_name', 'foam_algorithm', 'foam_color', 'foam_duration_seconds', 'video_2d_dir'))
+    for row in recipe_rows:
+        row['video_2d_dir'] = effective_video_2d_dir_raw(row)
     return JsonResponse({'success':True,'ready':profile is not None,
         'profile_name': selection['recipe_name'],
         'scope': '手动调试使用顶部所选配方；自动运行使用配方管理页的默认视觉配方。',
         'default_error': default_error,
-        'recipes': list(RackLocationRecipe.objects.filter(enabled=True).order_by('recipe_name').values(
-            'id', 'recipe_name', 'foam_algorithm', 'foam_color', 'foam_duration_seconds', 'video_2d_dir')),
+        'recipes': recipe_rows,
         **selection,
         'max_upload_mb':256,
         'plc_enabled':False,

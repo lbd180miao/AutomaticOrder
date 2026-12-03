@@ -47,9 +47,13 @@ class _RecordingEncoder:
             raise RuntimeError('2D 录像编码/磁盘速度不足，256 MiB 缓冲已满；本次录像无效')
         self.high_water = max(self.high_water, self.frames.qsize())
 
-    def finish(self):
+    def finish(self, timeout=30.0):
         self.done.set()
-        self.thread.join()
+        self.thread.join(timeout=timeout)
+        if self.thread.is_alive():
+            self.cancelled.set()
+            self.thread.join(timeout=2.0)
+            raise RuntimeError('2D 录像编码线程收尾超时，已中止本次录像')
         if self.error is not None:
             raise self.error
 
@@ -135,7 +139,11 @@ def record_and_analyze(runtime, adapter, generation):
     target_dir = recording_directory(selection.get('video_2d_dir'))
     path = target_dir / ('foam_trigger_' + timezone.localtime().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex + '.avi')
     raw_path = path.with_suffix('.recording.avi')
-    metadata = {'trigger': 'manual' if runtime.recording_source == '手动录制按钮' else 'DB2.DBX68.4', 'triggered_at': timezone.now().isoformat(),
+    from apps.devices.plc_db100 import format_db_address, get_active_profile
+    _active_plc = get_active_profile()
+    _foam_pt = _active_plc.points_by_name['foam_trigger']
+    _foam_addr = format_db_address(_foam_pt.data_type, _foam_pt.offset, _foam_pt.bit, db_number=_active_plc.db_number)
+    metadata = {'trigger': 'manual' if runtime.recording_source == '手动录制按钮' else _foam_addr, 'triggered_at': timezone.now().isoformat(),
                 'selection': selection, 'duration_seconds': duration, 'video_dir': str(target_dir),
                 'timestamps': [], 'status': 'recording'}
     writer = capture = encoder = None
@@ -202,10 +210,17 @@ def record_and_analyze(runtime, adapter, generation):
                 raise RuntimeError('本次 2D 分析已取消')
             runtime.trigger_phase = 'analyzing'
         detector = FoamStreamInspector(profile_path(selection.get('foam_algorithm', 'rack_2_3')), foam_color=selection['foam_color'], foam_algorithm=selection.get('foam_algorithm', 'rack_2_3'))
-        from .algorithms.foam_stream import FourLayerWindowDecision
-        window = FourLayerWindowDecision() if selection.get('foam_algorithm') == 'rack_4' else None
-        result = preview = None
-        fallen = None
+        from .algorithms.foam_stream import RecordingWindowDecision
+        confirm_frames = getattr(getattr(detector, 'temporal', None), 'confirm_frames', 3)
+        if isinstance(confirm_frames, int) and len(metadata['timestamps']) < confirm_frames:
+            warning = (
+                f'本次 {duration} 秒录像仅采集到 {len(metadata["timestamps"])} 帧，'
+                f'少于多帧确认所需的 {confirm_frames} 帧，建议适当延长检测时间或检查 2D 相机帧率'
+            )
+            metadata['low_frame_warning'] = warning
+            logger.warning('2D recording %s low frame count: %s', path.name, warning)
+        window = RecordingWindowDecision()
+        result = None
         for index, timestamp in enumerate(metadata['timestamps']):
             if runtime.halt.is_set() or generation != runtime.generation:
                 raise RuntimeError('本次 2D 分析已取消')
@@ -214,19 +229,14 @@ def record_and_analyze(runtime, adapter, generation):
                 raise RuntimeError('本次 2D 录像解码不完整')
             result = detector.process(frame, timestamp=timestamp, frame_id=index)
             result.update(selection)
-            preview = encode_preview(frame, result)
-            if window is not None:
-                window.update(result, preview)
-            if result['state'] == 'FALLEN':
-                fallen = (dict(result), preview)
+            window.update(dict(result), frame)
         if result is None:
             raise RuntimeError('本次 2D 录像没有有效帧')
-        if window is not None:
-            result, preview = window.finish()
+        result, evidence_frame = window.finish()
+        preview = encode_preview(evidence_frame, result)
+        fallen = result['state'] == 'FALLEN'
         # A confirmed fall anywhere in this recording must not be hidden by recovery.
         if fallen:
-            if window is None:
-                result, preview = fallen
             from .foam_ng_log import record
             record(path.stem, result)
         metadata.update(status='complete', result=result)

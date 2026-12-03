@@ -64,7 +64,7 @@
         : inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
       cell.title = isBarcode && !inputs.fresh ? '最近一次条码记录；PLC 数据未实时更新' : '';
       const isWorking = cell.dataset.point.startsWith('rack_working');
-      const isTrigger = ['scan_complete', 'position_trigger', 'boxing_trigger', 'boxing_trigger_2'].includes(cell.dataset.point);
+      const isTrigger = ['scan_complete', 'position_trigger', 'position_trigger_2', 'boxing_trigger', 'boxing_trigger_2'].includes(cell.dataset.point);
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';
       const inactive = value === false || value === 0 || value === '0' || value === 'False' || value === 'false';
       cell.textContent = value == null || value === '' ? '—'

@@ -447,8 +447,8 @@ class FoamStreamInspector:
                 'foam_area_ratio': round(float(area),4)}
 
 
-class FourLayerWindowDecision:
-    """Keep confirmed evidence while a four-layer rack leaves the camera view.
+class RecordingWindowDecision:
+    """Keep confirmed evidence while a rack passes through the camera view.
 
     This is a recording verdict, never a replacement for the current frame's
     visibility. Any confirmed NG wins, including after a normal observation.
@@ -470,7 +470,7 @@ class FourLayerWindowDecision:
             self.normal = (result, preview)
             self.pending_ng = None
         elif any(side.get('observation') == FALLEN for side in result.get('sides', {}).values()):
-            # Do not let an earlier OK hide a later unresolved missing sheet.
+            # Do not let an earlier OK hide a later unresolved missing/collapsed sheet.
             self.pending_ng = (result, preview)
 
     def finish(self):
@@ -483,6 +483,9 @@ class FourLayerWindowDecision:
                             'evidence_frame_id': result.get('frame_id'),
                             'policy': 'confirmed_ng_then_unresolved_ng_then_confirmed_normal'}
         return result, preview
+
+
+FourLayerWindowDecision = RecordingWindowDecision
 
 
 def frame_observation(result):

@@ -498,23 +498,24 @@ def pointcloud_to_preview(pointcloud):
     绘制的 ROI 像素坐标可直接用于裁剪点云（pixel (x,y) ↔ pointcloud[y, x]）。
     无效 / 缺失点（NaN、inf 或 Z≈0）以暗色填充，不参与归一化。
     """
-    cloud = np.asarray(pointcloud, dtype=np.float64)
-    if cloud.ndim != 3 or cloud.shape[2] != 3:
+    arr = np.asarray(pointcloud)
+    if arr.ndim != 3 or arr.shape[2] != 3:
         raise ValueError('organized pointcloud 必须是 H x W x 3')
 
-    z = cloud[:, :, 2]
-    valid = np.isfinite(z) & (np.abs(z) > 1e-9)
+    z = np.asarray(arr[:, :, 2], dtype=np.float32)
+    valid = np.isfinite(z) & (np.abs(z) > 1e-6)
     if not valid.any():
-        return np.zeros((cloud.shape[0], cloud.shape[1], 3), dtype=np.uint8)
+        return np.zeros((arr.shape[0], arr.shape[1], 3), dtype=np.uint8)
 
     z_valid = z[valid]
     z_min, z_max = float(z_valid.min()), float(z_valid.max())
-    norm = np.zeros_like(z, dtype=np.float32)
+    norm = np.zeros(z.shape, dtype=np.uint8)
     if z_max - z_min > 1e-6:
-        norm[valid] = (z[valid] - z_min) / (z_max - z_min) * 255.0
+        scale = np.float32(255.0 / (z_max - z_min))
+        norm[valid] = np.clip((z_valid - np.float32(z_min)) * scale, 0.0, 255.0).astype(np.uint8)
     else:
-        norm[valid] = 128.0
-    color = cv2.applyColorMap(norm.astype(np.uint8), cv2.COLORMAP_JET)
+        norm[valid] = 128
+    color = cv2.applyColorMap(norm, cv2.COLORMAP_JET)
     color[~valid] = (40, 40, 40)
     return color
 

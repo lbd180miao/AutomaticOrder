@@ -64,20 +64,32 @@
 
   function display(data) {
     status.dataset.error = String(Boolean(data.error));
+    const slot = data.rack_slot || 1;
+    const triggerAddr = data.trigger_address || (slot === 2 ? 'DB2.DBX211.1' : 'DB2.DBX210.3');
     const phase = data.phase === 'ARMING' ? '等待触发复位' : data.phase === 'WAIT_TRIGGER' ? '等待PLC触发'
       : data.phase === 'WAIT_ACK' ? '结果已覆盖写入，等待触发信号复位'
       : data.phase === 'WRITE_PENDING' ? '等待重试PLC回写' : data.phase;
-    status.textContent = `${data.message}\n状态：${phase} · DB2.DBX68.3=${data.trigger ? 1 : 0}`
+    const zKeys = [0, 1, 2, 3, 4].map(i => `layer_delta_z${slot}_${i}`);
+    const zText = data.z_values
+      ? `\n最近回写（料架${slot}）：` + zKeys.map((k, i) => `Z_${slot}[${i}]=${Number(data.z_values[k] ?? 0).toFixed(3)}`).join('，')
+      : '';
+    const localText = data.values
+      ? `\n本机 XYZ：A(${data.values.x}, ${data.values.y}, ${data.values.z})；B(${data.values.x2}, ${data.values.y2}, ${data.values.z2})`
+      : '';
+    status.textContent = `${data.message}\n状态：${phase} · ${triggerAddr}=${data.trigger ? 1 : 0}`
       + ` · 本次采集=${data.capture_done ? '完成' : '未完成'} · 计算回写=${data.done ? '完成' : '未完成'} · 结果=${data.ok ? 'OK' : data.done ? 'NG' : '未完成'}`
-      + (data.values ? `\n最近回写：X=${data.values.x}，Y=${data.values.y}，Z=${data.values.z}；B组 X=${data.values.x2}，Y=${data.values.y2}，Z=${data.values.z2}` : '')
+      + zText + localText
       + (data.error ? '\n' + data.error : '');
     if (data.count > lastCount) {
       lastCount = data.count;
       const history = $('position-history');
       if (lastCount === 1) history.replaceChildren();
       const row = document.createElement('tr');
-      [data.completed_at, data.count, ...['x', 'y', 'z', 'x2', 'y2', 'z2'].map(axis => data.values ? Number(data.values[axis]).toFixed(3) : '—'),
-        data.ok ? 'OK' : data.error || 'NG'].forEach(value => {
+      const localSummary = data.values
+        ? `A(${Number(data.values.x).toFixed(2)},${Number(data.values.y).toFixed(2)},${Number(data.values.z).toFixed(2)})`
+        : '—';
+      [data.completed_at, data.count, ...zKeys.map(k => data.z_values ? Number(data.z_values[k] ?? 0).toFixed(3) : '—'),
+        localSummary, data.ok ? 'OK' : data.error || 'NG'].forEach(value => {
         const cell = document.createElement('td');
         cell.textContent = value;
         row.appendChild(cell);
@@ -126,12 +138,13 @@
     status.dataset.error = 'false';
     status.textContent = '正在检查PLC通信，验证通过后才启动监听…';
     try {
-      let data = await request('start', {recipe_id: recipe.value, layer_no: layer.value});
+      const rackSlot = Number(recipe.selectedOptions[0]?.dataset.slot || 1);
+      let data = await request('start', {recipe_id: recipe.value, layer_no: layer.value, rack_slot: rackSlot});
       const deadline = Date.now() + 120000;
       while (data.busy && Date.now() < deadline) {
         progress.textContent = '另一路正在操作PLC，等待启动监听…';
         await new Promise(resolve => setTimeout(resolve, 500));
-        data = await request('start', {recipe_id: recipe.value, layer_no: layer.value});
+        data = await request('start', {recipe_id: recipe.value, layer_no: layer.value, rack_slot: rackSlot});
       }
       if (!data.success) throw new Error(data.error);
       token = data.token;

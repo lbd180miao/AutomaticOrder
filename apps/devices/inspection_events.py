@@ -15,16 +15,32 @@ from django.utils import timezone
 from .models import PLCListenerLog
 from .operator_logs import local_message, communication_message, ng_message, compact_repeated_errors
 
-# Low-level INFO PLC point chatter is excluded from the default operator key-log view
-# so real workflow/vision/MES/device events and all WARN/ERROR rows stay visible.
+# Low-level INFO PLC point chatter and internal timing/wrapper rows are excluded
+# from the default operator key-log view so real PLC/MES/vision/device/trigger
+# events and all WARN/ERROR rows stay clearly visible without duplicates.
 LOW_LEVEL_PLC_NOISE = (
-    Q(level='INFO', category='plc')
-    & (
-        Q(event_code__in=('plc.input_changed', 'plc.axis_written', 'plc.write_started'))
-        | Q(event_code='plc.output_written', context__point='heartbeat')
-        | Q(cause='PLC 输入发生变化')
-        | Q(cause='业务流程要求更新输出', action__startswith='写入 layer_delta_')
+    (
+        Q(level='INFO', category='plc')
+        & (
+            Q(event_code__in=('plc.input_changed', 'plc.axis_written', 'plc.write_started'))
+            | Q(event_code='plc.output_written', context__point='heartbeat')
+            | Q(cause='PLC 输入发生变化')
+            | Q(cause='业务流程要求更新输出', action__startswith='写入 layer_delta_')
+        )
     )
+    | Q(
+        level='INFO',
+        event_code__in=(
+            'workflow.accepted',
+            'workflow.completed',
+            'vision.capture_timing',
+            'vision.frame_save_timing',
+            'vision.archive_timing',
+            'vision.worker_exit',
+            'mes.response_raw',
+        ),
+    )
+    | Q(level='INFO', category='3d', event_code='legacy', message__contains='耗时：')
 )
 
 _lock = threading.Lock()
@@ -135,6 +151,8 @@ def log_context(request):
     names = {'2d': '2D 泡棉检测', '3d': '3D 料框定位', 'rack': 'AGV 料框码',
              'mes': 'MES 通信', 'connection': '设备连接', 'plc': 'PLC 读写'}
     limit = page * 100 + 1
+    compact_default = not category and not trace and not query
+    fetch_limit = min(max(limit * 6, 600), 2000) if compact_default else limit
     entries = []
     _, warning = remote_events()
     display_messages = {}
@@ -150,7 +168,7 @@ def log_context(request):
         rows = rows.filter(category=category)
     if query:
         rows = rows.filter(message__icontains=query)
-    for row in rows.order_by(order + 'created_at', order + 'pk')[:limit]:
+    for row in rows.order_by(order + 'created_at', order + 'pk')[:fetch_limit]:
         entry = (row.created_at, row.level, names.get(row.category, row.category), row.message, row.trace_id, row.event_code)
         entries.append(entry)
         display_messages[entry] = local_message(row)
@@ -210,7 +228,7 @@ def log_context(request):
                             args.append(level_filter)
                         direction = 'ASC' if trace else 'DESC'
                         events.extend(dict(row) for row in db.execute(
-                            f'SELECT task_id,direction,kind,data,created FROM communication_events WHERE {where} ORDER BY created {direction},id {direction} LIMIT ?', args + [limit]))
+                            f'SELECT task_id,direction,kind,data,created FROM communication_events WHERE {where} ORDER BY created {direction},id {direction} LIMIT ?', args + [fetch_limit]))
             except sqlite3.Error:
                 warning += ' 本机通信日志暂时忙，下一次刷新自动重试。'
         entries.extend(communication_entries(events))
@@ -218,10 +236,10 @@ def log_context(request):
     def link(number):
         return '?' + urlencode(dict(log_date=day.isoformat(), log_q=query, log_category=category, log_page=number, log_trace=trace, log_level=level_filter))
     today = timezone.localdate()
-    page_entries = [(*entry[:3], display_messages.get(entry, entry[3]), *entry[4:])
-                    for entry in entries[(page-1)*100:page*100]]
-    if not category and not trace and not query:
-        page_entries = compact_repeated_errors(page_entries)
+    rendered = [(*entry[:3], display_messages.get(entry, entry[3]), *entry[4:]) for entry in entries]
+    if compact_default:
+        rendered = compact_repeated_errors(rendered)
+    page_entries = rendered[(page-1)*100:page*100]
     return {
         'entries': page_entries,
         'log_warning': warning,
@@ -229,7 +247,7 @@ def log_context(request):
         'log_q': query, 'log_category': category, 'log_page': page,
         'log_is_live': (not trace) and (day == today) and (page == 1),
         'log_previous': link(page-1) if page > 1 else '',
-        'log_next': link(page+1) if len(entries) > page*100 else '',
+        'log_next': link(page+1) if len(rendered) > page*100 else '',
     }
 
 

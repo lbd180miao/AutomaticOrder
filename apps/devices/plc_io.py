@@ -14,6 +14,7 @@ from django.conf import settings
 
 _locks_guard = threading.Lock()
 _endpoint_locks = {}
+_thread_handles = threading.local()
 
 
 def _get_endpoint_lock(purpose, key):
@@ -78,6 +79,17 @@ def plc_io(transport, *, purpose='io'):
         return
     endpoint = (transport.address, transport.tcp_port, transport.rack, transport.slot)
     key = hashlib.sha256(repr(endpoint).encode()).hexdigest()[:24]
+    lock_key = (purpose, key)
+    active = getattr(_thread_handles, 'active', None)
+    if active is None:
+        active = {}
+        _thread_handles.active = active
+    existing = active.get(lock_key)
+    if existing is not None:
+        # Re-entrant acquisition on the same thread must reuse the held OS lock handle;
+        # opening a second fd and calling msvcrt.locking/flock on byte 0 would self-deadlock.
+        yield existing
+        return
     with _get_endpoint_lock(purpose, key):
         path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / f'plc_{purpose}_{key}.lock'
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,9 +103,11 @@ def plc_io(transport, *, purpose='io'):
             else:
                 import fcntl
                 fcntl.flock(handle, fcntl.LOCK_EX)
+            active[lock_key] = handle
             try:
                 yield handle
             finally:
+                active.pop(lock_key, None)
                 handle.seek(0)
                 if os.name == 'nt':
                     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)

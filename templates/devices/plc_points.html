@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}PLC 点位设置 - AutomaticBoxing{% endblock %}
+{% block page_class %}device-overview{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261202">
+<style>
+.plc-points-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.plc-points-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:600;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.plc-points-badge[data-custom="true"]{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+.plc-active-bar{display:flex;flex-wrap:wrap;align-items:end;gap:14px;margin-top:14px;padding:12px 14px;background:#f8fafc;border:1px solid #dbe4f0;border-radius:8px}
+.plc-active-bar label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:#1e293b}
+.plc-active-bar select{min-width:220px;font-weight:600}
+.plc-slot-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+.plc-slot-tab{background:#fff !important;color:#334155 !important;border:1px solid #cbd5e1 !important;padding:8px 14px !important;font-weight:600}
+.plc-slot-tab[aria-selected="true"]{background:#1d4ed8 !important;color:#fff !important;border-color:#1d4ed8 !important}
+.plc-slot-tab .tab-live-tag{margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;background:rgba(255,255,255,.22)}
+.plc-slot-tab[aria-selected="false"] .tab-live-tag{background:#dcfce7;color:#15803d}
+.plc-slot-tabs .btn-copy{margin-left:auto;background:#fff;color:#1d4ed8;border:1px solid #93c5fd}
+.plc-slot-tabs .btn-copy:hover{background:#eff6ff}
+.plc-points-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:14px;margin-top:14px}
+.plc-points-toolbar label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:#4c5a70}
+.plc-points-toolbar .plc-db-input{width:110px;font-family:Consolas,monospace;font-weight:600}
+.plc-points-toolbar .plc-search-input{width:220px}
+.plc-points-actions{display:flex;flex-wrap:wrap;gap:10px;margin-left:auto}
+.plc-points-actions .btn-reset{background:#fff;color:#334155;border:1px solid #cbd5e1}
+.plc-points-actions .btn-reset:hover{background:#f1f5f9}
+.plc-points-table-wrap{margin-top:16px;max-height:560px;overflow:auto;border:1px solid #d6deea;border-radius:8px}
+.plc-points-table{width:100%;border-collapse:collapse;font-size:13px}
+.plc-points-table thead th{position:sticky;top:0;z-index:1;background:#f8fafc;color:#475569;text-align:left;padding:10px 12px;border-bottom:1px solid #d6deea;white-space:nowrap}
+.plc-points-table td{padding:8px 12px;border-bottom:1px solid #edf2f7;vertical-align:middle}
+.plc-points-table tr[data-modified="true"] td{background:#fffbeb}
+.plc-points-table .mono{font-family:Consolas,monospace}
+.plc-points-table .offset-input{width:96px;padding:6px 8px;font-family:Consolas,monospace;font-size:13px}
+.plc-dir-tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700}
+.plc-dir-in{background:#dbeafe;color:#1d4ed8}
+.plc-dir-out{background:#dcfce7;color:#15803d}
+.plc-points-status{margin:12px 0 0;min-height:20px;font-size:13px;font-weight:500}
+.plc-points-status[data-level="error"]{color:#b91c1c}
+.plc-points-status[data-level="ok"]{color:#15803d}
+</style>
+{% endblock %}
+{% block content %}
+{% csrf_token %}
+<section class="page-header">
+  <h1>PLC 点位设置</h1>
+  <a class="btn btn-secondary" href="{% url 'devices:settings' %}">返回设备设置</a>
+</section>
+<section class="mapping-library" id="plc-points-section" aria-labelledby="plc-points-title">
+  <div class="plc-points-head">
+    <div>
+      <h2 id="plc-points-title" style="margin:0">DB 点位方案管理</h2>
+      <p style="margin:6px 0 0">支持维护两套独立点位方案（<strong>DB2点位</strong> 与 <strong>DB2点位副本</strong>），两套方案均使用相同的 PLC 交互逻辑，仅 DB 块号及点位偏移可任意分别修改，便于现场切换副本调试全流程。</p>
+    </div>
+    <span class="plc-points-badge" id="plc-points-badge" data-custom="{{ plc_mapping.is_custom|yesno:'true,false' }}">
+      当前监听：{{ plc_mapping.active_slot_label }} · DB{{ plc_mapping.db_number }} · {{ plc_mapping.db_size }} 字节
+    </span>
+  </div>
+  <div class="plc-active-bar">
+    <label for="plc-active-slot">本项目启动 / 当前监听点位
+      <select id="plc-active-slot" aria-label="选择本项目启动监听的 PLC 点位方案">
+        {% for slot in plc_mapping.slots %}
+        <option value="{{ slot.key }}" {% if slot.key == plc_mapping.active_slot %}selected{% endif %}>{{ slot.label }}（DB{{ slot.db_number }}）</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="hint" style="margin:0;color:#475569;font-size:13px">切换后立即生效，且软件下次启动默认监听所选方案。</p>
+  </div>
+  <div class="plc-slot-tabs" role="tablist" aria-label="编辑 PLC 点位方案">
+    {% for slot in plc_mapping.slots %}
+    <button type="button" role="tab" class="plc-slot-tab" data-edit-slot="{{ slot.key }}" aria-selected="{% if slot.key == plc_mapping.active_slot %}true{% else %}false{% endif %}">
+      <span>{{ slot.label }}</span><span class="tab-live-tag" data-live-tag="{{ slot.key }}" {% if slot.key != plc_mapping.active_slot %}hidden{% endif %}>监听中</span>
+    </button>
+    {% endfor %}
+    <button type="button" id="plc-copy-to-copy" class="btn-copy">从 DB2点位 复制到 DB2点位副本</button>
+  </div>
+  <form id="plc-points-form" onsubmit="return false">
+    <div class="plc-points-toolbar">
+      <label for="plc-db-number"><span id="plc-editing-label">{{ plc_mapping.active_slot_label }}</span> · DB 块编号<input id="plc-db-number" class="plc-db-input" type="number" min="1" max="65535" step="1" value="{{ plc_mapping.db_number }}" required></label>
+      <label for="plc-dir-filter">方向筛选<select id="plc-dir-filter"><option value="">全部点位（{{ plc_mapping.points|length }}）</option><option value="IN">仅输入 IN（PLC → 上位机）</option><option value="OUT">仅输出 OUT（上位机 → PLC）</option></select></label>
+      <label for="plc-point-search">搜索点位<input id="plc-point-search" class="plc-search-input" type="search" placeholder="名称 / 标识 / 地址"></label>
+      <div class="plc-points-actions">
+        <button type="submit" id="plc-points-save">保存当前方案</button>
+        <button type="button" id="plc-points-reset" class="btn-reset">恢复当前方案默认地址</button>
+      </div>
+    </div>
+    <p id="plc-points-status" class="plc-points-status" role="status" aria-live="polite"></p>
+    <div class="plc-points-table-wrap">
+      <table class="plc-points-table" aria-label="PLC DB 块点位地址配置表">
+        <thead>
+          <tr><th>方向</th><th>点位说明</th><th>信号标识</th><th>类型 / 长度</th><th>偏移地址</th><th>生效 S7 地址</th><th>默认偏移</th></tr>
+        </thead>
+        <tbody id="plc-points-tbody">
+          {% for pt in plc_mapping.points %}
+          <tr data-point-row="{{ pt.name }}" data-direction="{{ pt.direction }}" data-type="{{ pt.data_type }}" data-default="{{ pt.default_offset_text }}" data-modified="{% if pt.offset_text != pt.default_offset_text %}true{% else %}false{% endif %}">
+            <td><span class="plc-dir-tag {% if pt.direction == 'IN' %}plc-dir-in{% else %}plc-dir-out{% endif %}">{{ pt.direction }}</span></td>
+            <td>{{ pt.description }}</td>
+            <td class="mono">{{ pt.name }}</td>
+            <td class="mono">{{ pt.data_type }} · {{ pt.size }}B</td>
+            <td><input type="text" class="offset-input" name="offset_{{ pt.name }}" data-point-offset="{{ pt.name }}" value="{{ pt.offset_text }}" aria-label="{{ pt.description }} 偏移地址" required></td>
+            <td class="mono" data-point-address="{{ pt.name }}">{{ pt.address }}</td>
+            <td class="mono">{{ pt.default_offset_text }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+  {{ plc_mapping|json_script:"plc-mapping-data" }}
+</section>
+<script>
+(function () {
+  let currentPlcMapping = JSON.parse(document.getElementById('plc-mapping-data').textContent);
+  let editingPlcSlot = currentPlcMapping.active_slot || 'primary';
+  function plcAddressPrefix(dataType, dbNum) {
+    if (dataType === 'BOOL') return `DB${dbNum}.DBX`;
+    if (dataType === 'REAL') return `DB${dbNum}.DBD`;
+    if (dataType === 'INT') return `DB${dbNum}.DBW`;
+    return `DB${dbNum}.DBB`;
+  }
+  function previewPointAddress(dataType, dbNum, rawOffset) {
+    const m = String(rawOffset || '').trim().match(/^(\d+)(?:\.(\d+))?$/);
+    if (!m) return '格式无效';
+    const offset = Number(m[1]);
+    const bit = m[2] !== undefined ? Number(m[2]) : 0;
+    const prefix = plcAddressPrefix(dataType, dbNum);
+    return dataType === 'BOOL' ? `${prefix}${offset}.${bit}` : `${prefix}${offset}`;
+  }
+  function renderEditingSlot(slotKey) {
+    editingPlcSlot = slotKey || currentPlcMapping.active_slot || 'primary';
+    const profile = (currentPlcMapping.profiles || {})[editingPlcSlot] || currentPlcMapping;
+    const dbInput = document.getElementById('plc-db-number');
+    const editingLabel = document.getElementById('plc-editing-label');
+    if (dbInput) dbInput.value = profile.db_number;
+    if (editingLabel) editingLabel.textContent = profile.label || (editingPlcSlot === 'copy' ? 'DB2点位副本' : 'DB2点位');
+    document.querySelectorAll('[data-edit-slot]').forEach(btn => {
+      btn.setAttribute('aria-selected', String(btn.dataset.editSlot === editingPlcSlot));
+    });
+    (profile.points || []).forEach(pt => {
+      const row = document.querySelector(`[data-point-row="${pt.name}"]`);
+      const input = document.querySelector(`[data-point-offset="${pt.name}"]`);
+      const addrCell = document.querySelector(`[data-point-address="${pt.name}"]`);
+      if (input) input.value = pt.offset_text;
+      if (addrCell) addrCell.textContent = pt.address;
+      if (row) row.dataset.modified = String(pt.offset_text !== pt.default_offset_text || profile.db_number !== profile.default_db_number);
+    });
+  }
+  function syncPlcMappingUI(mapping, targetEditSlot) {
+    currentPlcMapping = mapping;
+    const activeSlot = mapping.active_slot || 'primary';
+    const badge = document.getElementById('plc-points-badge');
+    const activeSelect = document.getElementById('plc-active-slot');
+    if (badge) {
+      badge.dataset.custom = String(Boolean(mapping.is_custom || activeSlot === 'copy'));
+      badge.textContent = `当前监听：${mapping.active_slot_label} · DB${mapping.db_number} · ${mapping.db_size} 字节`;
+    }
+    if (activeSelect) {
+      (mapping.slots || []).forEach(slot => {
+        const opt = activeSelect.querySelector(`option[value="${slot.key}"]`);
+        if (opt) opt.textContent = `${slot.label}（DB${slot.db_number}）`;
+      });
+      activeSelect.value = activeSlot;
+    }
+    document.querySelectorAll('[data-live-tag]').forEach(tag => {
+      tag.hidden = tag.dataset.liveTag !== activeSlot;
+    });
+    renderEditingSlot(targetEditSlot || editingPlcSlot);
+  }
+  function initPlcPointsEditor() {
+    const form = document.getElementById('plc-points-form');
+    const activeSelect = document.getElementById('plc-active-slot');
+    const copyBtn = document.getElementById('plc-copy-to-copy');
+    const dbInput = document.getElementById('plc-db-number');
+    const dirFilter = document.getElementById('plc-dir-filter');
+    const searchInput = document.getElementById('plc-point-search');
+    const saveBtn = document.getElementById('plc-points-save');
+    const resetBtn = document.getElementById('plc-points-reset');
+    const statusEl = document.getElementById('plc-points-status');
+    const tbody = document.getElementById('plc-points-tbody');
+    if (!form || !tbody) return;
+
+    function refreshPreviews() {
+      const profile = (currentPlcMapping.profiles || {})[editingPlcSlot] || currentPlcMapping;
+      const dbNum = Number(dbInput.value) || profile.db_number;
+      tbody.querySelectorAll('tr[data-point-row]').forEach(row => {
+        const type = row.dataset.type;
+        const defOffset = row.dataset.default;
+        const input = row.querySelector('[data-point-offset]');
+        const addrCell = row.querySelector('[data-point-address]');
+        if (addrCell && input) {
+          addrCell.textContent = previewPointAddress(type, dbNum, input.value);
+          row.dataset.modified = String(input.value.trim() !== defOffset || dbNum !== profile.default_db_number);
+        }
+      });
+    }
+    function applyFilter() {
+      const dir = dirFilter.value;
+      const q = searchInput.value.trim().toLowerCase();
+      tbody.querySelectorAll('tr[data-point-row]').forEach(row => {
+        const dirOk = !dir || row.dataset.direction === dir;
+        const text = row.textContent.toLowerCase() + ' ' + (row.querySelector('[data-point-offset]')?.value || '').toLowerCase();
+        row.hidden = !(dirOk && (!q || text.includes(q)));
+      });
+    }
+    dbInput.addEventListener('input', refreshPreviews);
+    tbody.addEventListener('input', event => {
+      if (event.target.matches('[data-point-offset]')) refreshPreviews();
+    });
+    dirFilter.addEventListener('change', applyFilter);
+    searchInput.addEventListener('input', applyFilter);
+
+    document.querySelectorAll('[data-edit-slot]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        statusEl.textContent = '';
+        statusEl.dataset.level = '';
+        renderEditingSlot(btn.dataset.editSlot);
+      });
+    });
+
+    async function submitMapping(payload, nextEditSlot) {
+      saveBtn.disabled = true;
+      resetBtn.disabled = true;
+      if (copyBtn) copyBtn.disabled = true;
+      if (activeSelect) activeSelect.disabled = true;
+      statusEl.dataset.level = '';
+      statusEl.textContent = '正在校验并保存 PLC 点位配置…';
+      try {
+        const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+        const response = await fetch('{% url "devices:api_plc_points" %}', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || `操作失败（HTTP ${response.status}）`);
+        syncPlcMappingUI(data, nextEditSlot);
+        statusEl.dataset.level = 'ok';
+        statusEl.textContent = data.message || 'PLC 点位已保存并立即生效';
+      } catch (error) {
+        if (activeSelect) activeSelect.value = currentPlcMapping.active_slot || 'primary';
+        statusEl.dataset.level = 'error';
+        statusEl.textContent = error.message;
+      } finally {
+        saveBtn.disabled = false;
+        resetBtn.disabled = false;
+        if (copyBtn) copyBtn.disabled = false;
+        if (activeSelect) activeSelect.disabled = false;
+      }
+    }
+
+    if (activeSelect) {
+      activeSelect.addEventListener('change', () => {
+        const chosen = activeSelect.value;
+        submitMapping({action: 'activate', slot: chosen}, chosen);
+      });
+    }
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        if (!window.confirm('确认将「DB2点位」的全部 DB 号及偏移地址复制到「DB2点位副本」？')) return;
+        submitMapping({action: 'copy_to_copy'}, 'copy');
+      });
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const points = {};
+      tbody.querySelectorAll('[data-point-offset]').forEach(input => {
+        points[input.dataset.pointOffset] = input.value.trim();
+      });
+      submitMapping({action: 'save', slot: editingPlcSlot, db_number: dbInput.value.trim(), points}, editingPlcSlot);
+    });
+    resetBtn.addEventListener('click', () => {
+      const label = editingPlcSlot === 'copy' ? 'DB2点位副本' : 'DB2点位';
+      if (!window.confirm(`确认将「${label}」恢复为默认地址？`)) return;
+      submitMapping({action: 'reset', slot: editingPlcSlot}, editingPlcSlot);
+    });
+  }
+  initPlcPointsEditor();
+})();
+</script>
+{% endblock %}

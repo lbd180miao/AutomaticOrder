@@ -1,0 +1,122 @@
+<section class="panel raw-data-paths-panel" id="raw-data-paths-panel" aria-labelledby="raw-data-paths-title">
+  <style>
+    .raw-data-paths-panel .raw-path-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .raw-data-paths-panel .raw-path-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      flex-wrap: wrap;
+    }
+    .raw-data-paths-panel .raw-path-main {
+      min-width: 0;
+      flex: 1 1 360px;
+    }
+    .raw-data-paths-panel .raw-path-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
+    }
+    .raw-data-paths-panel .raw-path-label {
+      font-weight: 600;
+      color: #0f172a;
+    }
+    .raw-data-paths-panel .raw-path-note {
+      font-size: calc(12px + var(--ui-font-increase, 0px));
+      color: #64748b;
+    }
+    .raw-data-paths-panel .raw-path-code {
+      display: block;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: calc(12.5px + var(--ui-font-increase, 0px));
+      color: #1e293b;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 5px;
+      padding: 6px 10px;
+      overflow-wrap: anywhere;
+      word-break: break-all;
+      user-select: all;
+    }
+    .raw-data-paths-panel .raw-path-copy-btn {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+  </style>
+  <h2 id="raw-data-paths-title">原始数据路径</h2>
+  <p class="muted">可通过以下本机绝对路径在文件资源管理器中直接定位本次记录的原始数据。</p>
+  {% if raw_data_paths %}
+  <div class="raw-path-list">
+    {% for item in raw_data_paths %}
+    <div class="raw-path-row">
+      <div class="raw-path-main">
+        <div class="raw-path-meta">
+          <span class="raw-path-label">{{ item.label }}</span>
+          {% if item.exists %}
+          <span class="badge badge-ok">{% if item.is_dir %}目录可用{% else %}文件可用{% endif %}</span>
+          {% else %}
+          <span class="badge badge-muted">已清理 / 不存在</span>
+          {% endif %}
+          {% if item.note %}<span class="raw-path-note">{{ item.note }}</span>{% endif %}
+        </div>
+        <code class="raw-path-code">{{ item.path }}</code>
+      </div>
+      <button type="button" class="btn btn-sm btn-secondary raw-path-copy-btn js-copy-raw-path" data-copy-path="{{ item.path }}">复制路径</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted" style="margin-top:8px;">本条记录暂未关联可定位的本机原始数据文件。</p>
+  {% endif %}
+</section>
+<script>
+(() => {
+  if (window.__rawDataPathCopyBound) return;
+  window.__rawDataPathCopyBound = true;
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+  document.addEventListener('click', async event => {
+    const btn = event.target.closest('.js-copy-raw-path');
+    if (!btn) return;
+    const text = btn.dataset.copyPath || '';
+    if (!text) return;
+    const originalLabel = btn.dataset.originalLabel || btn.textContent;
+    btn.dataset.originalLabel = originalLabel;
+    try {
+      await copyText(text);
+      btn.textContent = '已复制';
+    } catch (_) {
+      btn.textContent = '复制失败';
+    }
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => { btn.textContent = originalLabel; }, 1500);
+  });
+})();
+</script>

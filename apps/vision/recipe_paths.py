@@ -1,13 +1,15 @@
-"""Per-recipe system path validation and resolution for 3D history and 2D recordings."""
+"""Global & recipe-synchronized storage path validation and resolution for 3D history and 2D recordings."""
 import os
 import re
 from pathlib import Path
 
 from django.conf import settings
+from django.db import transaction
 
 DEFAULT_HISTORY_3D_DIR = '3d_SDK/pic1'
 DEFAULT_VIDEO_2D_DIR = '2d_SDK/pic'
 MAX_PATH_LENGTH = 512
+MAX_KNOWN_DIRS = 50
 
 _INVALID_CHARS = set('<>"|?*')
 _WINDOWS_RESERVED = {
@@ -145,30 +147,231 @@ def _extract_field(recipe_or_path, attr: str) -> str:
     return str(getattr(recipe_or_path, attr, '') or '')
 
 
-def resolve_history_3d_dir(recipe_or_path=None, *, create: bool = False) -> Path:
-    raw = _extract_field(recipe_or_path, 'history_3d_dir').strip()
-    if not raw or _is_default_relative(raw, DEFAULT_HISTORY_3D_DIR):
-        target = default_history_3d_dir()
+def _resolve_raw_path(raw: str, *, canonical_default: str, default_factory, validator, create: bool = False) -> Path:
+    text = str(raw or '').strip()
+    if not text or _is_default_relative(text, canonical_default):
+        target = default_factory()
     else:
-        cleaned = validate_history_3d_dir(raw)
+        cleaned = validator(text)
         candidate = Path(cleaned)
         target = candidate if candidate.is_absolute() else (_data_dir() / candidate)
     if create:
         target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def _load_defaults_storage():
+    from django.db.utils import OperationalError, ProgrammingError
+    from .models import PlcVisionDefaults
+
+    if _db_queries_blocked():
+        return None
+    try:
+        return (
+            PlcVisionDefaults.objects
+            .filter(pk=1)
+            .values('history_3d_dir', 'video_2d_dir', 'known_history_3d_dirs', 'known_video_2d_dirs')
+            .first()
+        )
+    except (OperationalError, ProgrammingError):
+        return None
+
+
+def get_global_history_3d_dir_raw() -> str:
+    row = _load_defaults_storage()
+    raw = (row or {}).get('history_3d_dir')
+    if raw:
+        try:
+            return validate_history_3d_dir(raw)
+        except ValueError:
+            pass
+    return DEFAULT_HISTORY_3D_DIR
+
+
+def get_global_video_2d_dir_raw() -> str:
+    row = _load_defaults_storage()
+    raw = (row or {}).get('video_2d_dir')
+    if raw:
+        try:
+            return validate_video_2d_dir(raw)
+        except ValueError:
+            pass
+    return DEFAULT_VIDEO_2D_DIR
+
+
+def effective_history_3d_dir_raw(recipe=None) -> str:
+    global_raw = get_global_history_3d_dir_raw()
+    if global_raw and not _is_default_relative(global_raw, DEFAULT_HISTORY_3D_DIR):
+        return global_raw
+    raw = _extract_field(recipe, 'history_3d_dir').strip()
+    if raw:
+        try:
+            return validate_history_3d_dir(raw)
+        except ValueError:
+            pass
+    return global_raw
+
+
+def effective_video_2d_dir_raw(recipe=None) -> str:
+    global_raw = get_global_video_2d_dir_raw()
+    if global_raw and not _is_default_relative(global_raw, DEFAULT_VIDEO_2D_DIR):
+        return global_raw
+    raw = _extract_field(recipe, 'video_2d_dir').strip()
+    if raw:
+        try:
+            return validate_video_2d_dir(raw)
+        except ValueError:
+            pass
+    return global_raw
+
+
+def get_global_storage_paths() -> dict[str, str]:
+    history_raw = get_global_history_3d_dir_raw()
+    video_raw = get_global_video_2d_dir_raw()
+    return {
+        'history_3d_dir': history_raw,
+        'video_2d_dir': video_raw,
+        'resolved_history_3d_dir': str(
+            _resolve_raw_path(
+                history_raw,
+                canonical_default=DEFAULT_HISTORY_3D_DIR,
+                default_factory=default_history_3d_dir,
+                validator=validate_history_3d_dir,
+                create=False,
+            )
+        ),
+        'resolved_video_2d_dir': str(
+            _resolve_raw_path(
+                video_raw,
+                canonical_default=DEFAULT_VIDEO_2D_DIR,
+                default_factory=default_video_2d_dir,
+                validator=validate_video_2d_dir,
+                create=False,
+            )
+        ),
+    }
+
+
+def _merge_known_dirs(existing, additions, *, validator) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in [*(existing or []), *(additions or [])]:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        try:
+            cleaned = validator(item)
+        except ValueError:
+            continue
+        key = cleaned.lower() if os.name == 'nt' else cleaned
+        if key not in seen:
+            seen.add(key)
+            merged.append(cleaned)
+    return merged[-MAX_KNOWN_DIRS:]
+
+
+def update_global_storage_paths(
+    *,
+    history_3d_dir=None,
+    video_2d_dir=None,
+    sync_recipes: bool = True,
+) -> dict[str, str]:
+    """Validate and apply global 3D/2D storage directories across the whole system."""
+    from .models import PlcVisionDefaults, RackLocationRecipe
+
+    validated_history = validate_history_3d_dir(history_3d_dir) if history_3d_dir is not None else None
+    validated_video = validate_video_2d_dir(video_2d_dir) if video_2d_dir is not None else None
+
+    if validated_history is None and validated_video is None:
+        return get_global_storage_paths()
+
+    with transaction.atomic():
+        defaults, _ = PlcVisionDefaults.objects.get_or_create(pk=1)
+        update_defaults_fields: list[str] = ['updated_at']
+        recipe_updates: dict[str, str] = {}
+
+        if validated_history is not None:
+            previous_history = [defaults.history_3d_dir]
+            previous_history.extend(
+                RackLocationRecipe.objects.values_list('history_3d_dir', flat=True).distinct()
+            )
+            defaults.known_history_3d_dirs = _merge_known_dirs(
+                defaults.known_history_3d_dirs,
+                [*previous_history, validated_history],
+                validator=validate_history_3d_dir,
+            )
+            defaults.history_3d_dir = validated_history
+            update_defaults_fields.extend(['history_3d_dir', 'known_history_3d_dirs'])
+            recipe_updates['history_3d_dir'] = validated_history
+
+        if validated_video is not None:
+            previous_video = [defaults.video_2d_dir]
+            previous_video.extend(
+                RackLocationRecipe.objects.values_list('video_2d_dir', flat=True).distinct()
+            )
+            defaults.known_video_2d_dirs = _merge_known_dirs(
+                defaults.known_video_2d_dirs,
+                [*previous_video, validated_video],
+                validator=validate_video_2d_dir,
+            )
+            defaults.video_2d_dir = validated_video
+            update_defaults_fields.extend(['video_2d_dir', 'known_video_2d_dirs'])
+            recipe_updates['video_2d_dir'] = validated_video
+
+        defaults.save(update_fields=update_defaults_fields)
+        if sync_recipes and recipe_updates:
+            RackLocationRecipe.objects.all().update(**recipe_updates)
+
+        if validated_video is not None:
+            from .foam_live import retry_automatic_after_recipe_change
+            transaction.on_commit(retry_automatic_after_recipe_change)
+
+    return get_global_storage_paths()
+
+
+def resolve_history_3d_dir(recipe_or_path=None, *, create: bool = False) -> Path:
+    if isinstance(recipe_or_path, (str, Path)):
+        return _resolve_raw_path(
+            str(recipe_or_path),
+            canonical_default=DEFAULT_HISTORY_3D_DIR,
+            default_factory=default_history_3d_dir,
+            validator=validate_history_3d_dir,
+            create=create,
+        )
+    global_raw = get_global_history_3d_dir_raw()
+    if global_raw and not _is_default_relative(global_raw, DEFAULT_HISTORY_3D_DIR):
+        raw = global_raw
+    else:
+        raw = _extract_field(recipe_or_path, 'history_3d_dir').strip() or global_raw
+    return _resolve_raw_path(
+        raw,
+        canonical_default=DEFAULT_HISTORY_3D_DIR,
+        default_factory=default_history_3d_dir,
+        validator=validate_history_3d_dir,
+        create=create,
+    )
 
 
 def resolve_video_2d_dir(recipe_or_path=None, *, create: bool = False) -> Path:
-    raw = _extract_field(recipe_or_path, 'video_2d_dir').strip()
-    if not raw or _is_default_relative(raw, DEFAULT_VIDEO_2D_DIR):
-        target = default_video_2d_dir()
+    if isinstance(recipe_or_path, (str, Path)):
+        return _resolve_raw_path(
+            str(recipe_or_path),
+            canonical_default=DEFAULT_VIDEO_2D_DIR,
+            default_factory=default_video_2d_dir,
+            validator=validate_video_2d_dir,
+            create=create,
+        )
+    global_raw = get_global_video_2d_dir_raw()
+    if global_raw and not _is_default_relative(global_raw, DEFAULT_VIDEO_2D_DIR):
+        raw = global_raw
     else:
-        cleaned = validate_video_2d_dir(raw)
-        candidate = Path(cleaned)
-        target = candidate if candidate.is_absolute() else (_data_dir() / candidate)
-    if create:
-        target.mkdir(parents=True, exist_ok=True)
-    return target
+        raw = _extract_field(recipe_or_path, 'video_2d_dir').strip() or global_raw
+    return _resolve_raw_path(
+        raw,
+        canonical_default=DEFAULT_VIDEO_2D_DIR,
+        default_factory=default_video_2d_dir,
+        validator=validate_video_2d_dir,
+        create=create,
+    )
 
 
 def _dedupe_paths(paths) -> list[Path]:
@@ -197,29 +400,38 @@ def _db_queries_blocked() -> bool:
 
 
 def configured_video_2d_dirs() -> list[Path]:
-    """Return the default 2D video directory plus all valid per-recipe 2D video directories."""
+    """Return the active global 2D video directory, default directory, and any previously used/recipe directories."""
     from django.db.utils import OperationalError, ProgrammingError
     from .models import RackLocationRecipe
 
-    dirs = [default_video_2d_dir()]
+    dirs: list[Path] = []
     if _db_queries_blocked():
-        return _dedupe_paths(dirs)
+        return _dedupe_paths([default_video_2d_dir()])
+
+    row = _load_defaults_storage() or {}
+    candidates: list[str] = []
+    if row.get('video_2d_dir'):
+        candidates.append(row['video_2d_dir'])
+    if isinstance(row.get('known_video_2d_dirs'), list):
+        candidates.extend(row['known_video_2d_dirs'])
     try:
-        values = list(RackLocationRecipe.objects.values_list('video_2d_dir', flat=True).distinct())
+        candidates.extend(RackLocationRecipe.objects.values_list('video_2d_dir', flat=True).distinct())
     except (OperationalError, ProgrammingError):
-        return _dedupe_paths(dirs)
-    for value in values:
+        pass
+
+    for value in candidates:
         if not value:
             continue
         try:
-            dirs.append(resolve_video_2d_dir(value, create=False))
+            dirs.append(resolve_video_2d_dir(str(value), create=False))
         except ValueError:
             continue
+    dirs.append(default_video_2d_dir())
     return _dedupe_paths(dirs)
 
 
 def configured_custom_history_3d_dirs() -> list[Path]:
-    """Return valid per-recipe 3D history directories that differ from the default pic1 directory."""
+    """Return valid configured/previously used 3D history directories that differ from the default pic1 directory."""
     from django.db.utils import OperationalError, ProgrammingError
     from .models import RackLocationRecipe
 
@@ -234,20 +446,38 @@ def configured_custom_history_3d_dirs() -> list[Path]:
             except OSError:
                 pass
 
+    row = _load_defaults_storage() or {}
+    candidates: list[str] = []
+    if row.get('history_3d_dir'):
+        candidates.append(row['history_3d_dir'])
+    if isinstance(row.get('known_history_3d_dirs'), list):
+        candidates.extend(row['known_history_3d_dirs'])
     try:
-        values = list(RackLocationRecipe.objects.values_list('history_3d_dir', flat=True).distinct())
+        candidates.extend(RackLocationRecipe.objects.values_list('history_3d_dir', flat=True).distinct())
     except (OperationalError, ProgrammingError):
-        return []
+        pass
 
     dirs = []
-    for value in values:
+    for value in candidates:
         if not value:
             continue
         try:
-            resolved = resolve_history_3d_dir(value, create=False).resolve()
+            resolved = resolve_history_3d_dir(str(value), create=False).resolve()
         except (ValueError, OSError):
             continue
         if resolved in protected or resolved == resolved.parent:
             continue
         dirs.append(resolved)
+    return _dedupe_paths(dirs)
+
+
+def configured_history_3d_dirs() -> list[Path]:
+    """Return active global, default, and previously used 3D history directories."""
+    dirs: list[Path] = []
+    try:
+        dirs.append(resolve_history_3d_dir(get_global_history_3d_dir_raw(), create=False))
+    except ValueError:
+        pass
+    dirs.append(default_history_3d_dir())
+    dirs.extend(configured_custom_history_3d_dirs())
     return _dedupe_paths(dirs)

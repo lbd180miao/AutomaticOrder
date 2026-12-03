@@ -78,7 +78,7 @@ class RackLocationRecipe(TimeStampedModel):
     foam_duration_seconds = models.PositiveSmallIntegerField(
         '2D 泡棉检测时间（秒）',
         default=5,
-        choices=((5, '5 秒'), (10, '10 秒'), (15, '15 秒')),
+        choices=tuple((second, f'{second} 秒') for second in range(1, 11)),
     )
     history_3d_dir = models.CharField(
         '3D 历史记录路径',
@@ -539,6 +539,20 @@ class PlcVisionDefaults(TimeStampedModel):
     rack_recipe_2 = models.ForeignKey(RackLocationRecipe, null=True, blank=True,
                                       on_delete=models.SET_NULL, related_name='plc_defaults_slot_2')
     active_rack_slot = models.PositiveSmallIntegerField(default=1, null=True, blank=True)
+    history_3d_dir = models.CharField(
+        '全局 3D 历史记录路径',
+        max_length=512,
+        default='3d_SDK/pic1',
+        help_text='全局 3D 定位历史数据包保存目录；修改后同步所有配方并全局生效。',
+    )
+    video_2d_dir = models.CharField(
+        '全局 2D 视频保存路径',
+        max_length=512,
+        default='2d_SDK/pic',
+        help_text='全局 2D 泡棉触发录像保存目录；修改后同步所有配方并全局生效。',
+    )
+    known_history_3d_dirs = models.JSONField('曾用 3D 历史记录路径', default=list, blank=True)
+    known_video_2d_dirs = models.JSONField('曾用 2D 视频保存路径', default=list, blank=True)
 
     class Meta:
         constraints = [models.CheckConstraint(condition=models.Q(pk=1),

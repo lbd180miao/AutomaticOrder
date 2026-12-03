@@ -1,21 +1,17 @@
-"""Siemens S7 DB communication contract, value codecs, and page-scoped DB mapping.
+"""Siemens S7 DB communication contract and value codecs.
 
-Outer production auto mode always uses the fixed standard DB2 contract
-(inputs DB2.DBB0..69, outputs DB2.DBB70..101).
-
-The PLC simulation / debug page maintains its own independent DB mapping profile
-(persisted in DATA_DIR/plc_sim_db_mapping.json, defaulting to DB2 inputs 102..171
-and outputs 70..101) so engineers can manually simulate or auto-read a real PLC
-debug DB block without ever clashing with or altering outer auto-mode DB2 inputs.
+Production auto mode uses the standard DB2 contract
+(outputs DB2.DBB70..101 & DB2.DBD212..248, inputs DB2.DBB142..211).
 """
 from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
+import tempfile
 import threading
-import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -37,18 +33,24 @@ class DBMappingProfile:
     db_number: int
     points: tuple[DB100Point, ...]
     points_by_name: dict[str, DB100Point]
-    reserved_by_name: dict[str, DB100Point]
     db_size: int
 
 
 DB_NUMBER = 2
 DEFAULT_DB_NUMBER = 2
-OUTER_INPUT_END_BYTE = 70  # Outer auto mode owns DB2.DBB0..69 exclusively.
-DEFAULT_SIM_INPUT_SHIFT = 102  # Default page debug inputs start at DB2.DBB102..171.
-PLC_SCAN_INTERVAL = 0.02  # Minimum gap after a scan completes, shared by all listeners.
-POSITION_FAILURE_OFFSET = 0.0  # 无法计算时覆盖两组 XYZ 为零
 MAX_DB_NUMBER = 65535
 MAX_BYTE_OFFSET = 4095
+PLC_SCAN_INTERVAL = 0.02  # Minimum gap after a scan completes, shared by all listeners.
+POSITION_FAILURE_OFFSET = 0.0  # 无法计算时覆盖当前料架 Z[0..4] 为零
+RACK_Z_SLOT_COUNT = 5
+MAPPING_FILENAME = 'plc_db_mapping.json'
+PRIMARY_SLOT = 'primary'
+COPY_SLOT = 'copy'
+SLOT_LABELS: dict[str, str] = {
+    PRIMARY_SLOT: 'DB2点位',
+    COPY_SLOT: 'DB2点位副本',
+}
+VALID_SLOTS: tuple[str, ...] = (PRIMARY_SLOT, COPY_SLOT)
 
 
 def _point(name, offset, data_type, direction, description, size, bit=0):
@@ -56,44 +58,43 @@ def _point(name, offset, data_type, direction, description, size, bit=0):
 
 
 DEFAULT_DB100_POINTS: tuple[DB100Point, ...] = (
-    _point('product_barcode', 0, 'STRING[20]', 'IN', '当前产品条码', 22, 0),
-    _point('scan_complete', 22, 'BOOL', 'IN', '扫码完成', 1, 0),
-    _point('rack_barcode', 24, 'STRING[20]', 'IN', '料框码 1', 22),
-    _point('rack_barcode_2', 46, 'STRING[20]', 'IN', '料框码 2', 22),
-    _point('position_trigger', 68, 'BOOL', 'IN', '3D 定位触发', 1, 3),
-    _point('foam_trigger', 68, 'BOOL', 'IN', '2D 泡棉视觉检测触发（按配方时间录制）', 1, 4),
-    _point('boxing_trigger', 68, 'BOOL', 'IN', 'MES 封箱上传触发 1', 1, 5),
-    _point('boxing_trigger_2', 68, 'BOOL', 'IN', 'MES 封箱上传触发 2', 1, 6),
-    _point('rack_working', 68, 'BOOL', 'IN', '料箱 1 工作中', 1, 7),
-    _point('rack_working_2', 69, 'BOOL', 'IN', '料箱 2 工作中', 1, 0),
+    _point('product_barcode', 142, 'STRING[20]', 'IN', '当前产品条码', 22, 0),
+    _point('scan_complete', 164, 'BOOL', 'IN', '扫码完成', 1, 0),
+    _point('rack_barcode', 166, 'STRING[20]', 'IN', '料框码 1', 22),
+    _point('rack_barcode_2', 188, 'STRING[20]', 'IN', '料框码 2', 22),
+    _point('position_trigger', 210, 'BOOL', 'IN', '3D 定位触发 1', 1, 3),
+    _point('foam_trigger', 210, 'BOOL', 'IN', '2D 泡棉视觉检测触发（按配方时间录制）', 1, 4),
+    _point('boxing_trigger', 210, 'BOOL', 'IN', 'MES 封箱上传触发 1', 1, 5),
+    _point('boxing_trigger_2', 210, 'BOOL', 'IN', 'MES 封箱上传触发 2', 1, 6),
+    _point('rack_working', 210, 'BOOL', 'IN', '料箱 1 工作中', 1, 7),
+    _point('rack_working_2', 211, 'BOOL', 'IN', '料箱 2 工作中', 1, 0),
+    _point('position_trigger_2', 211, 'BOOL', 'IN', '3D 定位触发 2', 1, 1),
     _point('heartbeat', 70, 'BOOL', 'OUT', 'AGV 在线心跳（每 0.5 秒翻转）', 1, 0),
     _point('product_mes_upload_done', 70, 'BOOL', 'OUT', '单件 MES 上传完成确认（产品条码与料框绑定）', 1, 3),
     _point('product_mes_upload_success', 70, 'BOOL', 'OUT', '单件 MES 上传结果（产品条码与料框绑定）', 1, 4),
     _point('position_done', 71, 'BOOL', 'OUT', '3D 定位完成确认', 1, 1),
     _point('position_success', 71, 'BOOL', 'OUT', '3D 定位结果', 1, 2),
-    _point('layer_delta_x', 72, 'REAL', 'OUT', '当前层视觉补偿 ΔX1', 4, 0),
-    _point('layer_delta_y', 76, 'REAL', 'OUT', '当前层视觉补偿 ΔY1', 4, 0),
-    _point('layer_delta_z', 80, 'REAL', 'OUT', '当前层视觉补偿 ΔZ1', 4, 0),
-    _point('layer_delta_x2', 84, 'REAL', 'OUT', '当前层视觉补偿 ΔX2', 4, 0),
-    _point('layer_delta_y2', 88, 'REAL', 'OUT', '当前层视觉补偿 ΔY2', 4, 0),
-    _point('layer_delta_z2', 92, 'REAL', 'OUT', '当前层视觉补偿 ΔZ2', 4, 0),
     _point('foam_done', 96, 'BOOL', 'OUT', '泡棉检测完成确认', 1, 0),
     _point('foam_ok', 96, 'BOOL', 'OUT', '泡棉检测结果（合格=1，不合格=0）', 1, 1),
-    _point('rack_type_code_2', 100, 'INT', 'OUT', '料架种类 2', 2),
     _point('rack_type_code', 98, 'INT', 'OUT', '料架种类 1', 2),
+    _point('rack_type_code_2', 100, 'INT', 'OUT', '料架种类 2', 2),
+    _point('layer_delta_z1_0', 212, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[0]', 4, 0),
+    _point('layer_delta_z1_1', 216, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[1]', 4, 0),
+    _point('layer_delta_z1_2', 220, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[2]', 4, 0),
+    _point('layer_delta_z1_3', 224, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[3]', 4, 0),
+    _point('layer_delta_z1_4', 228, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[4]', 4, 0),
+    _point('layer_delta_z2_0', 232, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[0]', 4, 0),
+    _point('layer_delta_z2_1', 236, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[1]', 4, 0),
+    _point('layer_delta_z2_2', 240, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[2]', 4, 0),
+    _point('layer_delta_z2_3', 244, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[3]', 4, 0),
+    _point('layer_delta_z2_4', 248, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[4]', 4, 0),
 )
 
 DEFAULT_POINTS_BY_NAME: dict[str, DB100Point] = {
     point.name: point for point in DEFAULT_DB100_POINTS
 }
 
-DEFAULT_RESERVED_INPUT_POINTS: dict[str, DB100Point] = {
-    'rack_arrive_trigger_1': _point('rack_arrive_trigger_1', 68, 'BOOL', 'IN', '料框到位触发 1', 1, 0),
-    'rack_arrive_trigger_2': _point('rack_arrive_trigger_2', 68, 'BOOL', 'IN', '料框到位触发 2', 1, 1),
-    'recipe_verify_trigger': _point('recipe_verify_trigger', 68, 'BOOL', 'IN', '配方校验触发', 1, 2),
-}
-
-# Fixed outer auto-mode constants (never mutated by simulation/debug page overrides).
+# Fixed DB2 auto-mode contract constants.
 DB100_POINTS: tuple[DB100Point, ...] = DEFAULT_DB100_POINTS
 DB_SIZE = max(point.offset + point.size for point in DEFAULT_DB100_POINTS)
 ACTIVE_OUTPUT_NAMES = frozenset(point.name for point in DEFAULT_DB100_POINTS if point.direction == 'OUT')
@@ -103,62 +104,138 @@ DEFAULT_OUTER_PROFILE = DBMappingProfile(
     db_number=DEFAULT_DB_NUMBER,
     points=DEFAULT_DB100_POINTS,
     points_by_name=dict(DEFAULT_POINTS_BY_NAME),
-    reserved_by_name=dict(DEFAULT_RESERVED_INPUT_POINTS),
     db_size=DB_SIZE,
 )
 
 
-def _make_default_sim_profile() -> DBMappingProfile:
-    """Default simulation/debug DB mapping: DB2 inputs 102..171, outputs 70..101."""
-    sim_points = tuple(
-        replace(pt, offset=pt.offset + DEFAULT_SIM_INPUT_SHIFT) if pt.direction == 'IN' else pt
-        for pt in DEFAULT_DB100_POINTS
-    )
-    sim_reserved = {
-        key: replace(pt, offset=pt.offset + DEFAULT_SIM_INPUT_SHIFT)
-        for key, pt in DEFAULT_RESERVED_INPUT_POINTS.items()
+_mapping_lock = threading.RLock()
+_cached_store_key: tuple[str, int | None, int | None] | None = None
+_cached_active_slot: str = PRIMARY_SLOT
+_cached_profiles: dict[str, DBMappingProfile] = {
+    PRIMARY_SLOT: DEFAULT_OUTER_PROFILE,
+    COPY_SLOT: DEFAULT_OUTER_PROFILE,
+}
+_OFFSET_PATTERN = re.compile(r'^\s*(\d+)(?:\.(\d+))?\s*$')
+
+
+def normalize_mapping_slot(slot: Any) -> str:
+    text = str(slot or '').strip().lower()
+    if text not in VALID_SLOTS:
+        raise ValueError(f'未知的 PLC 点位方案：{slot!r}（仅支持 DB2点位 / DB2点位副本）')
+    return text
+
+
+def _profile_is_default(profile: DBMappingProfile) -> bool:
+    return profile.db_number == DEFAULT_OUTER_PROFILE.db_number and profile.points == DEFAULT_OUTER_PROFILE.points
+
+
+def _profile_to_dict(profile: DBMappingProfile) -> dict[str, Any]:
+    return {
+        'db_number': profile.db_number,
+        'points': {
+            pt.name: {'offset': pt.offset, 'bit': pt.bit}
+            for pt in profile.points
+        },
     }
-    size = max(
-        max(p.offset + p.size for p in sim_points),
-        max(p.offset + p.size for p in sim_reserved.values()),
-    )
-    return DBMappingProfile(
-        db_number=DEFAULT_DB_NUMBER,
-        points=sim_points,
-        points_by_name={p.name: p for p in sim_points},
-        reserved_by_name=sim_reserved,
-        db_size=size,
-    )
 
 
-DEFAULT_SIM_PROFILE = _make_default_sim_profile()
-
-_sim_lock = threading.RLock()
-_sim_profile: DBMappingProfile = DEFAULT_SIM_PROFILE
-_sim_loaded_signature: tuple[str, bool, int, int] | None = None
-
-
-def get_db_number() -> int:
-    return DEFAULT_DB_NUMBER
+def _default_store() -> tuple[str, dict[str, DBMappingProfile]]:
+    return PRIMARY_SLOT, {
+        PRIMARY_SLOT: DEFAULT_OUTER_PROFILE,
+        COPY_SLOT: DEFAULT_OUTER_PROFILE,
+    }
 
 
-def get_db_size() -> int:
-    return DB_SIZE
+def _load_store() -> tuple[str, dict[str, DBMappingProfile]]:
+    """Load and cache both named profiles and active_slot from DATA_DIR/plc_db_mapping.json."""
+    global _cached_store_key, _cached_active_slot, _cached_profiles
+    path = _mapping_path()
+    with _mapping_lock:
+        if path is None:
+            if _cached_store_key != ('', None, None):
+                _cached_store_key = ('', None, None)
+                _cached_active_slot, _cached_profiles = _default_store()
+                _sync_module_globals(_cached_profiles[_cached_active_slot])
+            return _cached_active_slot, dict(_cached_profiles)
+        try:
+            stat = path.stat()
+            cache_key = (str(path), stat.st_mtime_ns, stat.st_size)
+        except FileNotFoundError:
+            cache_key = (str(path), None, None)
+            if _cached_store_key != cache_key:
+                _cached_store_key = cache_key
+                _cached_active_slot, _cached_profiles = _default_store()
+                _sync_module_globals(_cached_profiles[_cached_active_slot])
+            return _cached_active_slot, dict(_cached_profiles)
+
+        if _cached_store_key == cache_key:
+            return _cached_active_slot, dict(_cached_profiles)
+
+        active_slot, profiles = _default_store()
+        try:
+            raw = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(raw, dict):
+                if isinstance(raw.get('profiles'), dict):
+                    raw_slot = str(raw.get('active_slot') or PRIMARY_SLOT).strip().lower()
+                    if raw_slot in VALID_SLOTS:
+                        active_slot = raw_slot
+                    for key in VALID_SLOTS:
+                        entry = raw['profiles'].get(key)
+                        if isinstance(entry, dict):
+                            profiles[key] = validate_db_mapping(
+                                entry.get('db_number', DEFAULT_DB_NUMBER),
+                                entry.get('points') or {},
+                            )
+                else:
+                    # Legacy single-profile JSON compatibility.
+                    profiles[PRIMARY_SLOT] = validate_db_mapping(
+                        raw.get('db_number', DEFAULT_DB_NUMBER),
+                        raw.get('points') or {},
+                    )
+        except Exception:
+            active_slot, profiles = _default_store()
+
+        _cached_store_key = cache_key
+        _cached_active_slot = active_slot
+        _cached_profiles = profiles
+        _sync_module_globals(profiles[active_slot])
+        return active_slot, dict(profiles)
 
 
-def get_points() -> tuple[DB100Point, ...]:
-    return DEFAULT_DB100_POINTS
+def _write_store(active_slot: str, profiles: dict[str, DBMappingProfile]) -> None:
+    global _cached_store_key, _cached_active_slot, _cached_profiles
+    path = _mapping_path()
+    if path is None:
+        raise RuntimeError('未配置数据目录 DATA_DIR，无法保存 PLC 点位配置')
+    payload = {
+        'active_slot': active_slot,
+        'profiles': {
+            key: _profile_to_dict(profiles[key])
+            for key in VALID_SLOTS
+        },
+    }
+    with _mapping_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_name = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', dir=path.parent,
+                prefix='plc_db_mapping-', suffix='.tmp', delete=False,
+            ) as stream:
+                temp_name = stream.name
+                json.dump(payload, stream, ensure_ascii=False, indent=2)
+            os.replace(temp_name, path)
+        finally:
+            if temp_name and Path(temp_name).exists():
+                Path(temp_name).unlink()
+        stat = path.stat()
+        _cached_store_key = (str(path), stat.st_mtime_ns, stat.st_size)
+        _cached_active_slot = active_slot
+        _cached_profiles = dict(profiles)
+        _sync_module_globals(profiles[active_slot])
 
 
-def get_points_by_name() -> dict[str, DB100Point]:
-    return dict(DEFAULT_POINTS_BY_NAME)
-
-
-def get_point(name: str) -> DB100Point:
-    return DEFAULT_POINTS_BY_NAME[name]
-
-
-def sim_mapping_file_path() -> Path | None:
+def _mapping_path() -> Path | None:
     try:
         from django.conf import settings
         if not settings.configured:
@@ -166,13 +243,299 @@ def sim_mapping_file_path() -> Path | None:
         data_dir = getattr(settings, 'DATA_DIR', None)
         if not data_dir:
             return None
-        return Path(data_dir) / 'plc_sim_db_mapping.json'
+        return Path(data_dir) / MAPPING_FILENAME
     except Exception:
         return None
 
 
+def _sync_module_globals(profile: DBMappingProfile) -> None:
+    global DB_NUMBER, DB100_POINTS, DB_SIZE
+    DB_NUMBER = profile.db_number
+    DB100_POINTS = profile.points
+    DB_SIZE = profile.db_size
+    POINTS_BY_NAME.clear()
+    POINTS_BY_NAME.update(profile.points_by_name)
+
+
+def parse_offset_spec(data_type: str, raw_value: Any, *, raw_bit: Any = None, label: str = '') -> tuple[int, int]:
+    """Parse offset/bit from dict, int, or TIA-style string like '210.3' / '142.0'."""
+    name_prefix = f'{label}：' if label else ''
+    if isinstance(raw_value, dict):
+        if 'offset_text' in raw_value and raw_value['offset_text'] not in (None, ''):
+            return parse_offset_spec(data_type, raw_value['offset_text'], label=label)
+        return parse_offset_spec(data_type, raw_value.get('offset'), raw_bit=raw_value.get('bit', 0), label=label)
+
+    if isinstance(raw_value, bool) or raw_value is None or raw_value == '':
+        raise ValueError(f'{name_prefix}请输入有效的字节偏移地址')
+
+    offset: int
+    bit: int
+    if isinstance(raw_value, int):
+        offset = raw_value
+        if raw_bit is None or raw_bit == '':
+            bit = 0
+        elif isinstance(raw_bit, bool):
+            raise ValueError(f'{name_prefix}位偏移无效')
+        else:
+            try:
+                bit = int(raw_bit)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f'{name_prefix}位偏移必须为整数') from exc
+    else:
+        text = str(raw_value).strip()
+        match = _OFFSET_PATTERN.match(text)
+        if not match:
+            hint = '例如 210.3' if data_type == 'BOOL' else '例如 142 或 142.0'
+            raise ValueError(f'{name_prefix}偏移格式无效（{text}），请填写如 {hint}')
+        offset = int(match.group(1))
+        if match.group(2) is not None:
+            bit = int(match.group(2))
+        elif raw_bit is not None and raw_bit != '':
+            if isinstance(raw_bit, bool):
+                raise ValueError(f'{name_prefix}位偏移无效')
+            try:
+                bit = int(raw_bit)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f'{name_prefix}位偏移必须为整数') from exc
+        else:
+            bit = 0
+
+    if not 0 <= offset <= MAX_BYTE_OFFSET:
+        raise ValueError(f'{name_prefix}字节偏移必须在 0 到 {MAX_BYTE_OFFSET} 之间（当前 {offset}）')
+    if data_type == 'BOOL':
+        if not 0 <= bit <= 7:
+            raise ValueError(f'{name_prefix}BOOL 位偏移必须在 0 到 7 之间（当前 {offset}.{bit}）')
+    else:
+        if bit != 0:
+            raise ValueError(f'{name_prefix}{data_type} 类型的位偏移必须为 0（当前 {offset}.{bit}）')
+    return offset, bit
+
+
+def validate_db_mapping(db_number: Any, point_overrides: dict[str, Any] | None = None) -> DBMappingProfile:
+    """Build and strictly validate a DBMappingProfile before saving or applying."""
+    if isinstance(db_number, bool) or db_number is None or str(db_number).strip() == '':
+        raise ValueError('请输入有效的 DB 块编号（1～65535）')
+    try:
+        parsed_db = int(str(db_number).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError('DB 块编号必须为整数（1～65535）') from exc
+    if not 1 <= parsed_db <= MAX_DB_NUMBER:
+        raise ValueError(f'DB 块编号必须在 1 到 {MAX_DB_NUMBER} 之间')
+
+    overrides = point_overrides or {}
+    if not isinstance(overrides, dict):
+        raise ValueError('点位配置格式无效')
+    unknown = [name for name in overrides if name not in DEFAULT_POINTS_BY_NAME]
+    if unknown:
+        raise ValueError(f'包含未知 PLC 点位：{", ".join(unknown)}')
+
+    points: list[DB100Point] = []
+    for default_pt in DEFAULT_DB100_POINTS:
+        if default_pt.name in overrides:
+            offset, bit = parse_offset_spec(
+                default_pt.data_type,
+                overrides[default_pt.name],
+                label=f'{default_pt.description}（{default_pt.name}）',
+            )
+            points.append(replace(default_pt, offset=offset, bit=bit))
+        else:
+            points.append(default_pt)
+
+    # Reject any overlapping byte/bit ranges across all points.
+    for idx, left in enumerate(points):
+        for right in points[idx + 1:]:
+            if left.data_type == right.data_type == 'BOOL' and left.bit != right.bit:
+                continue
+            if left.offset < right.offset + right.size and right.offset < left.offset + left.size:
+                left_addr = format_db_address(left.data_type, left.offset, left.bit, db_number=parsed_db)
+                right_addr = format_db_address(right.data_type, right.offset, right.bit, db_number=parsed_db)
+                raise ValueError(
+                    f'PLC 地址冲突：{left.description}（{left_addr}，占 {left.size} 字节）'
+                    f'与 {right.description}（{right_addr}，占 {right.size} 字节）重叠，请调整偏移地址'
+                )
+
+    points_tuple = tuple(points)
+    points_map = {pt.name: pt for pt in points_tuple}
+    db_size = max(pt.offset + pt.size for pt in points_tuple)
+    return DBMappingProfile(
+        db_number=parsed_db,
+        points=points_tuple,
+        points_by_name=points_map,
+        db_size=db_size,
+    )
+
+
+def get_active_slot() -> str:
+    active_slot, _ = _load_store()
+    return active_slot
+
+
+def get_active_profile() -> DBMappingProfile:
+    """Return the active DB mapping profile, hot-reloading DATA_DIR/plc_db_mapping.json."""
+    active_slot, profiles = _load_store()
+    return profiles[active_slot]
+
+
+def get_slot_profile(slot: str) -> DBMappingProfile:
+    normalized = normalize_mapping_slot(slot)
+    _, profiles = _load_store()
+    return profiles[normalized]
+
+
+def save_db_mapping(
+    db_number: Any,
+    point_overrides: dict[str, Any] | None = None,
+    *,
+    slot: str | None = None,
+    activate: bool = False,
+) -> DBMappingProfile:
+    """Validate, atomically persist to DATA_DIR/plc_db_mapping.json, and apply immediately."""
+    profile = validate_db_mapping(db_number, point_overrides)
+    with _mapping_lock:
+        active_slot, profiles = _load_store()
+        target_slot = normalize_mapping_slot(slot) if slot is not None else active_slot
+        profiles[target_slot] = profile
+        next_active = target_slot if activate else active_slot
+        _write_store(next_active, profiles)
+    return profile
+
+
+def activate_db_slot(slot: str) -> DBMappingProfile:
+    """Switch the project's active/startup PLC listening profile ('primary' or 'copy')."""
+    target_slot = normalize_mapping_slot(slot)
+    with _mapping_lock:
+        _, profiles = _load_store()
+        _write_store(target_slot, profiles)
+        return profiles[target_slot]
+
+
+def copy_primary_to_copy() -> DBMappingProfile:
+    """Copy DB2点位 (primary) into DB2点位副本 (copy) and persist."""
+    with _mapping_lock:
+        active_slot, profiles = _load_store()
+        profiles[COPY_SLOT] = profiles[PRIMARY_SLOT]
+        _write_store(active_slot, profiles)
+        return profiles[COPY_SLOT]
+
+
+def reset_db_mapping(*, slot: str | None = None) -> DBMappingProfile:
+    """Reset one slot or the entire persisted PLC DB override back to factory defaults."""
+    global _cached_store_key, _cached_active_slot, _cached_profiles
+    path = _mapping_path()
+    with _mapping_lock:
+        if slot is None:
+            if path is not None and path.exists():
+                path.unlink()
+            _cached_store_key = (str(path) if path is not None else '', None, None)
+            _cached_active_slot, _cached_profiles = _default_store()
+            _sync_module_globals(DEFAULT_OUTER_PROFILE)
+            return DEFAULT_OUTER_PROFILE
+        target_slot = normalize_mapping_slot(slot)
+        active_slot, profiles = _load_store()
+        profiles[target_slot] = DEFAULT_OUTER_PROFILE
+        if active_slot == PRIMARY_SLOT and all(_profile_is_default(profiles[k]) for k in VALID_SLOTS):
+            if path is not None and path.exists():
+                path.unlink()
+            _cached_store_key = (str(path) if path is not None else '', None, None)
+            _cached_active_slot = PRIMARY_SLOT
+            _cached_profiles = dict(profiles)
+            _sync_module_globals(DEFAULT_OUTER_PROFILE)
+        else:
+            _write_store(active_slot, profiles)
+        return profiles[target_slot]
+
+
+def is_custom_db_mapping() -> bool:
+    active_slot, profiles = _load_store()
+    return not _profile_is_default(profiles[active_slot])
+
+
+def _serialize_single_profile(slot: str, profile: DBMappingProfile) -> dict[str, Any]:
+    items = []
+    for pt in profile.points:
+        default_pt = DEFAULT_POINTS_BY_NAME[pt.name]
+        items.append({
+            'name': pt.name,
+            'description': pt.description,
+            'direction': pt.direction,
+            'data_type': pt.data_type,
+            'size': pt.size,
+            'offset': pt.offset,
+            'bit': pt.bit,
+            'offset_text': format_offset_text(pt.data_type, pt.offset, pt.bit),
+            'address': format_db_address(pt.data_type, pt.offset, pt.bit, db_number=profile.db_number),
+            'default_offset': default_pt.offset,
+            'default_bit': default_pt.bit,
+            'default_offset_text': format_offset_text(default_pt.data_type, default_pt.offset, default_pt.bit),
+            'default_address': format_db_address(
+                default_pt.data_type, default_pt.offset, default_pt.bit, db_number=DEFAULT_DB_NUMBER
+            ),
+        })
+    return {
+        'slot': slot,
+        'label': SLOT_LABELS[slot],
+        'db_number': profile.db_number,
+        'default_db_number': DEFAULT_DB_NUMBER,
+        'db_size': profile.db_size,
+        'is_custom': not _profile_is_default(profile),
+        'points': items,
+    }
+
+
+def serialize_db_mapping(profile: DBMappingProfile | None = None) -> dict[str, Any]:
+    active_slot, profiles = _load_store()
+    active = profile or profiles[active_slot]
+    serialized_profiles = {
+        key: _serialize_single_profile(key, profiles[key])
+        for key in VALID_SLOTS
+    }
+    active_serialized = (
+        _serialize_single_profile(active_slot, active)
+        if profile is not None else serialized_profiles[active_slot]
+    )
+    return {
+        'active_slot': active_slot,
+        'active_slot_label': SLOT_LABELS[active_slot],
+        'slots': [
+            {
+                'key': key,
+                'label': SLOT_LABELS[key],
+                'db_number': profiles[key].db_number,
+                'db_size': profiles[key].db_size,
+            }
+            for key in VALID_SLOTS
+        ],
+        'profiles': serialized_profiles,
+        'db_number': active_serialized['db_number'],
+        'default_db_number': DEFAULT_DB_NUMBER,
+        'db_size': active_serialized['db_size'],
+        'is_custom': active_serialized['is_custom'],
+        'points': active_serialized['points'],
+    }
+
+
+def get_db_number() -> int:
+    return get_active_profile().db_number
+
+
+def get_db_size() -> int:
+    return get_active_profile().db_size
+
+
+def get_points() -> tuple[DB100Point, ...]:
+    return get_active_profile().points
+
+
+def get_points_by_name() -> dict[str, DB100Point]:
+    return dict(get_active_profile().points_by_name)
+
+
+def get_point(name: str) -> DB100Point:
+    return get_active_profile().points_by_name[name]
+
+
 def address_prefix(data_type: str, db_number: int | None = None) -> str:
-    db = DEFAULT_DB_NUMBER if db_number is None else int(db_number)
+    db = get_db_number() if db_number is None else int(db_number)
     if data_type == 'BOOL':
         return f'DB{db}.DBX'
     if data_type == 'REAL':
@@ -190,315 +553,6 @@ def format_offset_text(data_type: str, offset: int, bit: int = 0) -> str:
 
 def format_db_address(data_type: str, offset: int, bit: int = 0, *, db_number: int | None = None) -> str:
     return f'{address_prefix(data_type, db_number)}{format_offset_text(data_type, offset, bit)}'
-
-
-_FULL_ADDR_RE = re.compile(
-    r'^(?:DB(\d+)\.)?(?:(DBX|DBB|DBW|DBD))?(\d+)(?:\.(\d+))?$',
-    re.IGNORECASE,
-)
-
-
-def parse_point_address(
-    raw_value: Any,
-    data_type: str,
-    *,
-    expected_db: int | None = None,
-    label: str = '',
-) -> tuple[int, int]:
-    """Parse user-entered DB offset/address such as '124.0', 'DBX124.0', 'DB2.DBB102', '72'."""
-    name_prefix = f'{label}：' if label else ''
-    if isinstance(raw_value, dict):
-        if 'offset' not in raw_value:
-            raise ValueError(f'{name_prefix}缺少字节偏移 offset')
-        raw_off = raw_value.get('offset')
-        raw_bit = raw_value.get('bit', 0)
-        if isinstance(raw_off, bool) or isinstance(raw_bit, bool):
-            raise ValueError(f'{name_prefix}地址偏移必须是整数')
-        try:
-            offset = int(raw_off)
-            bit = int(raw_bit)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f'{name_prefix}地址偏移必须是整数') from exc
-        if not (0 <= offset <= MAX_BYTE_OFFSET):
-            raise ValueError(f'{name_prefix}字节偏移必须在 0～{MAX_BYTE_OFFSET} 之间')
-        if data_type == 'BOOL':
-            if not (0 <= bit <= 7):
-                raise ValueError(f'{name_prefix}Bool 位偏移必须在 0～7 之间')
-            return offset, bit
-        if bit != 0:
-            raise ValueError(f'{name_prefix}非 Bool 点位必须按整字节对齐（位偏移为 0）')
-        return offset, 0
-
-    text = str(raw_value if raw_value is not None else '').strip().replace(' ', '')
-    if not text:
-        raise ValueError(f'{name_prefix}地址不能为空')
-
-    match = _FULL_ADDR_RE.match(text)
-    if not match:
-        example = '124.0 或 DBX124.0' if data_type == 'BOOL' else '102 或 DBB102'
-        raise ValueError(f'{name_prefix}地址格式无效（{text}），请输入如 {example}')
-
-    db_str, area_str, off_str, bit_str = match.groups()
-    if db_str is not None and expected_db is not None and int(db_str) != int(expected_db):
-        raise ValueError(
-            f'{name_prefix}地址块号 DB{int(db_str)} 与顶部 DB{int(expected_db)} 不一致，'
-            '请先统一顶部 DB 块号或仅填写偏移地址'
-        )
-    if area_str:
-        area = area_str.upper()
-        expected_area = {'BOOL': 'DBX', 'REAL': 'DBD', 'INT': 'DBW'}.get(data_type, 'DBB')
-        if area != expected_area:
-            raise ValueError(f'{name_prefix}{data_type} 点位应使用 {expected_area}，不能使用 {area}')
-
-    offset = int(off_str)
-    if not (0 <= offset <= MAX_BYTE_OFFSET):
-        raise ValueError(f'{name_prefix}字节偏移必须在 0～{MAX_BYTE_OFFSET} 之间')
-
-    if data_type == 'BOOL':
-        if bit_str is None:
-            raise ValueError(f'{name_prefix}Bool 地址请使用 字节.位 格式（例如 124.0）')
-        bit = int(bit_str)
-        if not (0 <= bit <= 7):
-            raise ValueError(f'{name_prefix}Bool 位偏移必须在 0～7 之间')
-        return offset, bit
-
-    if bit_str is not None and int(bit_str) != 0:
-        raise ValueError(f'{name_prefix}非 Bool 点位必须按整字节对齐（位偏移只能为 0）')
-    return offset, 0
-
-
-def validate_profile_no_overlaps(all_points: list[DB100Point], db_number: int) -> None:
-    for idx, first in enumerate(all_points):
-        for second in all_points[idx + 1:]:
-            if first.data_type == 'BOOL' and second.data_type == 'BOOL':
-                if first.offset == second.offset and first.bit == second.bit:
-                    addr = format_db_address('BOOL', first.offset, first.bit, db_number=db_number)
-                    raise ValueError(f'地址冲突：{first.description} 与 {second.description} 共用了同一位 {addr}')
-                continue
-            if first.offset < second.offset + second.size and second.offset < first.offset + first.size:
-                addr1 = format_db_address(first.data_type, first.offset, first.bit, db_number=db_number)
-                addr2 = format_db_address(second.data_type, second.offset, second.bit, db_number=db_number)
-                r1 = f'{first.offset}～{first.offset + first.size - 1}' if first.size > 1 else str(first.offset)
-                r2 = f'{second.offset}～{second.offset + second.size - 1}' if second.size > 1 else str(second.offset)
-                raise ValueError(
-                    f'地址冲突：{first.description}（{addr1}，占字节 {r1}）'
-                    f'与 {second.description}（{addr2}，占字节 {r2}）重叠'
-                )
-
-
-def validate_distinct_from_outer_db(profile: DBMappingProfile) -> None:
-    """Enforce that page DB addresses never collide with outer auto-mode DB2.DBB0..69."""
-    if profile.db_number != DEFAULT_OUTER_PROFILE.db_number:
-        return
-    checked = list(profile.points) + list(profile.reserved_by_name.values())
-    for pt in checked:
-        if pt.offset < OUTER_INPUT_END_BYTE:
-            addr = format_db_address(pt.data_type, pt.offset, pt.bit, db_number=profile.db_number)
-            raise ValueError(
-                f'地址冲突：{pt.description}（{addr}）与外边自动模式的 DB{DEFAULT_DB_NUMBER} 输入区'
-                f'（DB{DEFAULT_DB_NUMBER}.DBB0～{OUTER_INPUT_END_BYTE - 1}）不能相同或重叠；'
-                f'请修改为 {DEFAULT_SIM_INPUT_SHIFT} 及以上偏移，或更换其他 DB 块号（如 DB100）'
-            )
-
-
-def _file_signature(path: Path | None) -> tuple[str, bool, int, int]:
-    if path is None:
-        return ('', False, 0, 0)
-    try:
-        stat = path.stat()
-        return (str(path), True, stat.st_mtime_ns, stat.st_size)
-    except OSError:
-        return (str(path), False, 0, 0)
-
-
-def _build_sim_profile_from_dict(raw: dict[str, Any]) -> DBMappingProfile:
-    if not isinstance(raw, dict):
-        raise ValueError('DB 地址配置文件格式无效')
-    raw_db = raw.get('db_number', DEFAULT_SIM_PROFILE.db_number)
-    if isinstance(raw_db, bool):
-        raise ValueError('DB 块号必须是正整数')
-    try:
-        db_number = int(raw_db)
-    except (TypeError, ValueError) as exc:
-        raise ValueError('DB 块号必须是正整数') from exc
-    if not (1 <= db_number <= MAX_DB_NUMBER):
-        raise ValueError(f'DB 块号必须在 1～{MAX_DB_NUMBER} 之间')
-
-    point_overrides = raw.get('points') or {}
-    reserved_overrides = raw.get('reserved') or {}
-    if not isinstance(point_overrides, dict) or not isinstance(reserved_overrides, dict):
-        raise ValueError('点位地址映射必须是对象')
-
-    built_points: list[DB100Point] = []
-    for default_pt in DEFAULT_SIM_PROFILE.points:
-        if default_pt.name in point_overrides:
-            off, bit = parse_point_address(
-                point_overrides[default_pt.name],
-                default_pt.data_type,
-                expected_db=db_number,
-                label=default_pt.description,
-            )
-            built_points.append(replace(default_pt, offset=off, bit=bit))
-        else:
-            built_points.append(default_pt)
-
-    built_reserved: dict[str, DB100Point] = {}
-    for key, default_pt in DEFAULT_SIM_PROFILE.reserved_by_name.items():
-        if key in reserved_overrides:
-            off, bit = parse_point_address(
-                reserved_overrides[key],
-                default_pt.data_type,
-                expected_db=db_number,
-                label=default_pt.description,
-            )
-            built_reserved[key] = replace(default_pt, offset=off, bit=bit)
-        else:
-            built_reserved[key] = default_pt
-
-    all_points = built_points + list(built_reserved.values())
-    validate_profile_no_overlaps(all_points, db_number)
-    size = max(p.offset + p.size for p in all_points)
-    profile = DBMappingProfile(
-        db_number=db_number,
-        points=tuple(built_points),
-        points_by_name={p.name: p for p in built_points},
-        reserved_by_name=built_reserved,
-        db_size=size,
-    )
-    validate_distinct_from_outer_db(profile)
-    return profile
-
-
-def load_sim_db_mapping(*, force: bool = False) -> DBMappingProfile:
-    """Load the page-scoped DB mapping profile from DATA_DIR/plc_sim_db_mapping.json."""
-    global _sim_profile, _sim_loaded_signature
-    with _sim_lock:
-        path = sim_mapping_file_path()
-        sig = _file_signature(path)
-        if not force and _sim_loaded_signature == sig:
-            return _sim_profile
-        if not sig[1] or path is None:
-            _sim_profile = DEFAULT_SIM_PROFILE
-            _sim_loaded_signature = sig
-            return _sim_profile
-        try:
-            raw = json.loads(path.read_text(encoding='utf-8-sig'))
-            _sim_profile = _build_sim_profile_from_dict(raw)
-        except Exception:
-            _sim_profile = DEFAULT_SIM_PROFILE
-        _sim_loaded_signature = sig
-        return _sim_profile
-
-
-def get_sim_db_profile() -> DBMappingProfile:
-    return load_sim_db_mapping()
-
-
-def is_custom_sim_mapping() -> bool:
-    profile = get_sim_db_profile()
-    if profile.db_number != DEFAULT_SIM_PROFILE.db_number:
-        return True
-    for pt in profile.points:
-        default_pt = DEFAULT_SIM_PROFILE.points_by_name[pt.name]
-        if (pt.offset, pt.bit) != (default_pt.offset, default_pt.bit):
-            return True
-    for key, pt in profile.reserved_by_name.items():
-        default_pt = DEFAULT_SIM_PROFILE.reserved_by_name[key]
-        if (pt.offset, pt.bit) != (default_pt.offset, default_pt.bit):
-            return True
-    return False
-
-
-def save_sim_db_mapping(
-    db_number: int,
-    point_addresses: dict[str, Any] | None = None,
-    reserved_addresses: dict[str, Any] | None = None,
-) -> DBMappingProfile:
-    """Validate (no overlaps, distinct from outer DB2.DBB0..69), persist, and activate."""
-    global _sim_profile, _sim_loaded_signature
-    with _sim_lock:
-        current = load_sim_db_mapping()
-        merged_points = {
-            pt.name: {'offset': pt.offset, 'bit': pt.bit}
-            for pt in current.points
-        }
-        for name, val in (point_addresses or {}).items():
-            if name not in DEFAULT_SIM_PROFILE.points_by_name:
-                raise ValueError(f'未知的 PLC 点位：{name}')
-            merged_points[name] = val
-
-        merged_reserved = {
-            key: {'offset': pt.offset, 'bit': pt.bit}
-            for key, pt in current.reserved_by_name.items()
-        }
-        for key, val in (reserved_addresses or {}).items():
-            if key not in DEFAULT_SIM_PROFILE.reserved_by_name:
-                raise ValueError(f'未知的保留点位：{key}')
-            merged_reserved[key] = val
-
-        profile = _build_sim_profile_from_dict({
-            'db_number': db_number,
-            'points': merged_points,
-            'reserved': merged_reserved,
-        })
-
-        data = {
-            'version': 1,
-            'db_number': profile.db_number,
-            'points': {pt.name: {'offset': pt.offset, 'bit': pt.bit} for pt in profile.points},
-            'reserved': {k: {'offset': pt.offset, 'bit': pt.bit} for k, pt in profile.reserved_by_name.items()},
-        }
-        path = sim_mapping_file_path()
-        if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f'plc-sim-db-{uuid.uuid4().hex}.tmp')
-            try:
-                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-                tmp.replace(path)
-            finally:
-                tmp.unlink(missing_ok=True)
-        _sim_profile = profile
-        _sim_loaded_signature = _file_signature(path)
-        return profile
-
-
-def shift_sim_db_mapping(base_offset: int, *, db_number: int | None = None) -> DBMappingProfile:
-    """Shift standard input/output layout uniformly by base_offset on the page DB profile."""
-    if isinstance(base_offset, bool):
-        raise ValueError('起始字节偏移必须是整数')
-    try:
-        shift = int(base_offset)
-    except (TypeError, ValueError) as exc:
-        raise ValueError('起始字节偏移必须是整数') from exc
-    if not (0 <= shift <= MAX_BYTE_OFFSET - 102):
-        raise ValueError(f'起始字节偏移必须在 0～{MAX_BYTE_OFFSET - 102} 之间')
-    target_db = get_sim_db_profile().db_number if db_number is None else int(db_number)
-    if target_db == DEFAULT_DB_NUMBER and shift < OUTER_INPUT_END_BYTE:
-        raise ValueError(
-            f'DB{DEFAULT_DB_NUMBER} 下起始偏移不能小于 {OUTER_INPUT_END_BYTE}（外边自动模式已占用 0～{OUTER_INPUT_END_BYTE - 1}）；'
-            '请改用其他 DB 块号（如 DB100）或设置偏移 ≥ 102'
-        )
-    points = {
-        pt.name: {'offset': pt.offset + shift, 'bit': pt.bit}
-        for pt in DEFAULT_DB100_POINTS
-    }
-    reserved = {
-        key: {'offset': pt.offset + shift, 'bit': pt.bit}
-        for key, pt in DEFAULT_RESERVED_INPUT_POINTS.items()
-    }
-    return save_sim_db_mapping(target_db, points, reserved)
-
-
-def reset_sim_db_mapping(*, delete_file: bool = True) -> DBMappingProfile:
-    """Restore default page DB profile (DB2 inputs 102..171, outputs 70..101)."""
-    global _sim_profile, _sim_loaded_signature
-    with _sim_lock:
-        path = sim_mapping_file_path()
-        if delete_file and path is not None:
-            path.unlink(missing_ok=True)
-        _sim_profile = DEFAULT_SIM_PROFILE
-        _sim_loaded_signature = _file_signature(path)
-        return _sim_profile
 
 
 def encode_value(point: DB100Point, value: Any) -> bytes:
@@ -527,7 +581,7 @@ def _decode_s7_string(point: DB100Point, data: bytes) -> str:
     if maximum <= max_chars and current <= maximum:
         return data[2:2 + current].decode('ascii').strip()
     # Compatibility fallback for raw ASCII / CHAR[N] written without the 2-byte S7
-    # STRING header (e.g. PLC test tools writing String/CHAR directly at DBB102).
+    # STRING header.
     # Printable ASCII bytes (0x20..0x7E) never overlap valid STRING[20] max headers (0..20).
     raw_region = data[:max_chars]
     if 0x20 <= raw_region[0] <= 0x7E and all(b == 0 or 0x20 <= b <= 0x7E for b in raw_region):
@@ -551,21 +605,54 @@ def decode_value(point: DB100Point, data: bytes) -> Any:
     raise ValueError(f'不支持的数据类型: {point.data_type}')
 
 
-def position_values(payload):
-    """Validate all six offsets before writing any, rounding to Siemens REAL."""
-    values = {}
-    for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2'):
-        keys = (f'layer_delta_{axis}', f'compensation_{axis}', f'offset_{axis}')
-        key = next((key for key in keys if key in payload), None)
-        if key is None:
-            if axis.endswith('2') and not any(
-                f'{prefix}_{a}' in payload
-                for prefix in ('layer_delta', 'compensation', 'offset')
-                for a in ('x2', 'y2', 'z2')
-            ):
-                values[axis] = 0.0
-                continue
-            raise ValueError(f'缺少补偿 {axis}，必须提供两组 XYZ')
-        point = DEFAULT_POINTS_BY_NAME[f'layer_delta_{axis}']
-        values[axis] = decode_value(point, encode_value(point, payload[key]))
+def normalize_rack_slot(rack_slot: Any = 1) -> int:
+    if isinstance(rack_slot, bool) or str(rack_slot) not in ('1', '2'):
+        raise ValueError(f'料架编号必须为 1 或 2，实际为 {rack_slot!r}')
+    return int(rack_slot)
+
+
+def rack_z_point_names(rack_slot: int = 1) -> tuple[str, ...]:
+    slot = normalize_rack_slot(rack_slot)
+    return tuple(f'layer_delta_z{slot}_{index}' for index in range(RACK_Z_SLOT_COUNT))
+
+
+def position_z_values(payload: dict[str, Any], *, rack_slot: int = 1) -> dict[str, float]:
+    """Validate and round Z_1[0..4] or Z_2[0..4] to Siemens REAL.
+
+    Index 0 is always 0.0; indices 1..4 map to computed Z deviations for
+    groups A..D and default to 0.0 whenever absent or not computed.
+    """
+    slot = normalize_rack_slot(rack_slot)
+    names = rack_z_point_names(slot)
+    raw_sequence = payload.get('z_compensations') if isinstance(payload, dict) else None
+    key_candidates = {
+        1: (names[1], f'z_{slot}_1', 'layer_delta_z', 'compensation_z', 'offset_z', 'z'),
+        2: (names[2], f'z_{slot}_2', 'layer_delta_z2', 'compensation_z2', 'offset_z2', 'z2'),
+        3: (names[3], f'z_{slot}_3', 'layer_delta_z3', 'compensation_z3', 'offset_z3', 'z3'),
+        4: (names[4], f'z_{slot}_4', 'layer_delta_z4', 'compensation_z4', 'offset_z4', 'z4'),
+    }
+    points_map = get_active_profile().points_by_name
+    values: dict[str, float] = {}
+    for index, name in enumerate(names):
+        point = points_map[name]
+        if index == 0:
+            raw_val: Any = 0.0
+        elif raw_sequence is not None:
+            raw_val = raw_sequence[index] if index < len(raw_sequence) and raw_sequence[index] is not None else 0.0
+        else:
+            raw_val = 0.0
+            if isinstance(payload, dict):
+                for key in key_candidates[index]:
+                    if key in payload:
+                        raw_val = 0.0 if payload[key] is None else payload[key]
+                        break
+        if isinstance(raw_val, bool):
+            raise ValueError(f'{name} 不能写入布尔值')
+        rounded = decode_value(point, encode_value(point, raw_val))
+        values[name] = 0.0 if rounded == 0.0 else rounded
     return values
+
+
+def position_values(payload: dict[str, Any], *, rack_slot: int = 1) -> dict[str, float]:
+    """Validate all five rack Z offsets before writing any, rounding to Siemens REAL."""
+    return position_z_values(payload, rack_slot=rack_slot)

@@ -28,12 +28,11 @@ class FirstGroupTests(SimpleTestCase):
             self.assertFalse(values.get('position_done', False))
             return first_group_position(self.result, self.recipe)
         step(state, PLC(), capture)
-        self.assertTrue(state['ok'])
-        self.assertEqual([values['layer_delta_'+a] for a in 'xyz'], [1.25,-2.5,3.75])
-        self.assertEqual([POINTS_BY_NAME['layer_delta_'+a].offset for a in 'xyz'], [72,76,80])
-        self.assertEqual([values['layer_delta_'+a+'2'] for a in 'xyz'], [91,92,93])
-        self.assertEqual([POINTS_BY_NAME['layer_delta_'+a+'2'].offset for a in 'xyz'], [84,88,92])
-        self.assertEqual({name for name, _ in writes}, {'layer_delta_' + axis for axis in ('x','y','z','x2','y2','z2')})
+        self.assertEqual(state['ok'], True)
+        self.assertEqual([values[f'layer_delta_z1_{i}'] for i in range(5)], [0.0, 3.75, 93.0, 0.0, 0.0])
+        self.assertEqual([POINTS_BY_NAME[f'layer_delta_z1_{i}'].offset for i in range(5)], [212, 216, 220, 224, 228])
+        self.assertEqual([POINTS_BY_NAME[f'layer_delta_z2_{i}'].offset for i in range(5)], [232, 236, 240, 244, 248])
+        self.assertEqual({name for name, _ in writes}, {f'layer_delta_z1_{i}' for i in range(5)})
         count = len(writes)
         step(state, PLC(), lambda *_: self.fail('same trigger captured twice'))
         self.assertEqual(len(writes), count)
@@ -120,24 +119,24 @@ class CaptureRouteTests(TestCase):
 class NewDBContractTests(SimpleTestCase):
     def test_six_reals_do_not_overlap_control_bits(self):
         from .adapters.plc import PLCAdapter, MemoryPLCTransport
-        from .plc_db100 import DB_SIZE
+        from .plc_db100 import DB_SIZE, rack_z_point_names
         plc = PLCAdapter(MemoryPLCTransport())
-        self.assertEqual(DB_SIZE, 102)
+        self.assertEqual(DB_SIZE, 252)
         plc.write_point('rack_type_code', 2)
         plc.write_point('rack_type_code', 1)
         self.assertEqual(plc.read_point('rack_type_code'), 1)
         plc.write_point('rack_type_code_2', 3)
         plc.write_point('rack_working_2', True)
-        values = dict(zip(('x','y','z','x2','y2','z2'), (1.25,-2.5,3.75,4.5,5.25,-6.5)))
-        plc.send_rack_offsets({f'offset_{a}': v for a,v in values.items()})
-        for a,v in values.items():
-            self.assertEqual(plc.read_point(f'layer_delta_{a}'), v)
+        plc.send_rack_offsets({'offset_z': 3.75, 'offset_z2': -6.5}, rack_slot=1)
+        self.assertEqual([plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.75, -6.5, 0.0, 0.0])
+        plc.send_rack_offsets({'z_compensations': [9.9, 1.25, 2.5, -3.5, 4.5]}, rack_slot=2)
+        self.assertEqual([plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 1.25, 2.5, -3.5, 4.5])
         self.assertEqual(plc.read_point('rack_type_code'), 1)
         self.assertEqual(plc.read_point('rack_type_code_2'), 3)
         self.assertTrue(plc.read_point('rack_working_2'))
         before = bytes(plc.transport.buffer)
         with self.assertRaises(ValueError):
-            plc.send_rack_offsets({'offset_x': 99})
+            plc.send_rack_offsets({'offset_z': float('nan')}, rack_slot=1)
         self.assertEqual(bytes(plc.transport.buffer), before)
 
     def test_foam_result_matches_verdict_then_reset(self):
@@ -166,8 +165,7 @@ class NewDBContractTests(SimpleTestCase):
             return {'is_success':True,'compensation_x':1,'compensation_y':2,'compensation_z':3}
         step(state, plc, capture)
         self.assertTrue(state['ok'])
-        for a, expected in zip(('x','y','z','x2','y2','z2'), (1,2,3,0,0,0)):
-            self.assertEqual(plc.read_point(f'layer_delta_{a}'), expected)
+        self.assertEqual([plc.read_point(f'layer_delta_z1_{i}') for i in range(5)], [0.0, 3.0, 0.0, 0.0, 0.0])
 
 
 class StationContractTests(SimpleTestCase):
@@ -201,8 +199,7 @@ class StationContractTests(SimpleTestCase):
         service.vision.calculate_position_offsets.side_effect = calculate
         cycle = Mock(io_state={})
         service._position_trigger(cycle, {'position_trigger':True})
-        for a,v in zip(('x','y','z','x2','y2','z2'),range(1,7)):
-            self.assertEqual(service.plc.read_point(f'layer_delta_{a}'),v)
+        self.assertEqual([service.plc.read_point(f'layer_delta_z1_{i}') for i in range(5)], [0.0, 3.0, 6.0, 0.0, 0.0])
         self.assertTrue(service.plc.read_point('position_done'))
         self.assertTrue(service.plc.read_point('position_success'))
         self.assertEqual(cycle.positioning_matrix,[[1,2,3],[4,5,6]])

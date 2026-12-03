@@ -9,7 +9,7 @@ from datetime import datetime
 from django.utils import timezone
 from apps.devices.services import get_plc_adapter
 from apps.devices.adapters.plc import MemoryPLCTransport
-from apps.devices.plc_db100 import position_values
+from apps.devices.plc_db100 import normalize_rack_slot, position_z_values
 from apps.devices.plc_position_debug import ownership, active, dual_group_position
 from apps.devices.log_context import traced
 
@@ -45,50 +45,42 @@ class PLCCompensationWriter:
         result_id: Optional[int] = None,
         validate: bool = True,
         second_group: Optional[Dict] = None,
+        rack_slot: int = 1,
+        z_compensations: Optional[list] = None,
     ) -> Dict:
         """
         写入补偿值到PLC
-        
-        Args:
-            compensation: 补偿值数据
-            layer_no: 层号
-            position_no: 位置号
-            rack_side: 料架侧面
-            recipe_id: 配方ID
-            result_id: 结果ID
-            validate: 是否验证
-            
-        Returns:
-            写入结果字典
         """
+        slot = normalize_rack_slot(rack_slot)
         self.logger.info(
-            f"准备写入补偿值到PLC: 层={layer_no}, "
+            f"准备写入料架{slot}层高Z补偿到PLC: 层={layer_no}, "
             f"X={compensation.compensation_x:.2f}mm, "
             f"Y={compensation.compensation_y:.2f}mm, "
             f"Z={compensation.compensation_z:.2f}mm"
         )
         from apps.devices.listener_logs import event
-        audit = dict(result_id=result_id, recipe_id=recipe_id, layer=layer_no)
-        event('plc', '收到补偿写入请求', '校验并写入两组补偿', '开始处理', **audit)
-        
+        audit = dict(result_id=result_id, recipe_id=recipe_id, layer=layer_no, rack_slot=slot)
+        event('plc', '收到补偿写入请求', f'校验并写入料架{slot} Z_{slot}[0..4]', '开始处理', **audit)
+
         # 验证补偿值
         if validate and not compensation.is_valid:
             error_msg = f"补偿值无效，拒绝写入PLC: {compensation.validation_message}"
             event('plc', error_msg, '校验补偿', '拒绝写入，未操作 PLC', level='ERROR', **audit)
             self.logger.warning(error_msg)
-            
+
             if result_id:
                 self._update_result_plc_status(result_id, 'REJECTED', error_msg)
-            
+
             return {
                 'success': False,
                 'rejected': True,
                 'error': error_msg
             }
-        
-        # 准备PLC数据
+
+        # 准备PLC数据（本机保留完整 XYZ，写入 PLC 仅写 Z[0..4]）
         plc_payload = {
             'task_kind': 'RACK_3D_LOCATION',
+            'rack_slot': slot,
             'side': rack_side,
             'position_no': position_no or 1,
             'layer_no': layer_no,
@@ -98,32 +90,35 @@ class PLCCompensationWriter:
             'offset_z': round(compensation.compensation_z, 2),
             'offset_rz': round(compensation.compensation_rz, 3),
             'confidence': round((
-                compensation.confidence_x + 
-                compensation.confidence_y + 
+                compensation.confidence_x +
+                compensation.confidence_y +
                 compensation.confidence_z
             ) / 3, 3),
             'compensation_valid': compensation.is_valid,
             'timestamp': datetime.now().isoformat()
         }
-        
-        # An absent B group is written as zeros, never reused from the last frame.
+
         adapter = None
         try:
             if second_group:
                 for axis in 'xyz':
                     plc_payload[f'offset_{axis}2'] = second_group[axis]
-            values = position_values(plc_payload)
+            if z_compensations is not None:
+                plc_payload['z_compensations'] = list(z_compensations)
+            z_values = position_z_values(plc_payload, rack_slot=slot)
+            plc_payload['z_values'] = z_values
             with ownership() as (state, save):
                 if active(state):
                     raise ValueError('自动联调运行中，请先停止监听再写入补偿')
                 adapter = get_plc_adapter()
-
-                # Current DB2 exposes six REAL compensation values, no completion bits.
-                # The adapter validates all values before writing and verifies all six.
-                adapter.send_rack_offsets({f'offset_{axis}': value for axis, value in values.items()})
+                adapter.send_rack_offsets(plc_payload, rack_slot=slot)
             simulated = isinstance(adapter.transport, MemoryPLCTransport)
-            message = '补偿已写入模拟PLC并回读验证' if simulated else '双组补偿已写入PLC并回读验证'
-            event('plc', '六个补偿值写入并回读一致', '完成补偿回写', message, values=values, **audit)
+            message = (
+                f'料架{slot}层高Z补偿已写入模拟PLC并回读验证'
+                if simulated else f'料架{slot}层高Z补偿已写入PLC并回读验证'
+            )
+            event('plc', f'料架{slot} Z_{slot}[0..4] 写入并回读一致', '完成补偿回写', message,
+                  z_values=z_values, values={'x': plc_payload['offset_x'], 'y': plc_payload['offset_y'], 'z': plc_payload['offset_z']}, **audit)
             if result_id:
                 self._update_result_plc_status(
                     result_id,
@@ -131,7 +126,7 @@ class PLCCompensationWriter:
                     '',
                     plc_payload
                 )
-            
+
             return {
                 'success': True,
                 'simulated': simulated,
@@ -211,7 +206,9 @@ class PLCCompensationWriter:
                     recipe_id=result.recipe_id,
                     result_id=result_id,
                     validate=validate,
-                    second_group={axis: grouped[f'compensation_{axis}2'] for axis in 'xyz'},
+                    second_group={axis: grouped.get(f'compensation_{axis}2', 0.0) for axis in 'xyz'},
+                    rack_slot=getattr(result.recipe, 'capture_pose_slot', 1) or 1,
+                    z_compensations=grouped.get('z_compensations'),
                 )
         
         except RackLocationResult.DoesNotExist:

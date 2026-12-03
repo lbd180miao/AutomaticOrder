@@ -19,10 +19,7 @@ def get_device_adapter(**kwargs):
 
 
 def get_plc_adapter():
-    """根据运行模式返回手动模拟 PLC 或真实 S7 PLC 适配器。"""
-    from . import plc_simulation
-    if plc_simulation.is_enabled():
-        return plc_simulation.get_adapter()
+    """返回真实 S7 PLC 适配器。"""
     device = Device.objects.filter(
         device_type=DeviceType.PLC, enabled=True,
     ).order_by('code').first()
@@ -39,7 +36,7 @@ def get_plc_adapter():
         slot=config.get('slot', 1),
         tcp_port=config.get('tcp_port', 102),
         heartbeat_interval=config.get('heartbeat_interval', 1),
-        audit_heartbeat=True,
+        audit_heartbeat=False,
     )
 
 

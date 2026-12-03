@@ -21,9 +21,7 @@ class ProcessSnapshotTests(TestCase):
                     'sampled_at': time.monotonic(), 'values': {
                         'rack_barcode': 'NEW', 'product_barcode': 'P2', 'rack_working': True,
                     },
-                }), \
-                patch('apps.devices.plc_simulation.is_enabled', return_value=False), \
-                patch('apps.devices.plc_simulation.is_real_plc_auto', return_value=False):
+                }):
             response = self.client.get('/devices/api/health/?view=inspection&process=1')
         self.assertEqual(response.status_code, 200)
         data = response.json()

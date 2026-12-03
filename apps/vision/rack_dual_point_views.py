@@ -1,4 +1,5 @@
 """Point-cloud template registration and ROI editing; no PLC I/O."""
+import copy
 import json
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -116,12 +117,19 @@ def prepare(request):
             reference = None
             config = {**draft_config(w, h), 'algorithm': algorithm,
                       'rack_layers': recipe.layer_count if recipe else 3}
+        raw_reference = reference
         if reference:
-            from .rack_rivet import valid_point
-            coordinates = [p['xyz'] for p in reference['measurement']['points'] if valid_point(p)]
-            reference = {'measurement': {**reference['measurement'],
+            from .rack_rivet import resolve_point_xyz
+            ref_measurement = reference['measurement']
+            coordinates = [xyz for p in ref_measurement['points']
+                           if (xyz := resolve_point_xyz(p, ref_measurement)) is not None]
+            reference = {'measurement': {**ref_measurement,
                          'center_xyz': np.asarray(coordinates, dtype=float).mean(axis=0).tolist()
                          if coordinates else None}}
+        from .rack_rivet import teaching_reason
+        ready_status = ('原图、ROI 与标准模板已准备；点击「开始计算」即可按当前 ROI 计算差值'
+                        if not teaching_reason(raw_reference, config)
+                        else '原图与 ROI 已准备；请先点击「开始计算」并在标准位置保存标准模板')
         return JsonResponse({'success': True, 'image_token': token, 'width': w, 'height': h,
                              'image_url': reverse('vision:rack_dual_point_image')+'?token='+token,
                              'depth_preview_url': reverse('vision:rack_dual_point_depth')+'?token='+cloud_token,
@@ -129,7 +137,7 @@ def prepare(request):
                              'pointcloud_name': cloud_path.parent.name+'/'+cloud_path.name,
                              'config': config or draft_config(w, h), 'recipe_id': recipe.pk if recipe else None,
                              'reference': reference,
-                             'three_d_status': '原图与 ROI 已准备；保存标准点云模板后点击「开始计算」'})
+                             'three_d_status': ready_status})
     except (OSError, ValueError, TypeError, KeyError, RackLocationRecipe.DoesNotExist) as exc:
         return error_response(exc)
 
@@ -192,7 +200,7 @@ def save_config(request):
             sync_recipe_layers(recipe)
             recipe.save(update_fields=['roi_config', 'layer_count', 'updated_at'])
         return JsonResponse({'success': True, 'recipe_id': recipe.pk, 'config': config,
-                             'message': 'ROI 配置已保存；若修改了区域或层数，请重新保存点云标准模板'})
+                             'message': 'ROI 配置已保存；调整 ROI 可直接按新区域计算差值，仅修改料架层数或标准位置时需重新保存标准模板'})
     except (OSError, ValueError, KeyError, TypeError, signing.BadSignature, RackLocationRecipe.DoesNotExist) as exc:
         return error_response(exc)
 
@@ -389,11 +397,12 @@ def cloud_match(request):
                     'teaching_reason': reason,
                     'reference': (recipe.roi_config or {}).get(reference_key), 'config': config,
                     'teach_token': _teaching_token(reference, recipe, data), 'plc_publish_allowed': False})
-            if reference and required_targets(config) != required_targets(reference['config']):
+            if reference and required_targets(config) != required_targets(reference.get('config') or {}):
                 raise ValueError('料架层数与标准模板不同，请重新保存点云标准模板')
-            if reference and config != reference['config']:
-                raise ValueError('ROI 已变化，请重新保存当前算法的点云标准模板')
+            if reason:
+                raise ValueError(reason)
             from .rack_cloud_service import evaluate_cloud
+            from .rack_cloud_match import sensor_id as frame_sensor_id
             from django.conf import settings
             media_root = Path(settings.MEDIA_ROOT).resolve()
             history_token = str(cloud_path.resolve().relative_to(media_root)) if cloud_path.resolve().is_relative_to(media_root) else ''
@@ -402,11 +411,22 @@ def cloud_match(request):
                 task=task, save_record=True, algorithm=algorithm, camera_image=image)
             teach_token = None
             if data.get('use_saved_config') and payload['result'].get('success'):
-                taught_reference = {**reference, 'measurement': payload['result'], 'taught_at': timezone.now().isoformat()}
+                clean_measurement = {
+                    k: v for k, v in payload['result'].items()
+                    if k not in ('delta_camera_mm', 'diagnostic_delta_camera_mm')
+                }
+                taught_reference = {
+                    **reference,
+                    'config': copy.deepcopy(config),
+                    'shape': list(package['cloud'].shape),
+                    'sensor_id': frame_sensor_id(package['metadata']),
+                    'measurement': clean_measurement,
+                    'taught_at': timezone.now().isoformat(),
+                }
                 teach_token = _teaching_token(taught_reference, recipe, data)
             return JsonResponse({'success': True, 'result': payload['result'], 'teach_token': teach_token,
                 'reference': payload['reference'], 'robot_result': payload['robot_result'],
-                'config': reference['config'], 'plc_publish_allowed': payload['plc_publish_allowed'],
+                'config': payload.get('recipe_config') or config, 'plc_publish_allowed': payload['plc_publish_allowed'],
                 'plc_payload': payload['plc_payload'],
                 'detection_only': payload.get('detection_only', False),
                 'plc_partial_groups': payload.get('plc_partial_groups', False),

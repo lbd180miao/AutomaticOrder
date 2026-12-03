@@ -17,9 +17,21 @@ from .plc_db100 import (
     DB100_POINTS,
     DB_NUMBER,
     ACTIVE_OUTPUT_NAMES,
+    SLOT_LABELS,
+    activate_db_slot,
+    copy_primary_to_copy,
+    format_db_address,
+    format_offset_text,
+    get_active_profile,
+    get_active_slot,
     get_db_number,
+    get_point,
     get_points,
     get_points_by_name,
+    normalize_mapping_slot,
+    reset_db_mapping,
+    save_db_mapping,
+    serialize_db_mapping,
 )
 
 
@@ -34,26 +46,14 @@ def api_device_health(request):
         import time
         from .health import STALE_AFTER
         from .heartbeat_status import snapshot as heartbeat_snapshot
-        from . import plc_simulation
         from apps.workflow.listener import input_status, listener_running
         sample = input_status()
         running = listener_running()
         plc_row = next((item for item in data.get('devices', []) if item.get('kind') == 'plc'), None)
         plc_state = plc_row.get('state') if plc_row else None
-        profile = plc_simulation.get_sim_db_profile() if (
-            plc_simulation.is_enabled() or plc_simulation.is_real_plc_auto()
-        ) else None
-        hb_point = profile.points_by_name.get('heartbeat') if profile else None
-        default_addr = (
-            f'DB{profile.db_number}.DBX{hb_point.offset}.{hb_point.bit}'
-            if profile and hb_point else 'DB2.DBX70.0'
-        )
-        default_short = f'{hb_point.offset}.{hb_point.bit}' if hb_point else '70.0'
         data['heartbeat'] = heartbeat_snapshot(
             listener_running=running,
             plc_state=plc_state,
-            default_address=default_addr,
-            default_short_address=default_short,
         )
         fresh = bool(running and sample.get('sampled_at') and
                      time.monotonic() - sample['sampled_at'] <= STALE_AFTER and
@@ -66,6 +66,7 @@ def api_device_health(request):
             'rack_working',
             'rack_working_2',
             'position_trigger',
+            'position_trigger_2',
             'boxing_trigger',
             'boxing_trigger_2',
         )
@@ -134,53 +135,58 @@ def _close_debug_plc(adapter):
 PLC_SCENES = (
     {
         'key': 'barcode', 'number': 1, 'name': '产品条码读取与绑定',
-        'subtitle': '扫码完成 22.0 上升沿读取新条码（允许同码）；料箱 1/2 工作中为 true 即绑定对应料框',
+        'subtitle': '扫码完成 164.0 上升沿读取新条码（允许同码）；料箱 1/2 工作中为 true 即绑定对应料框',
         'phases': ('WAIT_PRODUCT', 'WAIT_MARK_RESET'),
         'points': (
-            ('当前产品条码', 'product_barcode', 'DBB0', 'IN', 'text'),
-            ('扫码完成', 'scan_complete', 'DBX22.0', 'IN', 'trigger'),
-            ('料箱 1 工作中', 'rack_working', 'DBX68.7', 'IN', 'state'),
-            ('料箱 2 工作中', 'rack_working_2', 'DBX69.0', 'IN', 'state'),
+            ('当前产品条码', 'product_barcode', 'DBB142', 'IN', 'text'),
+            ('扫码完成', 'scan_complete', 'DBX164.0', 'IN', 'trigger'),
+            ('料箱 1 工作中', 'rack_working', 'DBX210.7', 'IN', 'state'),
+            ('料箱 2 工作中', 'rack_working_2', 'DBX211.0', 'IN', 'state'),
         ),
     },
     {
         'key': 'rack', 'number': 2, 'name': '料框入站检查',
-        'subtitle': '两路料框码 DBB24 / DBB46：分别读取并查询 MES',
+        'subtitle': '两路料框码 DBB166 / DBB188：分别读取并查询 MES',
         'phases': ('WAIT_RACK', 'WAIT_RACK_RESET', 'WAIT_RECIPE_VERIFY', 'WAIT_RECIPE_RESET'),
         'points': (
-            ('料框码 1', 'rack_barcode', 'DBB24', 'IN', 'text'),
-            ('料框码 2', 'rack_barcode_2', 'DBB46', 'IN', 'text'),
+            ('料框码 1', 'rack_barcode', 'DBB166', 'IN', 'text'),
+            ('料框码 2', 'rack_barcode_2', 'DBB188', 'IN', 'text'),
             ('料架种类 1', 'rack_type_code', 'DBW98', 'OUT', 'text'),
             ('料架种类 2', 'rack_type_code_2', 'DBW100', 'OUT', 'text'),
         ),
     },
     {
         'key': 'position', 'number': 3, 'name': '料架定位补偿',
-        'subtitle': 'DB2.DBX68.3：仅 0→1 触发，回写两组 XYZ',
+        'subtitle': 'DB2.DBX210.3（料架1）/ DB2.DBX211.1（料架2）：读到 True 触发 3D 拍照，回写层高视觉补偿 Z_1/Z_2[0..4]',
         'phases': ('WAIT_POSITION', 'WAIT_POSITION_RESET'),
         'points': (
-            ('3D 定位触发', 'position_trigger', 'DBX68.3', 'IN', 'trigger'),
-            ('当前层补偿 ΔX', 'layer_delta_x', 'DBD72', 'OUT', 'real'),
-            ('当前层补偿 ΔY', 'layer_delta_y', 'DBD76', 'OUT', 'real'),
-            ('当前层补偿 ΔZ', 'layer_delta_z', 'DBD80', 'OUT', 'real'),
-            ('当前层补偿 ΔX2', 'layer_delta_x2', 'DBD84', 'OUT', 'real'),
-            ('当前层补偿 ΔY2', 'layer_delta_y2', 'DBD88', 'OUT', 'real'),
-            ('当前层补偿 ΔZ2', 'layer_delta_z2', 'DBD92', 'OUT', 'real'),
+            ('3D 定位触发 1', 'position_trigger', 'DBX210.3', 'IN', 'trigger'),
+            ('3D 定位触发 2', 'position_trigger_2', 'DBX211.1', 'IN', 'trigger'),
+            ('料架1 Z_1[0]', 'layer_delta_z1_0', 'DBD212', 'OUT', 'real'),
+            ('料架1 Z_1[1]', 'layer_delta_z1_1', 'DBD216', 'OUT', 'real'),
+            ('料架1 Z_1[2]', 'layer_delta_z1_2', 'DBD220', 'OUT', 'real'),
+            ('料架1 Z_1[3]', 'layer_delta_z1_3', 'DBD224', 'OUT', 'real'),
+            ('料架1 Z_1[4]', 'layer_delta_z1_4', 'DBD228', 'OUT', 'real'),
+            ('料架2 Z_2[0]', 'layer_delta_z2_0', 'DBD232', 'OUT', 'real'),
+            ('料架2 Z_2[1]', 'layer_delta_z2_1', 'DBD236', 'OUT', 'real'),
+            ('料架2 Z_2[2]', 'layer_delta_z2_2', 'DBD240', 'OUT', 'real'),
+            ('料架2 Z_2[3]', 'layer_delta_z2_3', 'DBD244', 'OUT', 'real'),
+            ('料架2 Z_2[4]', 'layer_delta_z2_4', 'DBD248', 'OUT', 'real'),
         ),
     },
     {
         'key': 'product', 'number': 4, 'name': '泡棉视觉检测',
-        'subtitle': 'DB2.DBX68.4 上升沿按配方检测时间录制并检测，结果写 DBX96.1',
+        'subtitle': 'DB2.DBX210.4 上升沿按配方检测时间录制并检测，结果写 DBX96.1',
         'phases': ('WAIT_PRODUCT', 'WAIT_MARK_RESET', 'WAIT_FOAM', 'WAIT_FOAM_RESET'),
-        'points': (('2D 触发', 'foam_trigger', 'DBX68.4', 'IN', 'trigger'), ('泡棉检测结果', 'foam_ok', 'DBX96.1', 'OUT', 'result'),),
+        'points': (('2D 触发', 'foam_trigger', 'DBX210.4', 'IN', 'trigger'), ('泡棉检测结果', 'foam_ok', 'DBX96.1', 'OUT', 'result'),),
     },
     {
         'key': 'upload', 'number': 5, 'name': '装箱完成与 MES 上传',
-        'subtitle': 'DB2.DBX68.5 / 68.6：分别上升沿上传料框 1 / 2',
+        'subtitle': 'DB2.DBX210.5 / 210.6：分别上升沿上传料框 1 / 2',
         'phases': ('WAIT_BOXING', 'WAIT_BOXING_RESET', 'COMPLETED'),
         'points': (
-            ('MES 封箱上传触发 1', 'boxing_trigger', 'DBX68.5', 'IN', 'trigger'),
-            ('MES 封箱上传触发 2', 'boxing_trigger_2', 'DBX68.6', 'IN', 'trigger'),
+            ('MES 封箱上传触发 1', 'boxing_trigger', 'DBX210.5', 'IN', 'trigger'),
+            ('MES 封箱上传触发 2', 'boxing_trigger_2', 'DBX210.6', 'IN', 'trigger'),
         ),
     },
 )
@@ -230,6 +236,8 @@ def _build_station_snapshot(plc, plc_connected, heartbeat_age, cycle, recent_sig
         'workstation_locked': cycle.is_locked if cycle else False,
     }
 
+    active_points = get_points_by_name()
+    active_db = get_db_number()
     scenes = []
     for index, definition in enumerate(PLC_SCENES):
         if phase == StationPhase.COMPLETED:
@@ -245,13 +253,18 @@ def _build_station_snapshot(plc, plc_connected, heartbeat_age, cycle, recent_sig
         interactions = []
         scene_time = None
         for label, name, address, direction, kind in definition['points']:
+            pt = active_points.get(name)
+            live_addr = (
+                format_db_address(pt.data_type, pt.offset, pt.bit, db_number=active_db).split('.', 1)[1]
+                if pt is not None else address
+            )
             record = records_by_name.get(name)
             value = overrides.get(name, record.signal_value if record else None)
             recorded_at = record.recorded_at if record else None
             if recorded_at and (scene_time is None or recorded_at > scene_time):
                 scene_time = recorded_at
             interactions.append({
-                'label': label, 'name': name, 'address': address,
+                'label': label, 'name': name, 'address': live_addr,
                 'direction': direction,
                 'direction_label': 'PLC → 上位机' if direction == 'IN' else '上位机 → PLC',
                 'value': _format_signal_value(value, kind),
@@ -400,10 +413,20 @@ def status(request):
     template = 'devices/status.html'
     if section in ('inspections', 'rack', 'foam'):
         template = 'devices/latest_inspections.html'
+    active_profile = get_active_profile()
+    plc_point_meta = {
+        pt.name: {
+            'address': format_db_address(pt.data_type, pt.offset, pt.bit, db_number=active_profile.db_number),
+            'offset_text': format_offset_text(pt.data_type, pt.offset, pt.bit),
+        }
+        for pt in active_profile.points
+    }
     context = {
         'show_process': show_process,
         'section': section, 'rack': rack, 'rack_task': rack_task, 'rack_image': rack_image, 'rack_overlay': rack_overlay,
         'rack_error': rack_error,
+        'plc_db_number': active_profile.db_number,
+        'plc_point_meta': plc_point_meta,
         'entries': [],
     }
     if not section or section == 'inspections':
@@ -551,11 +574,11 @@ def api_plc_read(request):
             return JsonResponse({'success': False, 'error': '缺少点位名称'})
 
         # 验证点位名称是否存在
-        from apps.devices.plc_db100 import POINTS_BY_NAME
-        if point_name not in POINTS_BY_NAME:
+        active_points = get_points_by_name()
+        if point_name not in active_points:
             return JsonResponse({'success': False, 'error': f'未知的点位名称: {point_name}'})
 
-        point = POINTS_BY_NAME[point_name]
+        point = active_points[point_name]
 
         # 读取PLC数据
         from apps.devices.services import get_plc_adapter
@@ -607,11 +630,11 @@ def _api_plc_write(request):
             return JsonResponse({'success': False, 'error': '缺少写入值'})
 
         # 验证点位名称是否存在
-        from apps.devices.plc_db100 import POINTS_BY_NAME
-        if point_name not in POINTS_BY_NAME:
+        active_points = get_points_by_name()
+        if point_name not in active_points:
             return JsonResponse({'success': False, 'error': f'未知的点位名称: {point_name}'})
 
-        point = POINTS_BY_NAME[point_name]
+        point = active_points[point_name]
 
         # 检查点位方向（只能写入OUT方向的点位）
         if point.direction != 'OUT':
@@ -728,8 +751,6 @@ def api_plc_position_debug(request, mode="position"):
     from apps.vision.models import RackLocationRecipe, VisionRecipe
     from . import plc_foam_debug
     foam = mode == "foam"
-    trigger_point = "foam_trigger" if foam else "position_trigger"
-    trigger_address = "DB2.DBX68.4" if foam else "DB2.DBX68.3"
     try:
         data = json.loads(request.body)
         action = data.get('action')
@@ -742,6 +763,11 @@ def api_plc_position_debug(request, mode="position"):
                 layer = 0 if foam else int(data['layer_no'])
                 if not foam and not 1 <= layer <= recipe.layer_count:
                     raise ValueError(f'层号必须在 1 到 {recipe.layer_count} 之间')
+                from .plc_db100 import normalize_rack_slot
+                rack_slot = 1 if foam else normalize_rack_slot(data.get('rack_slot') or getattr(recipe, 'capture_pose_slot', 1) or 1)
+                trigger_point = "foam_trigger" if foam else ("position_trigger_2" if rack_slot == 2 else "position_trigger")
+                trigger_pt = get_point(trigger_point)
+                trigger_address = format_db_address(trigger_pt.data_type, trigger_pt.offset, trigger_pt.bit)
                 plc = None
                 try:
                     plc = get_plc_adapter()
@@ -755,6 +781,7 @@ def api_plc_position_debug(request, mode="position"):
                     _close_debug_plc(plc)
                 state.clear()
                 state.update(token=secrets.token_hex(24), mode=mode, recipe_id=recipe.pk, layer_no=layer,
+                             rack_slot=rack_slot, trigger_address=trigger_address,
                              phase='ARMING' if trigger else 'WAIT_TRIGGER', trigger=trigger,
                              count=0, expires=time.time()+15, done=False, ok=False,
                              message=(f'PLC通信正常，触发位为1；请先将{trigger_address}复位为0，再置1拍照'
@@ -801,7 +828,7 @@ def api_plc_position_debug(request, mode="position"):
 
 @require_POST
 def api_plc_foam_debug(request):
-    return JsonResponse({'success': False, 'error': '旧版单张泡棉联调接口已停用；68.4 按配方检测时间自动触发录像，请在检测页查看结果'}, status=410)
+    return JsonResponse({'success': False, 'error': '旧版单张泡棉联调接口已停用；210.4 按配方检测时间自动触发录像，请在检测页查看结果'}, status=410)
 
 
 def api_plc_logs(request):
@@ -829,23 +856,11 @@ def api_plc_logs(request):
     except ValueError as exc:
         return JsonResponse({'error': str(exc)}, status=400)
     window = PLCLogWindow.objects.get(pk=1)
-    from . import plc_simulation
-    from .plc_db100 import DEFAULT_OUTER_PROFILE, format_db_address, get_sim_db_profile
-    active_profile = get_sim_db_profile() if plc_simulation.is_enabled() else DEFAULT_OUTER_PROFILE
-    point_addresses = {
-        pt.name: f'{format_db_address(pt.data_type, pt.offset, pt.bit, db_number=active_profile.db_number)} · '
-                 f'{"Bool" if pt.data_type == "BOOL" else "String[20]" if pt.data_type == "STRING[20]" else pt.data_type}'
-        for pt in active_profile.points if pt.direction == 'IN'
-    }
     response = JsonResponse({'records': list(rows.order_by('-pk').values(
         'id', 'created_at', 'category', 'message', 'level', 'event_code', 'trace_id', 'cause', 'action', 'outcome', 'context')[:200]),
         'alarms': list(alarms.order_by('-pk').values(
             'id', 'created_at', 'category', 'message', 'level', 'event_code', 'trace_id')[:50]),
         'debug': debug_status(),
-        'manual_simulation': plc_simulation.is_enabled(),
-        'real_plc_auto': plc_simulation.is_real_plc_auto(),
-        'sim_input_range': plc_simulation.input_range_summary(),
-        'point_addresses': point_addresses,
         'inputs': input_status(), 'auto_start': settings.PLC_LISTENER_AUTO_START, 'running': listener_running(), 'next_clear_at': None})
     response['Cache-Control'] = 'no-store'
     return response
@@ -853,7 +868,6 @@ def api_plc_logs(request):
 
 @require_http_methods(["GET", "POST"])
 def settings_page(request):
-    from . import plc_simulation
     from camera_network import load, save, DEFAULTS
     current = settings.AUTOMATIC_ORDER
     camera_values = load(settings.DATA_DIR) or {
@@ -874,168 +888,100 @@ def settings_page(request):
             camera_error = '保存失败，请检查软件数据目录的写入权限后重试'
     return render(request, 'devices/settings.html', {
         'camera_values': camera_values,
+        'camera_defaults': DEFAULTS,
         'camera_error': camera_error,
         'camera_saved': camera_saved,
-        'manual_simulation': plc_simulation.is_enabled(),
-        'real_plc_auto': plc_simulation.is_real_plc_auto(),
-        'sim_input_range': plc_simulation.input_range_summary(),
+        'plc_mapping': serialize_db_mapping(),
     })
 
 
-def plc_simulation_page(request):
-    from . import plc_simulation
-    return render(request, 'devices/plc_simulation.html', {
-        'snapshot': plc_simulation.get_snapshot(),
+@require_http_methods(["GET"])
+def plc_points_page(request):
+    return render(request, 'devices/plc_points.html', {
+        'plc_mapping': serialize_db_mapping(),
     })
-
-
-def _recent_simulation_logs():
-    from .listener_logs import cleanup
-    from .models import PLCListenerLog
-    try:
-        cleanup()
-    except Exception:
-        pass
-    return list(
-        PLCListenerLog.objects
-        .exclude(category='connection')
-        .order_by('-pk')
-        .values('id', 'created_at', 'category', 'level', 'message', 'event_code')[:25]
-    )
 
 
 @require_http_methods(["GET", "POST"])
-def api_plc_simulation(request):
-    from . import plc_simulation
-
+def api_plc_points(request):
+    """查询、保存或恢复默认 PLC DB 块及各点位偏移配置（保存后立即全局生效）。"""
     if request.method == 'GET':
-        response = JsonResponse({
-            'success': True,
-            **plc_simulation.get_snapshot(),
-            'logs': _recent_simulation_logs(),
-        })
+        response = JsonResponse({'success': True, **serialize_db_mapping()})
         response['Cache-Control'] = 'no-store'
         return response
 
-    if request.content_type and 'application/json' in request.content_type:
-        try:
-            payload = json.loads(request.body.decode('utf-8') or '{}')
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return JsonResponse({'success': False, 'error': '无效的 JSON 请求数据'}, status=400)
-        if not isinstance(payload, dict):
-            return JsonResponse({'success': False, 'error': '请求体必须为 JSON 对象'}, status=400)
-    else:
-        payload = request.POST
-
-    action = str(payload.get('action') or '').strip()
     try:
-        if action == 'enable':
-            snapshot = plc_simulation.enable_simulation(reset=True)
-            msg = (
-                f'当前已在「自动读取真实 PLC」模式（{snapshot["input_range"]}），已保留真实 PLC 调试监听'
-                if snapshot.get('real_plc_auto') else
-                '已停止外边 PLC 自动模式，进入本页手动模拟模式'
-            )
-            data = {'success': True, 'message': msg, **snapshot}
-        elif action == 'enable_real_plc':
-            snapshot = plc_simulation.enable_real_plc_auto()
-            data = {
-                'success': True,
-                'message': f'已开启「自动读取真实 PLC」，正在监听本页 DB 输入点位 {snapshot["input_range"]}（与外边 {snapshot["outer_db_range"]} 隔离）',
-                **snapshot,
-            }
-        elif action == 'disable_real_plc':
-            snapshot = plc_simulation.disable_real_plc_auto()
-            data = {
-                'success': True,
-                'message': '已取消「自动读取真实 PLC」，退回本页手动模拟模式；如需恢复外边正式自动模式，请点击「停止手动模拟，恢复自动模式」',
-                **snapshot,
-            }
-        elif action == 'disable':
-            snapshot = plc_simulation.disable_simulation()
-            data = {'success': True, 'message': '已停止本页模式，恢复外边正式 PLC 自动模式（DB2.DBB0～69）', **snapshot}
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'success': False, 'error': '无效的 JSON 请求'}, status=400)
+
+    if not isinstance(data, dict):
+        return JsonResponse({'success': False, 'error': '请求体必须为 JSON 对象'}, status=400)
+
+    from .listener_logs import event
+    action = str(data.get('action') or 'save').strip().lower()
+    raw_slot = data.get('slot')
+    try:
+        if action == 'activate':
+            target_slot = normalize_mapping_slot(raw_slot)
+            active_profile = activate_db_slot(target_slot)
+            label = SLOT_LABELS[target_slot]
+            message = f'已切换本项目启动/当前监听点位为「{label}」（DB{active_profile.db_number}，缓冲区 {active_profile.db_size} 字节），已立即生效'
+            event('plc', f'用户在设置页面切换 PLC 监听点位为 {label}', '切换生效 DB 点位方案', message,
+                  event_code='plc.mapping_switched', slot=target_slot, db=active_profile.db_number, db_size=active_profile.db_size)
+        elif action == 'copy_to_copy':
+            copied = copy_primary_to_copy()
+            active_profile = get_active_profile()
+            message = f'已将「DB2点位」复制到「DB2点位副本」（DB{copied.db_number}，缓冲区 {copied.db_size} 字节）'
+            event('plc', '用户在设置页面复制 DB2点位 到 DB2点位副本', '复制 PLC 点位方案', message,
+                  event_code='plc.mapping_copied', slot='copy', db=copied.db_number, db_size=copied.db_size)
         elif action == 'reset':
-            snapshot = plc_simulation.reset_inputs()
-            data = {'success': True, 'message': '已清空所有条码并将全部布尔位复位为 false', **snapshot}
-        elif action == 'set':
-            key = str(payload.get('key') or '').strip()
-            result = plc_simulation.set_input_value(key, payload.get('value', ''))
-            snapshot = result.pop('snapshot')
-            data = {
-                'success': True,
-                'message': f'已写入 {result["label"]}（{result["db2_address"]}）= {result["value"] if result["value"] != "" else "空"}',
-                'changed': result,
-                **snapshot,
-            }
-        elif action == 'toggle':
-            key = str(payload.get('key') or '').strip()
-            result = plc_simulation.toggle_input_value(key)
-            snapshot = result.pop('snapshot')
-            prev_text = 'true' if result['previous'] else 'false'
-            curr_text = 'true' if result['value'] else 'false'
-            data = {
-                'success': True,
-                'message': f'已翻转 {result["label"]}（{result["db2_address"]}）：{prev_text} → {curr_text}',
-                'changed': result,
-                **snapshot,
-            }
-        elif action == 'pulse':
-            key = str(payload.get('key') or '').strip()
-            duration_ms = payload.get('duration_ms', 350)
-            result = plc_simulation.pulse_input_value(key, duration_ms=duration_ms)
-            snapshot = result.pop('snapshot')
-            data = {
-                'success': True,
-                'message': f'已发送脉冲 {result["label"]}（{result["db2_address"]}）：false → true → false（约 {result["duration_ms"]}ms 后自动复位）',
-                'changed': result,
-                **snapshot,
-            }
-        elif action == 'update_addresses':
-            result = plc_simulation.update_db_addresses(
-                db_number=payload.get('db_number'),
-                inputs=payload.get('inputs'),
-                outputs=payload.get('outputs'),
+            target_slot = normalize_mapping_slot(raw_slot) if raw_slot not in (None, '') else None
+            reset_profile = reset_db_mapping(slot=target_slot)
+            active_profile = get_active_profile()
+            if target_slot is None:
+                message = f'已恢复默认 PLC 点位地址（DB{active_profile.db_number}，缓冲区 {active_profile.db_size} 字节），已立即生效'
+            else:
+                label = SLOT_LABELS[target_slot]
+                is_live = target_slot == get_active_slot()
+                message = (
+                    f'已将「{label}」恢复为默认地址（DB{reset_profile.db_number}）'
+                    + ('，已立即生效' if is_live else '（当前监听方案不变）')
+                )
+            event('plc', '用户在设置页面恢复默认 PLC 点位', '重置 DB 点位配置', message,
+                  event_code='plc.mapping_reset', slot=target_slot or 'all', db=active_profile.db_number, db_size=active_profile.db_size)
+        elif action == 'save':
+            target_slot = normalize_mapping_slot(raw_slot) if raw_slot not in (None, '') else get_active_slot()
+            activate = bool(data.get('activate', False))
+            saved_profile = save_db_mapping(data.get('db_number'), data.get('points'), slot=target_slot, activate=activate)
+            active_profile = get_active_profile()
+            label = SLOT_LABELS[target_slot]
+            is_live = target_slot == get_active_slot()
+            message = (
+                f'「{label}」已保存（DB{saved_profile.db_number}，缓冲区 {saved_profile.db_size} 字节）'
+                + ('，已立即生效' if is_live else f'（当前仍监听「{SLOT_LABELS[get_active_slot()]}」）')
             )
-            snapshot = result.pop('snapshot')
-            data = {
-                'success': True,
-                'message': f'已保存 DB{result["db_number"]} 地址配置（缓冲区 {result["db_size"]} 字节），已立即生效',
-                'changed': result,
-                **snapshot,
-            }
-        elif action == 'shift_addresses':
-            result = plc_simulation.shift_db_addresses(
-                base_offset=payload.get('base_offset'),
-                db_number=payload.get('db_number'),
-            )
-            snapshot = result.pop('snapshot')
-            data = {
-                'success': True,
-                'message': f'已按起始字节 +{result["base_offset"]} 平移 DB{result["db_number"]} 全部点位地址并保存',
-                'changed': result,
-                **snapshot,
-            }
-        elif action == 'reset_addresses':
-            result = plc_simulation.reset_db_addresses()
-            snapshot = result.pop('snapshot')
-            data = {
-                'success': True,
-                'message': '已恢复本页默认 DB2 调试地址（输入 DB2.DBB102～171，输出 DB2.DBX70.0～DBW100）',
-                'changed': result,
-                **snapshot,
-            }
+            event('plc', f'用户在设置页面修改 {label}', '保存并应用 DB 点位配置', message,
+                  event_code='plc.mapping_updated', slot=target_slot, active_slot=get_active_slot(),
+                  db=saved_profile.db_number, db_size=saved_profile.db_size)
         else:
-            return JsonResponse({'success': False, 'error': f'不支持的操作：{action or "空"}'}, status=400)
+            return JsonResponse({'success': False, 'error': f'不支持的操作：{action}'}, status=400)
     except ValueError as exc:
         return JsonResponse({'success': False, 'error': str(exc)}, status=400)
-    except RuntimeError as exc:
-        return JsonResponse({'success': False, 'error': str(exc)}, status=409)
-    except Exception as exc:
-        logger.exception('PLC 手动模拟接口操作失败')
-        return JsonResponse({'success': False, 'error': f'操作失败：{exc}'}, status=500)
+    except OSError as exc:
+        logger.exception('保存 PLC 点位配置失败')
+        return JsonResponse({'success': False, 'error': f'保存失败，请检查数据目录写入权限：{exc}'}, status=500)
 
-    data['logs'] = _recent_simulation_logs()
-    response = JsonResponse(data)
+    # Sync active DB number onto the enabled PLC Device record if present.
+    plc_device = _get_plc_device()
+    if plc_device is not None:
+        cfg = dict(plc_device.configuration or {})
+        if cfg.get('db_number') != active_profile.db_number:
+            cfg['db_number'] = active_profile.db_number
+            plc_device.configuration = cfg
+            plc_device.save(update_fields=['configuration', 'updated_at'])
+
+    response = JsonResponse({'success': True, 'message': message, **serialize_db_mapping()})
     response['Cache-Control'] = 'no-store'
     return response
 

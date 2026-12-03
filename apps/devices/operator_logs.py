@@ -54,7 +54,7 @@ def plain(text):
         'PLC 定位上升沿任务已受理': '已收到 PLC 的定位请求',
         '锁定输入并加入任务队列': '记录本次数据，准备处理',
         '已受理，新任务编号已保存': '请求已接收并保存',
-        'position_trigger': '定位请求', 'mark_trigger': '产品绑定请求',
+        'position_trigger_2': '料架2定位请求', 'position_trigger': '定位请求', 'mark_trigger': '产品绑定请求',
         'local_stage': '产品条码本地暂存',
         'boxing_trigger': '装箱完成请求', 'rack_trigger': '料框查询请求',
     }.items():
@@ -82,8 +82,8 @@ def _plc_value_text(value):
 
 
 def _plc_point_label(point_name, fallback=''):
-    from .plc_db100 import POINTS_BY_NAME
-    point = POINTS_BY_NAME.get(point_name) if point_name else None
+    from .plc_db100 import get_points_by_name
+    point = get_points_by_name().get(point_name) if point_name else None
     if point is not None:
         return f'{point.description}（{point.name}）'
     return point_name or fallback
@@ -92,8 +92,8 @@ def _plc_point_label(point_name, fallback=''):
 def _plc_point_address(point_name, context):
     if isinstance(context, dict) and context.get('address'):
         return str(context['address'])
-    from .plc_db100 import POINTS_BY_NAME, format_db_address
-    point = POINTS_BY_NAME.get(point_name) if point_name else None
+    from .plc_db100 import get_points_by_name, format_db_address
+    point = get_points_by_name().get(point_name) if point_name else None
     if point is None:
         return ''
     db_number = context.get('db') if isinstance(context, dict) else None
@@ -131,6 +131,31 @@ def local_message(row):
         message = '未找到 2D 相机，泡棉检测暂时无法进行。系统正在自动重连，请检查相机电源和网线。'
     elif code.startswith('foam.capture.') and row.level == 'ERROR' and not code.endswith('.ended'):
         message = f'2D 相机图像获取失败：{cause} 系统正在尝试重新连接。'
+    elif code == 'device.status.changed':
+        device_name = context.get('device_name') or cause or '设备'
+        address = str(context.get('address') or '').strip()
+        target = f'{device_name}（{address}）' if address else device_name
+        state = context.get('state') or ''
+        state_label = {
+            'online': '设备在线',
+            'offline': '设备离线',
+            'simulated': '模拟模式',
+            'disabled': '已禁用',
+            'unconfigured': '未配置',
+        }.get(state, state or '状态更新')
+        detail = plain(context.get('detail') or '')
+        if detail and detail != state_label:
+            message = f'{target}：{state_label}。{detail}'
+        else:
+            message = f'{target}：{state_label}。'
+    elif code == 'plc.state_changed':
+        message = plain(row.message)
+    elif code == 'mes.request_sent':
+        message = '；'.join(part for part in (action, outcome) if part) or plain(row.message)
+    elif code.startswith('plc.connection.') and row.level == 'INFO' and not code.endswith('.ended'):
+        address = str(context.get('address') or '').strip()
+        target = f'PLC（{address}）' if address else 'PLC'
+        message = f'{target}：设备在线，扫描正常，监听运行中。'
     elif code.startswith('plc.connection.') and row.level == 'ERROR' and not code.endswith('.ended'):
         if any(token in row.cause for token in ('S7 STRING', '数据不足', '地址冲突', '不支持的数据类型')):
             message = f'PLC 数据格式异常：{cause} 系统会自动重试。'
@@ -153,12 +178,31 @@ def local_message(row):
             message = f'PLC 写入：{label} = {_plc_value_text(context.get("value"))}{suffix}'
     elif code == 'plc.write_verified':
         message = outcome or '补偿值已写入 PLC，并已读取核对。'
+        z_values = context.get('z_values')
         values = context.get('values')
+        parts = []
+        if isinstance(z_values, dict) and z_values:
+            slot = context.get('rack_slot')
+            if slot not in (1, 2):
+                slot = 2 if any(k.startswith('layer_delta_z2_') for k in z_values) else 1
+            z_items = [
+                f'Z_{slot}[{idx}]={float(z_values[f"layer_delta_z{slot}_{idx}"]):+.2f}'
+                for idx in range(5)
+                if isinstance(z_values.get(f'layer_delta_z{slot}_{idx}'), (int, float))
+            ]
+            if z_items:
+                parts.append('PLC ' + ', '.join(z_items) + ' mm')
         if isinstance(values, dict) and all(isinstance(values.get(a), (int, float)) for a in ('x', 'y', 'z')):
             summary = f'组1 X {values["x"]:+.2f}, Y {values["y"]:+.2f}, Z {values["z"]:+.2f}'
             if all(isinstance(values.get(a), (int, float)) for a in ('x2', 'y2', 'z2')):
                 summary += f'；组2 X {values["x2"]:+.2f}, Y {values["y2"]:+.2f}, Z {values["z2"]:+.2f}'
-            message = f'{message}（{summary} mm）'
+            if all(isinstance(values.get(a), (int, float)) for a in ('x3', 'y3', 'z3')):
+                summary += f'；组3 X {values["x3"]:+.2f}, Y {values["y3"]:+.2f}, Z {values["z3"]:+.2f}'
+            if all(isinstance(values.get(a), (int, float)) for a in ('x4', 'y4', 'z4')):
+                summary += f'；组4 X {values["x4"]:+.2f}, Y {values["y4"]:+.2f}, Z {values["z4"]:+.2f}'
+            parts.append(f'本机 {summary} mm' if parts else f'{summary} mm')
+        if parts:
+            message = f'{message}（{"；".join(parts)}）'
     elif code == 'plc.write_retry':
         message = f'写入 PLC 后核对未通过：{cause} 系统会重试写入，不会重复拍照。'
     elif row.cause or row.action or row.outcome:
@@ -189,15 +233,22 @@ def compact_repeated_errors(entries):
     for entry in entries:
         stamp, level, source, message, trace, code = entry
         family = code.rsplit('.', 1)[0]
+        is_connection_error = source == '设备连接' and code in ('legacy', 'device.status.changed')
         eligible = level == 'ERROR' and (
-            code == 'plc.heartbeat_failed'
-            or (family in ('plc.connection', 'foam.plc')
+            code in ('plc.heartbeat_failed', 'mes.transport_error')
+            or is_connection_error
+            or (family in ('plc.connection', 'foam.plc', 'foam.capture')
                 and code.endswith(('.changed', '.summary')))
         )
         if not eligible:
             result.append(entry)
             continue
-        key = (source, family, trace) if code != 'plc.heartbeat_failed' else (source, code, trace)
+        if code == 'plc.heartbeat_failed':
+            key = (source, code, trace)
+        elif code == 'mes.transport_error' or is_connection_error:
+            key = (source, code, message)
+        else:
+            key = (source, family, trace)
         if key not in groups:
             groups[key] = [len(result), 1, stamp, stamp]
             result.append(entry)

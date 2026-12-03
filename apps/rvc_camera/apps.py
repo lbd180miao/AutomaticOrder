@@ -138,10 +138,11 @@ def _ensure_rvc_service(cfg):
         root = Path(settings.BASE_DIR)
         log_dir = Path(getattr(settings, "DATA_DIR", root)) / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
+        from camera_network import DEFAULTS as CAMERA_DEFAULTS
         cmd = ([sys.executable, '--rvc-service'] if getattr(sys, 'frozen', False)
                else [sys.executable, '-u', '-m', 'rvc_service']) + [
             '--host', '127.0.0.1', '--port', str(port),
-            '--ip', cfg.get('CAMERA_IP', '169.254.10.202'),
+            '--ip', cfg.get('CAMERA_IP', CAMERA_DEFAULTS['rvc_ip']),
             '--camera-id', str(cfg.get('CAMERA_ID', 0)),
             '--parent-stdin',
         ]

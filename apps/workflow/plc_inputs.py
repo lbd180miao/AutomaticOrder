@@ -2,17 +2,23 @@
 from django.utils import timezone
 from uuid import uuid4
 
-EDGE_TRIGGERS = ('scan_complete', 'position_trigger', 'boxing_trigger', 'boxing_trigger_2')
+EDGE_TRIGGERS = ('scan_complete', 'boxing_trigger', 'boxing_trigger_2')
+POSITION_TRIGGERS = ('position_trigger', 'position_trigger_2')
 STATE_BITS = ('rack_working', 'rack_working_2')
-TRIGGERS = EDGE_TRIGGERS + STATE_BITS
+TRIGGERS = EDGE_TRIGGERS + POSITION_TRIGGERS + STATE_BITS
 
 
 def valid_barcode(value):
     return bool(value) and value.casefold() != 'noread'
 
 
-def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
+def collect_events(observed, samples, *, initialize=False, scan_address=None):
     from apps.core.barcode_validator import validate_rack_barcode
+    from apps.devices.plc_db100 import format_db_address, get_active_profile
+    profile = get_active_profile()
+    if scan_address is None:
+        scan_pt = profile.points_by_name['scan_complete']
+        scan_address = f'{scan_pt.offset}.{scan_pt.bit}'
     events, messages = [], []
     if 'scan_complete' not in observed:
         # A pending value from the old string-change contract is not a scan event.
@@ -20,8 +26,10 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
         observed.pop('product_scan_at', None)
         observed.pop('product_scan_id', None)
     if initialize:
-        for name in TRIGGERS:
+        for name in EDGE_TRIGGERS + STATE_BITS:
             observed[name] = bool(samples[0].get(name))
+        for name in POSITION_TRIGGERS:
+            observed.setdefault(name, False)
     for sample in samples:
         now = timezone.now().isoformat()
         working = [slot for slot, key in ((1, 'rack_working'), (2, 'rack_working_2')) if sample.get(key)]
@@ -111,7 +119,8 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
                 _remember_process_product(slot, data['rack_round'])
                 events.append({'trigger': 'mark_trigger', 'source_signal': source_signal, 'data': data,
                                'consumed': True, 'accepted_at': timezone.now().isoformat()})
-                messages.append(('mes', f'{trigger_desc}，锁定输入：{data}'))
+                if not scan_rising:
+                    messages.append(('mes', f'{trigger_desc}；料框 {slot} 码：{live_rack}；产品码：{product}，加入 MES 绑定队列'))
                 return True
 
             # No valid rack barcode: never reuse a cached rack barcode or call MES,
@@ -134,7 +143,8 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
             _remember_process_product(slot, data['rack_round'])
             events.append({'trigger': 'local_stage', 'source_signal': source_signal, 'data': data,
                            'consumed': True, 'accepted_at': timezone.now().isoformat()})
-            messages.append(('mes', f'{trigger_desc}（无有效料框{slot}码，本机暂存产品条码，不上传 MES），锁定输入：{data}'))
+            if not scan_rising:
+                messages.append(('mes', f'{trigger_desc}（无有效料框 {slot} 码，产品码 {product} 本机暂存，不上传 MES）'))
             return True
 
         # rack_working / rack_working_2 are level state bits: whenever a rack is
@@ -156,24 +166,51 @@ def collect_events(observed, samples, *, initialize=False, scan_address='22.0'):
                 else:
                     messages.append(('mes', '[报警] 两个料箱工作信号同时为高，无法唯一确定产品归属；本次不绑定，请仅保持一个料箱为 true'))
 
-        for name in ('position_trigger', 'boxing_trigger', 'boxing_trigger_2'):
+        for slot, name in (
+            (1, 'position_trigger'),
+            (2, 'position_trigger_2'),
+        ):
+            value = bool(sample.get(name))
+            triggered = value and not observed.get(name)
+            observed[name] = value
+            if not triggered:
+                continue
+            pt = profile.points_by_name[name]
+            full_addr = format_db_address(pt.data_type, pt.offset, pt.bit, db_number=profile.db_number)
+            received_at = timezone.localtime()
+            received_text = received_at.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+            data = {
+                'rack_slot': slot,
+                'trigger_name': f'3D定位触发{slot}',
+                'trigger_address': full_addr,
+                'received_at': received_at.isoformat(),
+            }
+            events.append({
+                'trigger': 'position_trigger',
+                'source_signal': name,
+                'data': data,
+                'consumed': True,
+                'accepted_at': received_at.isoformat(),
+            })
+            messages.append((
+                '3d',
+                f'{received_text} 收到3D定位触发{slot}（{full_addr}=True），料架{slot}进行3D拍照',
+            ))
+
+        for name in ('boxing_trigger', 'boxing_trigger_2'):
             value = bool(sample.get(name))
             rising = value and observed.get(name) is False
             observed[name] = value
             if not rising:
                 continue
-            data = {}
-            trigger = name
-            if name == 'position_trigger':
-                data['rack_slot'] = observed.get('vision_rack_slot', 1)
-            if name.startswith('boxing_trigger'):
-                slot = 2 if name.endswith('_2') else 1
-                field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
-                data = {'rack_slot': slot, 'rack_barcode': str(sample.get(field) or '').strip(),
-                        'rack_round': observed.get(field + '_round')}
-                trigger = 'boxing_trigger'
-            events.append({'trigger': trigger, 'source_signal': name, 'data': data,
+            slot = 2 if name.endswith('_2') else 1
+            field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
+            rack_code = str(sample.get(field) or '').strip()
+            pt = profile.points_by_name[name]
+            box_addr = format_db_address(pt.data_type, pt.offset, pt.bit, db_number=profile.db_number)
+            data = {'rack_slot': slot, 'rack_barcode': rack_code,
+                    'rack_round': observed.get(field + '_round')}
+            events.append({'trigger': 'boxing_trigger', 'source_signal': name, 'data': data,
                            'consumed': True, 'accepted_at': timezone.now().isoformat()})
-            messages.append(('3d' if name == 'position_trigger' else 'mes',
-                             f'{name} 0→1，锁定输入：{data}'))
+            messages.append(('mes', f'PLC 触发：MES 封箱上传触发 {slot}（{box_addr}） 0→1；料框码：{rack_code or "空"}'))
     return events, messages

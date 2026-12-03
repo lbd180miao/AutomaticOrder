@@ -104,9 +104,15 @@ class RoutingTests(SimpleTestCase):
         self.assertNotEqual(jobs[0]['data']['rack_round'], jobs[1]['data']['rack_round'])
 
     def test_initial_high_and_reconnect_high_are_only_baselines(self):
-        for initialize in (True, True):
-            jobs, _ = collect_events(self.observed, [sample(**dict.fromkeys(TRIGGERS, True))], initialize=initialize)
-            self.assertEqual(jobs, [])
+        # Edge/state bits establish baselines on initialize; 3D triggers fire on True once and latch until False.
+        jobs, msgs = collect_events(self.observed, [sample(**dict.fromkeys(TRIGGERS, True))], initialize=True)
+        self.assertEqual([(j['trigger'], j['data']['rack_slot']) for j in jobs],
+                         [('position_trigger', 1), ('position_trigger', 2)])
+        self.assertTrue(any('收到3D定位触发1' in m and '料架1进行3D拍照' in m for _, m in msgs))
+        self.assertTrue(any('收到3D定位触发2' in m and '料架2进行3D拍照' in m for _, m in msgs))
+        # Second initialize while still latched high does not duplicate already-handled 3D pulses.
+        jobs2, _ = collect_events(self.observed, [sample(**dict.fromkeys(TRIGGERS, True))], initialize=True)
+        self.assertEqual(jobs2, [])
 
     def test_buffered_pulses_are_not_lost(self):
         jobs, _ = collect_events(self.observed, [sample(position_trigger=True), sample(), sample(position_trigger=True)])
@@ -172,7 +178,7 @@ class RoutingTests(SimpleTestCase):
             plc.write_point(name, value)
         with patch.object(plc.transport, 'read', wraps=plc.transport.read) as read:
             values = plc.read_listener_snapshot()
-        read.assert_called_once_with(2, 0, 70)
+        read.assert_called_once_with(2, 142, 70)
         self.assertEqual(values, sample(**dict.fromkeys(TRIGGERS, True)))
 
     def test_short_read_rejected(self):
@@ -184,7 +190,7 @@ class RoutingTests(SimpleTestCase):
     def test_scan_address_and_post_edge_read_get_actual_barcode(self):
         from apps.devices.plc_db100 import encode_value
         scan = POINTS_BY_NAME['scan_complete']
-        self.assertEqual((scan.offset, scan.bit, scan.data_type), (22, 0, 'BOOL'))
+        self.assertEqual((scan.offset, scan.bit, scan.data_type), (164, 0, 'BOOL'))
         plc = PLCAdapter(MemoryPLCTransport())
         plc.write_point('product_barcode', 'OLD')
         plc.read_listener_snapshot()  # Establish low baseline.
@@ -193,25 +199,25 @@ class RoutingTests(SimpleTestCase):
 
         def read(db, offset, size):
             data = original_read(db, offset, size)
-            if (offset, size) == (0, 70):
-                plc.transport.write(db, 0, encode_value(POINTS_BY_NAME['product_barcode'], 'ACTUAL'))
+            if (offset, size) == (142, 70):
+                plc.transport.write(db, 142, encode_value(POINTS_BY_NAME['product_barcode'], 'ACTUAL'))
             return data
 
         with patch.object(plc.transport, 'read', side_effect=read) as reads:
             snapshot = plc.read_listener_snapshot()
-        self.assertEqual([call.args for call in reads.call_args_list], [(2, 0, 70), (2, 0, 22)])
+        self.assertEqual([call.args for call in reads.call_args_list], [(2, 142, 70), (2, 142, 22)])
         self.assertEqual(snapshot['product_barcode'], 'ACTUAL')
         self.assertTrue(snapshot['scan_complete'])
         with patch.object(plc.transport, 'read', wraps=original_read) as reads:
             plc.read_listener_snapshot()
-        reads.assert_called_once_with(2, 0, 70)
+        reads.assert_called_once_with(2, 142, 70)
 
     def test_failed_post_edge_read_is_retried(self):
         plc = PLCAdapter(MemoryPLCTransport())
         plc.read_listener_snapshot()
         plc.write_point('product_barcode', 'PROD001')
         plc.write_point('scan_complete', True)
-        block = bytes(plc.transport.buffer[:70])
+        block = bytes(plc.transport.buffer[142:212])
         with patch.object(plc.transport, 'read', side_effect=[block, b'']):
             with self.assertRaises(ValueError):
                 plc.read_listener_snapshot()
@@ -285,17 +291,20 @@ class RoutingTests(SimpleTestCase):
                     self.assertEqual(b.tick_heartbeat(), expected)
 
     def test_updated_xyz_addresses_and_db_capacity(self):
-        from apps.devices.plc_db100 import DB_SIZE
-        self.assertEqual(DB_SIZE, 102)
-        self.assertEqual([POINTS_BY_NAME['layer_delta_' + axis].offset
-                          for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2')],
-                         [72, 76, 80, 84, 88, 92])
+        from apps.devices.plc_db100 import DB_SIZE, rack_z_point_names
+        self.assertEqual(DB_SIZE, 252)
+        self.assertEqual([POINTS_BY_NAME[name].offset for name in rack_z_point_names(1)],
+                         [212, 216, 220, 224, 228])
+        self.assertEqual([POINTS_BY_NAME[name].offset for name in rack_z_point_names(2)],
+                         [232, 236, 240, 244, 248])
+        self.assertEqual((POINTS_BY_NAME['position_trigger'].offset, POINTS_BY_NAME['position_trigger'].bit), (210, 3))
+        self.assertEqual((POINTS_BY_NAME['position_trigger_2'].offset, POINTS_BY_NAME['position_trigger_2'].bit), (211, 1))
         plc = PLCAdapter(MemoryPLCTransport())
         for name, value in sample().items():
             plc.write_point(name, value)
-        for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2'):
-            plc.write_point('layer_delta_' + axis, 1.25)
-            self.assertEqual(plc.read_point('layer_delta_' + axis), 1.25)
+        for name in rack_z_point_names(1) + rack_z_point_names(2):
+            plc.write_point(name, 1.25)
+            self.assertEqual(plc.read_point(name), 1.25)
         plc.tick_heartbeat()
         plc.write_point('rack_type_code', 2)
         plc.write_point('rack_type_code_2', 3)
@@ -317,7 +326,7 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(jobs[0]['data']['rack_slot'], 1)
         self.assertEqual(jobs[0]['data']['rack_barcode'], 'RACK001')
         self.assertEqual(jobs[0]['data']['product_barcode'], 'PROD001')
-        self.assertTrue(any('扫码完成 22.0 0→1' in m for _, m in msgs))
+        self.assertTrue(any('扫码完成 164.0 0→1' in m for _, m in msgs))
 
         # Sustained high on both bits must never re-bind.
         for _ in range(5):
@@ -638,6 +647,7 @@ class WorkflowTests(TestCase):
         self.assertIn('rack_type_code_2', outputs)
 
     def test_visual_events_write_feedback_and_preserve_all_inputs(self):
+        from apps.devices.plc_db100 import rack_z_point_names
         axes = ('x', 'y', 'z', 'x2', 'y2', 'z2')
         self.service.vision.calculate_position_offsets.return_value = dict(zip(axes, (1, 2, 3, 4, 5, 6)))
         self.service.vision.inspect_foam.return_value = (True, None)
@@ -646,14 +656,44 @@ class WorkflowTests(TestCase):
         with patch.object(self.plc, 'write_point', wraps=self.plc.write_point) as write:
             self.poll(position_trigger=True, foam_trigger=True, rack_working=True, boxing_trigger=True)
         writes = [call.args[0] for call in write.call_args_list if POINTS_BY_NAME[call.args[0]].direction == 'OUT']
-        self.assertEqual(set(writes), {'layer_delta_' + axis for axis in axes} |
+        self.assertEqual(set(writes), set(rack_z_point_names(1)) |
                          {'position_done', 'position_success', 'product_mes_upload_done', 'product_mes_upload_success'})
         self.assertTrue(self.plc.read_point('position_done'))
         self.assertTrue(self.plc.read_point('position_success'))
-        for axis, value in zip(axes, (1, 2, 3, 4, 5, 6)):
-            self.assertEqual(self.plc.read_point('layer_delta_' + axis), value)
+        self.assertEqual([self.plc.read_point(name) for name in rack_z_point_names(1)],
+                         [0.0, 3.0, 6.0, 0.0, 0.0])
         self.assertEqual(self.plc.read_listener_snapshot(), sample(position_trigger=True, scan_complete=True, foam_trigger=True,
                                                                 rack_working=True, boxing_trigger=True))
+
+    def test_dual_3d_triggers_route_to_z1_and_z2_and_log_timestamps(self):
+        from apps.devices.models import PLCListenerLog
+        from apps.devices.plc_db100 import rack_z_point_names
+        PLCListenerLog.objects.all().delete()
+        # Trigger 1 (210.3) -> Rack 1 (2-layer: 1 offset -> Z_1[1]=3.5, Z_1[0/2/3/4]=0.0)
+        self.service.vision.calculate_position_offsets.return_value = {
+            'x': 1.2, 'y': -2.4, 'z': 3.5, 'x2': 0.0, 'y2': 0.0, 'z2': 0.0,
+            'z_compensations': [0.0, 3.5, 0.0, 0.0, 0.0],
+        }
+        cycle = self.poll(position_trigger=True)
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.5, 0.0, 0.0, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(cycle.positioning_matrix[0], [1.2, -2.4, 3.5])
+        self.assertTrue(PLCListenerLog.objects.filter(
+            category='3d', message__contains='收到3D定位触发1（DB2.DBX210.3=True），料架1进行3D拍照').exists())
+
+        # Trigger 2 (211.1) -> Rack 2 (4-layer with missing B -> Z_2[1]=1.5, Z_2[2]=0.0, Z_2[3]=-2.25)
+        self.service.vision.calculate_position_offsets.return_value = {
+            'x': 0.5, 'y': 0.6, 'z': 1.5, 'x2': 0.0, 'y2': 0.0, 'z2': 0.0,
+            'x3': -0.8, 'y3': 0.9, 'z3': -2.25,
+            'z_compensations': [0.0, 1.5, 0.0, -2.25, 0.0],
+        }
+        cycle = self.poll(position_trigger=False, position_trigger_2=True)
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 1.5, 0.0, -2.25, 0.0])
+        # Rack 1 Z_1 values remain untouched by Rack 2 write.
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.5, 0.0, 0.0, 0.0])
+        self.assertEqual(cycle.positioning_matrix[2], [-0.8, 0.9, -2.25])
+        self.assertTrue(PLCListenerLog.objects.filter(
+            category='3d', message__contains='收到3D定位触发2（DB2.DBX211.1=True），料架2进行3D拍照').exists())
 
     def test_invalid_rack_read_then_original_does_not_repeat_mes_query(self):
         with patch.object(self.mes, 'get_rack_recipe', wraps=self.mes.get_rack_recipe) as query:
@@ -749,7 +789,7 @@ class WorkflowTests(TestCase):
         self.assertEqual(Product.objects.get(product_code='PROD002').rack.rack_code, 'RACK001')
         self.assertEqual(Product.objects.get(product_code='PROD003').rack.rack_code, 'RACK002')
         self.assertTrue(
-            PLCListenerLog.objects.filter(category='mes', message__contains='扫码完成 22.0 0→1').exists()
+            PLCListenerLog.objects.filter(category='mes', message__contains='扫码完成 164.0 0→1').exists()
         )
 
     def test_local_staging_without_rack_codes_groups_per_slot_and_rotates_on_both_false(self):

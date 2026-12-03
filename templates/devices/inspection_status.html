@@ -15,12 +15,13 @@
       <div><dt>料箱 2 工作中</dt><dd data-point="rack_working_2">—</dd></div>
     </dl>
     <details class="inspection-signal-details" open><summary>PLC 信号详情</summary><dl class="inspection-plc-values">
-      <div class="plc-heartbeat-row" data-heartbeat-row title="上位机发送给 PLC 的心跳信号（DB2.DBX70.0 · Bool）；每 0.5 秒自动翻转写入"><dt>发往 PLC 心跳<span class="plc-point-addr" data-heartbeat-address>（70.0）</span></dt><dd data-heartbeat>—</dd></div>
+      <div class="plc-heartbeat-row" data-heartbeat-row title="上位机发送给 PLC 的心跳信号（{{ plc_point_meta.heartbeat.address|default:'DB2.DBX70.0' }} · Bool）；每 0.5 秒自动翻转写入"><dt>发往 PLC 心跳<span class="plc-point-addr" data-heartbeat-address>（{{ plc_point_meta.heartbeat.offset_text|default:'70.0' }}）</span></dt><dd data-heartbeat>—</dd></div>
       <div class="plc-heartbeat-resume-row" data-heartbeat-resume-row hidden><dt>手动调试心跳恢复</dt><dd><button type="button" class="plc-heartbeat-resume-btn" data-heartbeat-resume data-url="{% url 'devices:api_manual_debug' %}">恢复 PLC 心跳</button></dd></div>
-      <div title="DB2.DBX22.0 · Bool；False → True 时读取本次产品条码"><dt>扫码完成（22.0）</dt><dd data-point="scan_complete">—</dd></div>
-      <div title="DB2.DBX68.3 · Bool；上升沿触发 3D 料架定位并回写两组 XYZ 补偿"><dt>3D定位触发（68.3）</dt><dd data-point="position_trigger">—</dd></div>
-      <div title="DB2.DBX68.5 · Bool；上升沿触发料框 1 MES 封箱上传"><dt>MES封箱上传触发1（68.5）</dt><dd data-point="boxing_trigger">—</dd></div>
-      <div title="DB2.DBX68.6 · Bool；上升沿触发料框 2 MES 封箱上传"><dt>MES封箱上传触发2（68.6）</dt><dd data-point="boxing_trigger_2">—</dd></div>
+      <div title="{{ plc_point_meta.scan_complete.address|default:'DB2.DBX164.0' }} · Bool；False → True 时读取本次产品条码"><dt>扫码完成（{{ plc_point_meta.scan_complete.offset_text|default:'164.0' }}）</dt><dd data-point="scan_complete">—</dd></div>
+      <div title="{{ plc_point_meta.position_trigger.address|default:'DB2.DBX210.3' }} · Bool；读到 True 触发料架 1 进行 3D 拍照并回写 Z_1[0..4]"><dt>3D定位触发1（{{ plc_point_meta.position_trigger.offset_text|default:'210.3' }}）</dt><dd data-point="position_trigger">—</dd></div>
+      <div title="{{ plc_point_meta.position_trigger_2.address|default:'DB2.DBX211.1' }} · Bool；读到 True 触发料架 2 进行 3D 拍照并回写 Z_2[0..4]"><dt>3D定位触发2（{{ plc_point_meta.position_trigger_2.offset_text|default:'211.1' }}）</dt><dd data-point="position_trigger_2">—</dd></div>
+      <div title="{{ plc_point_meta.boxing_trigger.address|default:'DB2.DBX210.5' }} · Bool；上升沿触发料框 1 MES 封箱上传"><dt>MES封箱上传触发1（{{ plc_point_meta.boxing_trigger.offset_text|default:'210.5' }}）</dt><dd data-point="boxing_trigger">—</dd></div>
+      <div title="{{ plc_point_meta.boxing_trigger_2.address|default:'DB2.DBX210.6' }} · Bool；上升沿触发料框 2 MES 封箱上传"><dt>MES封箱上传触发2（{{ plc_point_meta.boxing_trigger_2.offset_text|default:'210.6' }}）</dt><dd data-point="boxing_trigger_2">—</dd></div>
     </dl></details>
   </div>
 </aside>
