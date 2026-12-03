@@ -1,0 +1,854 @@
+{
+  "algorithm": "rivet",
+  "algorithm_version": "rivet_absolute_v2",
+  "source": "cloud_match",
+  "result": {
+    "success": false,
+    "coordinateSystem": "camera",
+    "unit": "mm",
+    "algorithm_version": "rivet_absolute_v2",
+    "points": [
+      {
+        "name": "P1",
+        "success": false,
+        "xyz": null,
+        "pixel": null,
+        "score": null,
+        "valid_count": null,
+        "sample_count": null,
+        "status": "未找到上下两排各三个共线铆钉",
+        "diagnostic_xyz_mm": [
+          -829.2762705602066,
+          -25.792454395989168,
+          2391.8037109375
+        ],
+        "diagnostic_status": "ESTIMATED",
+        "diagnostic_source": "template_pixel_fallback",
+        "diagnostic_pixel": [
+          177.5,
+          530.5
+        ],
+        "diagnostic_delta_camera_mm": [
+          -365.5900294103043,
+          -11.374335442284334,
+          1054.4208984375
+        ]
+      },
+      {
+        "name": "P2",
+        "success": false,
+        "xyz": null,
+        "pixel": null,
+        "score": null,
+        "valid_count": null,
+        "sample_count": null,
+        "status": "未找到上下两排各三个共线铆钉",
+        "diagnostic_xyz_mm": [
+          23.39565749345801,
+          -49.92867494218591,
+          2536.6767578125
+        ],
+        "diagnostic_status": "ESTIMATED",
+        "diagnostic_source": "template_pixel_fallback",
+        "diagnostic_pixel": [
+          727.5,
+          516.5
+        ],
+        "diagnostic_delta_camera_mm": [
+          10.974383962047204,
+          -23.42119895471243,
+          1190.0106201171875
+        ]
+      },
+      {
+        "name": "P3",
+        "success": false,
+        "xyz": null,
+        "pixel": null,
+        "score": null,
+        "valid_count": null,
+        "sample_count": null,
+        "status": "未找到上下两排各三个共线铆钉",
+        "diagnostic_xyz_mm": [
+          957.1957243269595,
+          -78.45738897017699,
+          2487.601318359375
+        ],
+        "diagnostic_status": "ESTIMATED",
+        "diagnostic_source": "template_pixel_fallback",
+        "diagnostic_pixel": [
+          1306.5,
+          498.5
+        ],
+        "diagnostic_delta_camera_mm": [
+          436.7631529158267,
+          -35.79510698012572,
+          1135.0907592773438
+        ]
+      }
+    ],
+    "pixels": [
+      null,
+      null,
+      null
+    ],
+    "detections": [
+      {
+        "name": "P1",
+        "candidates": [],
+        "counts": {
+          "circle_candidates": 8,
+          "row_pairs": 0
+        },
+        "measurement": null,
+        "error": "未找到上下两排各三个共线铆钉"
+      },
+      {
+        "name": "P2",
+        "candidates": [],
+        "counts": {
+          "circle_candidates": 8,
+          "row_pairs": 0
+        },
+        "measurement": null,
+        "error": "未找到上下两排各三个共线铆钉"
+      },
+      {
+        "name": "P3",
+        "candidates": [],
+        "counts": {
+          "circle_candidates": 8,
+          "row_pairs": 0
+        },
+        "measurement": null,
+        "error": "未找到上下两排各三个共线铆钉"
+      }
+    ],
+    "two_d_detection": {
+      "success": false,
+      "rows": {},
+      "counts": {
+        "circle_candidates": 8,
+        "row_pairs": 0
+      },
+      "error": "未找到上下两排各三个共线铆钉"
+    },
+    "selected_row": "top",
+    "errorCode": "RIVET_INVALID",
+    "errorMessage": "1 号铆钉：未找到上下两排各三个共线铆钉；2 号铆钉：未找到上下两排各三个共线铆钉；3 号铆钉：未找到上下两排各三个共线铆钉",
+    "warnings": [],
+    "registration": {
+      "quality_passed": false,
+      "failure_reasons": [
+        "1 号铆钉：未找到上下两排各三个共线铆钉",
+        "2 号铆钉：未找到上下两排各三个共线铆钉",
+        "3 号铆钉：未找到上下两排各三个共线铆钉"
+      ]
+    },
+    "delta_camera_mm": [
+      null,
+      null,
+      null
+    ],
+    "diagnostic_delta_camera_mm": [
+      [
+        -365.5900294103043,
+        -11.374335442284334,
+        1054.4208984375
+      ],
+      [
+        10.974383962047204,
+        -23.42119895471243,
+        1190.0106201171875
+      ],
+      [
+        436.7631529158267,
+        -35.79510698012572,
+        1135.0907592773438
+      ]
+    ]
+  },
+  "reference": {
+    "version": "rivet_absolute_v2",
+    "algorithm": "rivet",
+    "config": {
+      "algorithm": "rivet",
+      "rack_layers": 4,
+      "imageSize": [
+        1440,
+        1080
+      ],
+      "rois": [],
+      "selection_mode": "two_rows_v1",
+      "rack_slot": 2,
+      "selected_row": "top"
+    },
+    "taught_at": "2026-12-03T05:04:51.688350+00:00",
+    "coordinate_system": "camera",
+    "unit": "mm",
+    "shape": [
+      1080,
+      1440,
+      3
+    ],
+    "sensor_id": null,
+    "measurement": {
+      "success": true,
+      "coordinateSystem": "camera",
+      "unit": "mm",
+      "algorithm_version": "rivet_absolute_v2",
+      "points": [
+        {
+          "name": "P1",
+          "success": true,
+          "xyz": [
+            -463.68624114990234,
+            -14.418118953704834,
+            1337.3828125
+          ],
+          "pixel": [
+            177.5,
+            530.5
+          ],
+          "score": 100.0,
+          "valid_count": 332,
+          "sample_count": 332,
+          "status": "DIRECT_LOOKUP"
+        },
+        {
+          "name": "P2",
+          "success": true,
+          "xyz": [
+            12.421273531410806,
+            -26.507475987473477,
+            1346.6661376953125
+          ],
+          "pixel": [
+            727.5,
+            516.5
+          ],
+          "score": 100.0,
+          "valid_count": 25,
+          "sample_count": 1018,
+          "status": "ESTIMATED"
+        },
+        {
+          "name": "P3",
+          "success": true,
+          "xyz": [
+            520.4325714111328,
+            -42.66228199005127,
+            1352.5105590820312
+          ],
+          "pixel": [
+            1306.5,
+            498.5
+          ],
+          "score": 72.84130859375,
+          "valid_count": 334,
+          "sample_count": 348,
+          "status": "DIRECT_LOOKUP"
+        }
+      ],
+      "pixels": [
+        [
+          177.5,
+          530.5
+        ],
+        [
+          727.5,
+          516.5
+        ],
+        [
+          1306.5,
+          498.5
+        ]
+      ],
+      "detections": [
+        {
+          "name": "P1",
+          "candidates": [
+            {
+              "u": 177.5,
+              "v": 530.5,
+              "radius_px": 15.800000190734863,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "counts": {
+            "circle_candidates": 8,
+            "row_pairs": 2
+          },
+          "measurement": {
+            "xyz_mm": [
+              -463.68624114990234,
+              -14.418118953704834,
+              1337.3828125
+            ],
+            "valid_count": 332,
+            "sample_count": 332,
+            "valid_ratio": 1.0,
+            "status": "DIRECT_LOOKUP",
+            "radius_ratio": 0.65,
+            "sampling_radius_px": 10.270000123977661,
+            "method": "二维坐标直接查表（双线性插值）",
+            "quality_reasons": [],
+            "raw_z_mean_mm": 1337.3145443100527,
+            "raw_z_min_mm": 1335.336181640625,
+            "raw_z_max_mm": 1338.820068359375,
+            "raw_z_median_mm": 1337.37353515625,
+            "z_mean_mm": 1337.3145443100527,
+            "z_min_mm": 1335.336181640625,
+            "z_max_mm": 1338.820068359375,
+            "z_std_mm": 0.6675629253056933,
+            "z_median_mm": 1337.37353515625,
+            "depth_spread_mm": 1.838659667968841,
+            "inlier_count": 332
+          },
+          "error": ""
+        },
+        {
+          "name": "P2",
+          "candidates": [
+            {
+              "u": 727.5,
+              "v": 516.5,
+              "radius_px": 18.0,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "counts": {
+            "circle_candidates": 8,
+            "row_pairs": 2
+          },
+          "measurement": {
+            "xyz_mm": [
+              12.421273531410806,
+              -26.507475987473477,
+              1346.6661376953125
+            ],
+            "valid_count": 25,
+            "sample_count": 1018,
+            "valid_ratio": 0.02455795677799607,
+            "status": "ESTIMATED",
+            "radius_ratio": 0.65,
+            "sampling_radius_px": 18.0,
+            "method": "邻域中值深度 + 中心射线预估（半径 18.0 px）",
+            "quality_reasons": [],
+            "inlier_count": 25,
+            "raw_z_mean_mm": 1346.3664404296876,
+            "raw_z_min_mm": 1338.6546630859375,
+            "raw_z_max_mm": 1348.193359375,
+            "raw_z_median_mm": 1346.6661376953125,
+            "z_mean_mm": 1346.3664404296876,
+            "z_min_mm": 1338.6546630859375,
+            "z_max_mm": 1348.193359375,
+            "z_std_mm": 1.7099128833408326,
+            "z_median_mm": 1346.6661376953125,
+            "depth_spread_mm": 1.563818359375091
+          },
+          "error": ""
+        },
+        {
+          "name": "P3",
+          "candidates": [
+            {
+              "u": 1306.5,
+              "v": 498.5,
+              "radius_px": 16.299999237060547,
+              "score": 72.84130859375,
+              "ranking_score": 1.456826171875,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "counts": {
+            "circle_candidates": 8,
+            "row_pairs": 2
+          },
+          "measurement": {
+            "xyz_mm": [
+              520.4325714111328,
+              -42.66228199005127,
+              1352.5105590820312
+            ],
+            "valid_count": 334,
+            "sample_count": 348,
+            "valid_ratio": 0.9597701149425287,
+            "status": "DIRECT_LOOKUP",
+            "radius_ratio": 0.65,
+            "sampling_radius_px": 10.594999504089357,
+            "method": "二维坐标直接查表（双线性插值）",
+            "quality_reasons": [],
+            "raw_z_mean_mm": 1353.4061827516841,
+            "raw_z_min_mm": 1349.4200439453125,
+            "raw_z_max_mm": 1356.7711181640625,
+            "raw_z_median_mm": 1353.4835205078125,
+            "z_mean_mm": 1353.4061827516841,
+            "z_min_mm": 1349.4200439453125,
+            "z_max_mm": 1356.7711181640625,
+            "z_std_mm": 1.0033403792559177,
+            "z_median_mm": 1353.4835205078125,
+            "depth_spread_mm": 2.522424316406159,
+            "inlier_count": 334
+          },
+          "error": ""
+        }
+      ],
+      "two_d_detection": {
+        "success": true,
+        "rows": {
+          "top": [
+            {
+              "u": 177.5,
+              "v": 530.5,
+              "radius_px": 15.800000190734863,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 727.5,
+              "v": 516.5,
+              "radius_px": 18.0,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 1306.5,
+              "v": 498.5,
+              "radius_px": 16.299999237060547,
+              "score": 72.84130859375,
+              "ranking_score": 1.456826171875,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "bottom": [
+            {
+              "u": 204.5,
+              "v": 712.5,
+              "radius_px": 16.100000381469727,
+              "score": 85.77685546875,
+              "ranking_score": 1.715537109375,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 741.5,
+              "v": 704.5,
+              "radius_px": 16.299999237060547,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 1281.5,
+              "v": 693.5,
+              "radius_px": 17.100000381469727,
+              "score": 67.785400390625,
+              "ranking_score": 1.3557080078125,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ]
+        },
+        "counts": {
+          "circle_candidates": 8,
+          "row_pairs": 2
+        },
+        "line_error_px": {
+          "top": 1.589016829052298,
+          "bottom": 1.4735376044568511
+        },
+        "error": ""
+      },
+      "selected_row": "top",
+      "errorCode": "",
+      "errorMessage": "",
+      "warnings": [],
+      "registration": {
+        "quality_passed": true,
+        "failure_reasons": []
+      },
+      "robot_transform_context": {
+        "T_flange_camera": [
+          [
+            0.0138814,
+            -0.9975474,
+            -0.0686032,
+            -46.1094596
+          ],
+          [
+            0.865308,
+            0.0463647,
+            -0.4990915,
+            -168.9385052
+          ],
+          [
+            0.5010482,
+            -0.0524348,
+            0.8638294,
+            35.673773
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "T_base_flange": [
+          [
+            0.9978871633017727,
+            -0.028874922630221896,
+            -0.0582017882941712,
+            -1101.045
+          ],
+          [
+            0.03678270071201646,
+            -0.48734844694624596,
+            0.8724325327424534,
+            992.596
+          ],
+          [
+            -0.05355597301768541,
+            -0.8727300442302766,
+            -0.4852566616255239,
+            532.612
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "calibration_id": 4,
+        "calibration_name": "3D手眼标定-20261008",
+        "capture_pose_slot": 2,
+        "pose_source": "hand_eye_workspace_saved_pose"
+      }
+    }
+  },
+  "robot_result": {
+    "success": false,
+    "partial_diagnostic": true,
+    "errorMessage": "四层料架至少需要两个模板与当前帧均有效的同编号铆钉",
+    "coordinateSystem": "robot_base",
+    "unit": "mm",
+    "standard": [
+      [
+        -1250.7634507828807,
+        2428.2949441324236,
+        1154.7428255038649
+      ],
+      [
+        -1258.9034076178668,
+        2446.38222375765,
+        678.8045179342754
+      ],
+      [
+        -1263.930240810257,
+        2461.985452801364,
+        170.76725105107488
+      ]
+    ],
+    "current": [
+      null,
+      null,
+      null
+    ],
+    "offsets": [
+      null,
+      null,
+      null
+    ],
+    "diagnostic_offsets": [
+      [
+        -83.96618959376019,
+        1043.822930187379,
+        385.9691644550139
+      ],
+      [
+        -101.31394893999504,
+        1185.911163049107,
+        12.016715837962465
+      ],
+      [
+        -100.4456219949484,
+        1139.3866537185208,
+        -414.94942248672913
+      ]
+    ],
+    "context": {
+      "T_flange_camera": [
+        [
+          0.0138814,
+          -0.9975474,
+          -0.0686032,
+          -46.1094596
+        ],
+        [
+          0.865308,
+          0.0463647,
+          -0.4990915,
+          -168.9385052
+        ],
+        [
+          0.5010482,
+          -0.0524348,
+          0.8638294,
+          35.673773
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "T_base_flange": [
+        [
+          0.9978871633017727,
+          -0.028874922630221896,
+          -0.0582017882941712,
+          -1101.045
+        ],
+        [
+          0.03678270071201646,
+          -0.48734844694624596,
+          0.8724325327424534,
+          992.596
+        ],
+        [
+          -0.05355597301768541,
+          -0.8727300442302766,
+          -0.4852566616255239,
+          532.612
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "calibration_id": 4,
+      "calibration_name": "3D手眼标定-20261008",
+      "capture_pose_slot": 2,
+      "pose_source": "hand_eye_workspace_saved_pose"
+    },
+    "reference_context": {
+      "T_flange_camera": [
+        [
+          0.0138814,
+          -0.9975474,
+          -0.0686032,
+          -46.1094596
+        ],
+        [
+          0.865308,
+          0.0463647,
+          -0.4990915,
+          -168.9385052
+        ],
+        [
+          0.5010482,
+          -0.0524348,
+          0.8638294,
+          35.673773
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "T_base_flange": [
+        [
+          0.9978871633017727,
+          -0.028874922630221896,
+          -0.0582017882941712,
+          -1101.045
+        ],
+        [
+          0.03678270071201646,
+          -0.48734844694624596,
+          0.8724325327424534,
+          992.596
+        ],
+        [
+          -0.05355597301768541,
+          -0.8727300442302766,
+          -0.4852566616255239,
+          532.612
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "calibration_id": 4,
+      "calibration_name": "3D手眼标定-20261008",
+      "capture_pose_slot": 2,
+      "pose_source": "hand_eye_workspace_saved_pose"
+    },
+    "same_pose_assumed": false,
+    "plc_publish_allowed": false
+  },
+  "recipe_config": {
+    "algorithm": "rivet",
+    "rack_layers": 4,
+    "imageSize": [
+      1440,
+      1080
+    ],
+    "rois": [],
+    "selection_mode": "two_rows_v1",
+    "rack_slot": 2,
+    "selected_row": "top"
+  },
+  "locate_ok": false,
+  "is_success": false,
+  "verdict": "NG",
+  "error_code": "RIVET_INVALID",
+  "error_message": "1 号铆钉：未找到上下两排各三个共线铆钉；2 号铆钉：未找到上下两排各三个共线铆钉；3 号铆钉：未找到上下两排各三个共线铆钉",
+  "confidence": 0.0,
+  "layer_no": 1,
+  "pointcloud_token": "",
+  "raw_data_path": "",
+  "plc_publish_allowed": false,
+  "compensation_valid": false,
+  "robot_groups": {},
+  "plc_payload": {
+    "compensation_valid": false,
+    "plc_publish_allowed": false
+  },
+  "trace_id": "336e9db3556845ab93101805979dab5d",
+  "offset_x": -83.96618959376019,
+  "offset_y": 1043.822930187379,
+  "offset_z": 385.9691644550139,
+  "offset_rz": 0.0,
+  "detection_only": false,
+  "plc_partial_groups": false,
+  "plc_written_groups": [],
+  "local_only_groups": [],
+  "plc_block_reason": "1 号铆钉：未找到上下两排各三个共线铆钉；2 号铆钉：未找到上下两排各三个共线铆钉；3 号铆钉：未找到上下两排各三个共线铆钉",
+  "plc_note": "",
+  "local_calculation": {
+    "is_success": false,
+    "verdict": "NG",
+    "valid_roi_count": 0,
+    "total_roi_count": 3,
+    "skipped_points": [
+      "P1",
+      "P2",
+      "P3"
+    ],
+    "error_message": "1 号铆钉：未找到上下两排各三个共线铆钉；2 号铆钉：未找到上下两排各三个共线铆钉；3 号铆钉：未找到上下两排各三个共线铆钉",
+    "points": [
+      {
+        "name": "P1",
+        "group": "A",
+        "success": false,
+        "status": "未找到上下两排各三个共线铆钉",
+        "pixel": null,
+        "standard_valid": true,
+        "skip_reason": "未找到上下两排各三个共线铆钉",
+        "standard_camera_xyz_mm": [
+          -463.68624114990234,
+          -14.418118953704834,
+          1337.3828125
+        ],
+        "current_camera_xyz_mm": null,
+        "robot_offset_mm": null,
+        "diagnostic_robot_offset_mm": {
+          "x": -83.96618959376019,
+          "y": 1043.822930187379,
+          "z": 385.9691644550139
+        },
+        "diagnostic_camera_xyz_mm": [
+          -829.2762705602066,
+          -25.792454395989168,
+          2391.8037109375
+        ],
+        "diagnostic_source": "template_pixel_fallback"
+      },
+      {
+        "name": "P2",
+        "group": "B",
+        "success": false,
+        "status": "未找到上下两排各三个共线铆钉",
+        "pixel": null,
+        "standard_valid": true,
+        "skip_reason": "未找到上下两排各三个共线铆钉",
+        "standard_camera_xyz_mm": [
+          12.421273531410806,
+          -26.507475987473477,
+          1346.6661376953125
+        ],
+        "current_camera_xyz_mm": null,
+        "robot_offset_mm": null,
+        "diagnostic_robot_offset_mm": {
+          "x": -101.31394893999504,
+          "y": 1185.911163049107,
+          "z": 12.016715837962465
+        },
+        "diagnostic_camera_xyz_mm": [
+          23.39565749345801,
+          -49.92867494218591,
+          2536.6767578125
+        ],
+        "diagnostic_source": "template_pixel_fallback"
+      },
+      {
+        "name": "P3",
+        "group": "C",
+        "success": false,
+        "status": "未找到上下两排各三个共线铆钉",
+        "pixel": null,
+        "standard_valid": true,
+        "skip_reason": "未找到上下两排各三个共线铆钉",
+        "standard_camera_xyz_mm": [
+          520.4325714111328,
+          -42.66228199005127,
+          1352.5105590820312
+        ],
+        "current_camera_xyz_mm": null,
+        "robot_offset_mm": null,
+        "diagnostic_robot_offset_mm": {
+          "x": -100.4456219949484,
+          "y": 1139.3866537185208,
+          "z": -414.94942248672913
+        },
+        "diagnostic_camera_xyz_mm": [
+          957.1957243269595,
+          -78.45738897017699,
+          2487.601318359375
+        ],
+        "diagnostic_source": "template_pixel_fallback"
+      }
+    ]
+  },
+  "timings_ms": {
+    "registration_ms": 68.0,
+    "projection_validation_ms": 2.5,
+    "result_images_ms": 151.2
+  },
+  "result_id": 629,
+  "task_id": 74
+}

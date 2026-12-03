@@ -49,6 +49,11 @@
 
 /* Shared overview links and the alarm history page. */
 .mapping-heading > .detail-label{flex-shrink:0;white-space:nowrap}
+.rivet-settings > summary{cursor:pointer;list-style:none}
+.rivet-settings > summary::-webkit-details-marker{display:none}
+.rivet-settings > summary:focus-visible{outline:2px solid var(--primary);outline-offset:6px;border-radius:4px}
+.rivet-settings[open] > summary .detail-label img{transform:rotate(90deg)}
+.rivet-settings-content{margin-top:20px;padding-top:16px;border-top:1px solid #e5e7eb}
 .alarm-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #device-alarm-error{color:var(--danger)}
 #device-alarm-error:empty{display:none}

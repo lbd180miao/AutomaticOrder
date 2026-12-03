@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}设备设置 - AutomaticBoxing{% endblock %}
 {% block page_class %}device-overview{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261202">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261203">{% endblock %}
 {% block content %}
 {% csrf_token %}
 <p><a href="{% url 'devices:status' %}">← 返回设备页面</a></p>
@@ -11,6 +11,10 @@
     <div class="overview-title"><h1>设备设置</h1><span id="health-summary" role="status">正在检测…</span><span class="auto-update">状态自动更新</span></div>
     <p>查看设备连接状态，异常时检查供电与网络。</p>
   </div>
+</section>
+<section class="mapping-library mapping-heading" aria-labelledby="robot-trajectory-title">
+  <div><h2 id="robot-trajectory-title">机器人轨迹配置库</h2><p>管理四种料架类型的机器人轨迹基准值，分别配置料架 1 和料架 2 的 Z 参数。</p></div>
+  <a class="detail-label" href="{% url 'devices:robot_trajectory' %}">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></a>
 </section>
 <section class="mapping-library" aria-labelledby="camera-network-title">
   <h2 id="camera-network-title">相机 IP 设置</h2>
@@ -23,6 +27,32 @@
   </form>
   {% if camera_error %}<p role="alert" style="color:#b91c1c">{{ camera_error }}</p>{% endif %}
   {% if camera_saved %}<p role="status">相机 IP 已保存，请退出并重新启动软件后生效。</p>{% endif %}
+</section>
+<section class="mapping-library" aria-labelledby="rivet-2d-title">
+  <details class="rivet-settings"{% if rivet_form.is_bound %} open{% endif %}>
+  <summary class="mapping-heading">
+    <div><h2 id="rivet-2d-title">料架二维识别</h2><p>配置料架铆钉识别参数，保存后用于下一次识别，无需重启。</p></div>
+    <span class="detail-label">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></span>
+  </summary>
+  <div class="rivet-settings-content">
+  <p>全局生效，保存后用于下一次识别，无需重启。像素参数以 1440×1080 为基准，随图像缩放。4 / 3 / 2 层每排分别识别 3 / 2 / 1 个铆钉。</p>
+  <form method="post" action="{% url 'devices:settings' %}#rivet-2d-title">
+    {% csrf_token %}<input type="hidden" name="section" value="rivet_2d">
+    {{ rivet_form.non_field_errors }}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">
+    {% for field in rivet_form %}
+      <div>{{ field.label_tag }}<div style="margin-top:6px">{{ field }}</div>
+        {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+        {{ field.errors }}
+      </div>
+    {% endfor %}
+    </div>
+    <p>关闭候选截断会增加计算量；超过计算预算会明确报错，不会偷偷截断。关闭双排要求或评分项可能增加背景圆被选中的机会。</p>
+    <button type="submit">保存二维识别设置</button>
+    {% if rivet_saved %}<p role="status">已保存，下一次识别使用新参数。</p>{% endif %}
+  </form>
+  </div>
+  </details>
 </section>
 <section aria-label="设备在线状态">
   <div id="device-health-grid" class="device-health-grid"></div>

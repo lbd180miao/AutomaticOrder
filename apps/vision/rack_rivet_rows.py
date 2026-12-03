@@ -1,6 +1,7 @@
 """Automatic two-row rivet detection; no user-drawn search boxes."""
 import copy
 import itertools
+import math
 import cv2
 import numpy as np
 
@@ -25,62 +26,102 @@ def recipe_config(recipe, config=None, *, rack_slot=None, image_size=None):
         result['imageSize'] = list(image_size)
     return result
 
-def detect_rows(gray):
+def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
+    from .rivet_settings import DEFAULTS
+    options = dict(DEFAULTS, **(options or {}))
+    if selected_row not in ('top', 'bottom'):
+        raise ValueError('未知铆钉排')
+    if isinstance(rack_layers, bool) or rack_layers not in (2, 3, 4):
+        raise ValueError('料架层数必须为 2、3 或 4')
+    row_size = rack_layers - 1
     height, width = gray.shape
     sx, sy = width / 1440., height / 1080.
     scale = min(sx, sy)
     equalized = cv2.createCLAHE(2, (8, 8)).apply(gray)
     circles = cv2.HoughCircles(cv2.GaussianBlur(equalized, (5, 5), 1), cv2.HOUGH_GRADIENT,
-                              1, max(8, 22*scale), param1=70, param2=18,
-                              minRadius=max(3, round(10*scale)), maxRadius=max(4, round(21*scale)))
+                              1, max(1, options['min_distance']*scale) if options['distance_enabled'] else 1,
+                              param1=options['edge_threshold'] if options['custom_hough'] else 70,
+                              param2=options['circle_threshold'] if options['custom_hough'] else 18,
+                              minRadius=max(1, round(options['min_radius']*scale)) if options['radius_enabled'] else 1,
+                              maxRadius=max(2, round(options['max_radius']*scale)) if options['radius_enabled'] else 0)
     hits = []
     source = gray.astype(np.float32)
     angles = np.arange(64)*2*np.pi/64
     for x, y, radius in circles[0] if circles is not None else []:
-        if not (100*sx < x < 1380*sx and 200*sy < y < 760*sy):
-            continue
         def sample(r):
             return cv2.remap(source, (x+r*np.cos(angles)).astype(np.float32)[None, :],
                              (y+r*np.sin(angles)).astype(np.float32)[None, :], cv2.INTER_LINEAR)[0]
         inside = np.maximum.reduce([sample(radius*k) for k in (.65, .8, .95)])
         delta = inside-sample(radius*1.3)
-        support, contrast = float(np.mean(delta > 8)), float(np.median(delta))
-        if support < .5 or contrast < 8:
-            continue
-        score = support+min(contrast, 100)/100
+        support, contrast = float(np.mean(delta > options['brightness_delta'])), float(np.median(delta))
+        score = (support+max(0, min(contrast, options['brightness_cap']))/options['brightness_cap']
+                 if options['brightness_enabled'] else 1.)
         hits.append(dict(u=float(x), v=float(y), radius_px=float(radius),
                          score=score*50, ranking_score=score, center_method='two_row_circle',
                          angular_support=support))
-    bands = [[p for p in hits if lo*sx < p['u'] < hi*sx]
-             for lo, hi in ((100, 460), (550, 1000), (1150, 1380))]
-    # Bound combinations on unexpectedly noisy images.
-    bands = [sorted(b, key=lambda p: p['ranking_score'], reverse=True)[:24] for b in bands]
+    # Geometry ranks candidates; absolute position, slope and spacing never
+    # reject a detected circle. Bound the search cost on noisy full frames.
+    candidates = sorted(hits, key=lambda p: p['ranking_score'], reverse=True)
+    if options['candidate_limit_enabled']:
+        candidates = candidates[:options['candidate_limit']]
+    if math.comb(len(candidates), row_size) > 200000:
+        raise ValueError('二维候选组合超过计算预算，请启用候选数量截断或收紧找圆参数')
+    candidates.sort(key=lambda p: p['u'])
     triples = []
-    for points in itertools.product(*bands):
-        left, middle, right = points
-        expected = left['v']+(right['v']-left['v'])*(middle['u']-left['u'])/(right['u']-left['u'])
-        error = abs(middle['v']-expected)
-        if error > 8*sy or abs(right['v']-left['v']) > 70*sy:
-            continue
-        triples.append((sum(p['ranking_score'] for p in points)-error*.12/sy, points, error))
-    triples = sorted(triples, key=lambda t:t[0], reverse=True)[:160]
+    for points in itertools.combinations(candidates, row_size):
+        error = spacing_error = 0.
+        if row_size == 3:
+            left, middle, right = points
+            dx, dy = right['u']-left['u'], right['v']-left['v']
+            length = max(float(np.hypot(dx, dy)), 1e-6)
+            error = abs(dx*(middle['v']-left['v'])-dy*(middle['u']-left['u']))/length
+            spacing_error = abs(np.hypot(middle['u']-left['u'], middle['v']-left['v'])
+                                - np.hypot(right['u']-middle['u'], right['v']-middle['v']))/length
+        radius = max(float(np.mean([p['radius_px'] for p in points])), 1.)
+        score = sum(p['ranking_score'] for p in points)
+        if options['geometry_enabled']:
+            score -= error/radius+spacing_error
+        triples.append((score, points, error))
+    triples = sorted(triples, key=lambda t:t[0], reverse=True)
+    if options['combination_limit_enabled']:
+        triples = triples[:options['combination_limit']]
+    if not options['require_both_rows']:
+        if not triples:
+            return dict(success=False, rows={}, counts=dict(circle_candidates=len(hits), row_pairs=0),
+                        error=f'未找到目标排所需的 {row_size} 个铆钉候选')
+        # Position is a soft preference when only one row is requested.
+        def single_score(item):
+            y = sum(p['v'] for p in item[1])/row_size/height
+            return item[0] + (1-y if selected_row == 'top' else y)
+        best = max(triples, key=single_score)
+        if options['min_score_enabled'] and best[0]/row_size < options['min_score']:
+            return dict(success=False, rows={}, counts=dict(circle_candidates=len(hits), row_pairs=0),
+                        error='目标排评分低于设置的最低平均排列评分')
+        return dict(success=True, rows={selected_row:list(best[1])},
+                    counts=dict(circle_candidates=len(hits), row_pairs=0),
+                    line_error_px={selected_row:best[2]}, error='')
+    if math.comb(len(triples), 2) > 1000000:
+        raise ValueError('二维行配对超过计算预算，请启用组合数量截断')
     pairs = []
     for top, bottom in itertools.combinations(triples, 2):
-        if top[1][1]['v'] > bottom[1][1]['v']:
+        if {id(p) for p in top[1]} & {id(p) for p in bottom[1]}:
+            continue
+        if sum(p['v'] for p in top[1]) > sum(p['v'] for p in bottom[1]):
             top, bottom = bottom, top
-        gaps = [bottom[1][i]['v']-top[1][i]['v'] for i in range(3)]
-        if min(gaps) < 130*sy or max(gaps) > 280*sy:
+        gaps = [bottom[1][i]['v']-top[1][i]['v'] for i in range(row_size)]
+        # Preserve top/bottom identity and never reuse a circle in both rows.
+        if min(gaps) <= 0:
             continue
-        if max(abs(top[1][i]['u']-bottom[1][i]['u']) for i in range(3)) > 65*sx:
-            continue
-        pairs.append((top[0]+bottom[0], top, bottom))
+        consistency = (max(gaps)-min(gaps))/max(float(np.mean(gaps)), 1.)
+        pairs.append((top[0]+bottom[0]-(consistency if options['geometry_enabled'] else 0), top, bottom))
     counts = dict(circle_candidates=len(hits), row_pairs=len(pairs))
     if not pairs:
-        return dict(success=False, rows={}, counts=counts, error='未找到上下两排各三个共线铆钉')
+        return dict(success=False, rows={}, counts=counts,
+                    error=f'未找到可组成上下两排各 {row_size} 个的 {2*row_size} 个独立铆钉候选')
     pairs.sort(key=lambda p:p[0], reverse=True)
     best = pairs[0]
-    if len(pairs)>1 and best[0]-pairs[1][0] < .2:
-        return dict(success=False, rows={}, counts=counts, error='存在多组相近铆钉排列，无法唯一确定上下排')
+    if options['min_score_enabled'] and best[0]/(2*row_size) < options['min_score']:
+        return dict(success=False, rows={}, counts=counts, error='双排评分低于设置的最低平均排列评分')
     return dict(success=True, rows={'top':list(best[1][1]), 'bottom':list(best[2][1])},
                 counts=counts, line_error_px={'top':best[1][2], 'bottom':best[2][2]}, error='')
 
@@ -88,10 +129,11 @@ def annotate(image, detection):
     output = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if image.ndim == 2 else image.copy()
     for row, prefix, color in [('top', 'A', (0,220,255)), ('bottom', 'B', (0,255,70))]:
         points = (detection or {}).get('rows', {}).get(row, [])
-        if len(points) != 3:
+        if not points:
             continue
         center = lambda p: (round(p['u']), round(p['v']))
-        cv2.line(output, center(points[0]), center(points[2]), color, 1, cv2.LINE_AA)
+        if len(points) > 1:
+            cv2.line(output, center(points[0]), center(points[-1]), color, 1, cv2.LINE_AA)
         for index, p in enumerate(points, 1):
             x,y = center(p)
             cv2.circle(output, (x,y), round(p['radius_px'])+4, color, 2, cv2.LINE_AA)

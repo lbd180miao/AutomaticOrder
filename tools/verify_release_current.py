@@ -31,6 +31,8 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                'apps.workflow.station_service', 'apps.workflow.plc_inputs', 'apps.devices.views',
                'apps.vision.recipe_readiness',
                'apps.devices.adapters.plc', 'apps.devices.plc_db100', 'apps.devices.plc_io',
+               'apps.devices.trajectory', 'apps.devices.models', 'apps.devices.urls',
+               'apps.devices.migrations.0006_robottrajectory',
                'apps.devices.inspection_events', 'apps.devices.plc_position_debug', 'deployment')
     for module in modules:
         code = archive.extract(module)
@@ -47,7 +49,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                      'templates/vision/recipe_management.html', 'templates/vision/foam_stream_workbench.html',
                      'templates/devices/settings.html', 'templates/devices/inspection_status.html', 'templates/devices/inspection_log.html',
                      'templates/devices/latest_inspections.html', 'templates/devices/status.html',
-                     'templates/devices/plc_points.html'):
+                     'templates/devices/plc_points.html', 'templates/devices/robot_trajectory.html'):
         assert (folder / relative).read_bytes() == (ROOT / relative).read_bytes(), relative
     profile = folder / 'media/vision/foam_stream_templates/pic2/profile.json'
     for view in json.loads(profile.read_text(encoding='utf-8'))['views']:

@@ -513,12 +513,14 @@ class PLCAdapter(BaseDeviceAdapter):
         slot = normalize_rack_slot(
             rack_slot if rack_slot is not None else (payload.get('rack_slot', 1) if isinstance(payload, dict) else 1)
         )
-        values = position_z_values(payload, rack_slot=slot)
+        from apps.devices.trajectory import compose, with_recipe_type
+        values = compose(with_recipe_type(payload, slot), rack_slot=slot)
         for name, value in values.items():
             self.write_point(name, value)
         for name, value in values.items():
-            if self.read_point(name) != value:
-                raise ValueError(f'{name} 写后回读不一致')
+            actual = self.read_point(name)
+            if actual != value:
+                raise ValueError(f'{name} 写后回读不一致：期望值={value}，实际值={actual}')
         return {'success': True, 'rack_slot': slot, 'echo': payload, 'sent': values}
 
     def send_offsets(self, product_code, side, x, y, z):

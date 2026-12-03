@@ -85,43 +85,43 @@
           "bit": 0
         },
         "layer_delta_z1_0": {
-          "offset": 212,
+          "offset": 102,
           "bit": 0
         },
         "layer_delta_z1_1": {
-          "offset": 216,
+          "offset": 106,
           "bit": 0
         },
         "layer_delta_z1_2": {
-          "offset": 220,
+          "offset": 110,
           "bit": 0
         },
         "layer_delta_z1_3": {
-          "offset": 224,
+          "offset": 114,
           "bit": 0
         },
         "layer_delta_z1_4": {
-          "offset": 228,
+          "offset": 118,
           "bit": 0
         },
         "layer_delta_z2_0": {
-          "offset": 232,
+          "offset": 122,
           "bit": 0
         },
         "layer_delta_z2_1": {
-          "offset": 236,
+          "offset": 126,
           "bit": 0
         },
         "layer_delta_z2_2": {
-          "offset": 240,
+          "offset": 130,
           "bit": 0
         },
         "layer_delta_z2_3": {
-          "offset": 244,
+          "offset": 134,
           "bit": 0
         },
         "layer_delta_z2_4": {
-          "offset": 248,
+          "offset": 138,
           "bit": 0
         }
       }

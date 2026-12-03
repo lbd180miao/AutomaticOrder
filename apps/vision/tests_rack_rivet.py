@@ -25,9 +25,9 @@ class RivetTests(TestCase):
         return {'success': True, 'coordinateSystem': 'camera', 'unit': 'mm',
                 'points': [dict(name=f'P{i+1}', xyz=p.tolist(), success=True) for i,p in enumerate(xyz)]}
 
-    def detector(self, gray):
+    def detector(self, gray, rack_layers=4, **kwargs):
         rows = {row: [dict(u=10.+i*20, v=y, ranking_score=90., score=90., radius_px=5.)
-                      for i in range(3)] for row, y in [('top', 5.), ('bottom', 10.)]}
+                      for i in range(rack_layers-1)] for row, y in [('top', 5.), ('bottom', 10.)]}
         return dict(success=True, rows=rows, counts={}, error='')
 
     def test_crossbar_rivets_use_same_centers_as_preview(self):

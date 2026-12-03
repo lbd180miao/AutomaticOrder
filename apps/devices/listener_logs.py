@@ -1,6 +1,7 @@
 """Diagnostic records only; never delete production/MES or recipe data."""
 import logging
 import json
+import re
 from django.utils import timezone
 from .models import PLCListenerLog, PLCLogWindow
 
@@ -20,7 +21,9 @@ def record(category, message, *, level=None, event_code='legacy', trace_id=None,
         from .log_context import current_trace
         # Compatibility is limited to legacy writers. New events always pass level.
         if level is None:
-            level = 'ERROR' if any(s in str(message) for s in ('[ERROR]', '[报警]', '断线')) else 'WARN' if str(message).startswith('[WARN]') else 'INFO'
+            level = ('ERROR' if any(s in str(message) for s in ('[ERROR]', '[报警]', '断线'))
+                     or re.search(r'(?:判定|检测|计算完成)[：: ]*NG\b', str(message))
+                     else 'WARN' if str(message).startswith('[WARN]') else 'INFO')
         if level not in ('INFO', 'WARN', 'ERROR'):
             raise ValueError('无效日志级别')
         cleanup()

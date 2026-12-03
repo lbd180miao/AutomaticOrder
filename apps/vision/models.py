@@ -531,6 +531,8 @@ class FactoryRecipe(TimeStampedModel):
 class PlcVisionDefaults(TimeStampedModel):
     """The singleton selection used by PLC automatic vision requests."""
 
+    rivet_2d_settings = models.JSONField('料架二维识别设置', default=dict, blank=True)
+
     foam_recipe = models.ForeignKey(VisionRecipe, null=True, blank=True,
                                     on_delete=models.SET_NULL)
     rack_recipe = models.ForeignKey(RackLocationRecipe, null=True, blank=True,

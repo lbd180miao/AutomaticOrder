@@ -279,7 +279,7 @@
             {% elif t.status == 'FAILED' %}<span class="badge badge-fail">{{ t.get_status_display }}</span>
             {% else %}<span class="badge badge-running">{{ t.get_status_display }}</span>{% endif %}
             {% if t.stage %}<div class="record-meta">阶段：{{ t.stage_label }}{% if t.elapsed_seconds != None %} · 耗时 {{ t.elapsed_seconds }} 秒{% endif %}</div>{% endif %}
-            {% if t.plc_status %}<div class="record-meta">PLC：{% if t.plc_status == 'VERIFIED' %}补偿已回读确认{% elif t.plc_status == 'CLEARED' %}失败清零已回读确认{% elif t.plc_status == 'CLEAR_FAILED' %}失败清零未确认{% else %}正在回写{% endif %}{% if t.plc_error %} · {{ t.plc_error }}{% endif %}</div>{% endif %}
+            {% if t.plc_status %}<div class="record-meta">PLC：{% if t.plc_status == 'VERIFIED' %}补偿已回读确认{% elif t.plc_status == 'CLEARED' %}NG 结果已回读确认{% elif t.plc_status == 'CLEAR_FAILED' %}NG 结果回写未确认{% else %}正在回写{% endif %}{% if t.plc_error %} · {{ t.plc_error }}{% endif %}</div>{% endif %}
             {% if t.archive_job %}<div class="record-meta" {% if t.archive_job.status == 'WAITING' or t.archive_job.status == 'PENDING' or t.archive_job.status == 'RUNNING' %}data-archive-active="true"{% endif %}>归档：{{ t.archive_job.status_label }}{% if t.archive_job.elapsed_ms != None %} · {{ t.archive_job.elapsed_ms }} ms{% endif %}</div>
             {% if t.archive_job.error_message %}<div class="record-meta">归档错误：{{ t.archive_job.error_message }}</div>{% endif %}{% endif %}
             {% if t.error_message %}<details><summary>失败原因</summary><p style="white-space:pre-wrap;max-width:420px;">{{ t.error_message }}</p></details>{% endif %}

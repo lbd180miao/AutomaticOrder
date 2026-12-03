@@ -23,7 +23,8 @@ def plain(text):
                 if isinstance(data, dict):
                     for key, label in (('rack_code', '料框码'), ('rack_barcode', '料框码'),
                                        ('product_code', '产品码'), ('product_barcode', '产品码'),
-                                       ('bin_code', '区位号'), ('error', '原因')):
+                                       ('bin_code', '区位号'), ('error', '原因'), ('error_message', '原因'),
+                                       ('errorMessage', '原因'), ('reason', '原因')):
                         if isinstance(data.get(key), (str, int, float)):
                             details.append(f'{label}：{data[key]}')
                     if isinstance(data.get('success'), bool):
@@ -122,9 +123,10 @@ def local_message(row):
             fallen = [names.get(name, '检测区域') for name, info in sides.items() if info.get('state') == 'FALLEN']
             if fallen:
                 message += '倒伏位置：' + '、'.join(fallen) + '。'
-            reason = (data.get('registration') or {}).get('reason')
+            from .failure_reasons import failure_reason, diagnostic_text
+            reason = failure_reason(data, '')
             if reason:
-                message += plain(reason)
+                message += '原因：' + diagnostic_text(reason)
         except (ValueError, IndexError, TypeError, AttributeError):
             pass
     elif code.startswith('foam.capture.') and 'No Hikrobot camera was found' in row.cause:
@@ -209,6 +211,27 @@ def local_message(row):
         message = '；'.join(part for part in (cause, action, outcome) if part)
     else:
         message = plain(row.message)
+    from .failure_reasons import failure_reason, diagnostic_text
+    reason = failure_reason(context, '')
+    if reason:
+        detail = diagnostic_text(reason)
+        if detail not in message:
+            message += '；原因：' + detail
+    if row.level == 'ERROR':
+        for raw in (row.cause, row.outcome):
+            if raw and plain(raw) == '设备或程序返回异常，请联系维护人员查看详细记录。':
+                detail = diagnostic_text(raw)
+                if detail not in message:
+                    message += '；' + detail
+        facts = []
+        for key, label in (('task_id', '任务'), ('recipe_id', '配方'), ('rack_slot', '料架'),
+                           ('error_code', '错误码'), ('http_status', 'HTTP状态'),
+                           ('expected', '期望值'), ('actual', '实际值')):
+            value = context.get(key)
+            if value is not None and isinstance(value, (str, int, float)):
+                facts.append(f'{label}：{value}')
+        if facts:
+            message += '；' + '，'.join(facts)
     if code.endswith('.summary'):
         count = context.get('count')
         elapsed = context.get('duration_seconds')
@@ -302,7 +325,11 @@ def communication_message(kind, data):
     elif result.get('success') is True or state == 'succeeded':
         parts.append('处理成功。')
     elif result.get('success') is False or state == 'failed':
-        parts.append('处理失败：' + plain(result.get('error') or result.get('message') or '请联系维护人员查看具体原因。'))
+        from .failure_reasons import failure_reason, diagnostic_text
+        parts.append('处理失败：' + diagnostic_text(failure_reason(result)))
+    if kind == 'transport_error':
+        from .failure_reasons import failure_reason, diagnostic_text
+        parts.append('原因：' + diagnostic_text(failure_reason(data)))
     for key, label in (('rack_code', '料框码'), ('product_code', '产品码'), ('pkg_type_code', '料框类型'), ('bin_code', '区位号')):
         value = result.get(key) or payload.get(key)
         if value is not None and isinstance(value, (str, int, float)):
@@ -315,4 +342,9 @@ def communication_message(kind, data):
 def ng_message(result):
     names = {'left': '左侧', 'right': '右侧', 'front': '前侧', 'back': '后侧'}
     sides = [names.get(name, name) for name, value in result.get('sides', {}).items() if value.get('state') == 'FALLEN']
-    return ('、'.join(sides) or '泡棉') + '检测到倒伏，判定不合格。检测图像的详细依据已保存。'
+    from .failure_reasons import failure_reason, diagnostic_text
+    reason = failure_reason(result, '')
+    message = ('、'.join(sides) + '检测到倒伏' if sides else '泡棉检测不合格')
+    if reason:
+        message += '；原因：' + diagnostic_text(reason)
+    return message + '。检测图像的详细依据已保存。'

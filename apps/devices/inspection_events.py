@@ -167,7 +167,8 @@ def log_context(request):
     if category and category != 'all':
         rows = rows.filter(category=category)
     if query:
-        rows = rows.filter(message__icontains=query)
+        rows = rows.filter(Q(message__icontains=query) | Q(cause__icontains=query) |
+                           Q(outcome__icontains=query) | Q(context__icontains=query))
     for row in rows.order_by(order + 'created_at', order + 'pk')[:fetch_limit]:
         entry = (row.created_at, row.level, names.get(row.category, row.category), row.message, row.trace_id, row.event_code)
         entries.append(entry)
@@ -194,7 +195,8 @@ def log_context(request):
     if category in ('', 'all', 'mes'):
         records = MesRecord.objects.filter(response_payload__trace_id=trace) if trace else MesRecord.objects.filter(created_at__gte=start, created_at__lt=end)
         pending_states = ('pending', 'accepted', 'running', 'waiting_manual', 'unknown')
-        uncertain = Q(response_payload__gateway_state__in=pending_states)
+        uncertain = (Q(response_payload__has_key='gateway_state') &
+                     Q(response_payload__gateway_state__in=pending_states))
         if level_filter in ('INFO', 'ERROR'):
             records = records.filter(success=level_filter == 'INFO').exclude(uncertain)
         elif level_filter == 'WARN':
@@ -206,7 +208,8 @@ def log_context(request):
             entry = (row.created_at, level, 'MES 业务结果', str(row.pk),
                 str((row.response_payload or {}).get('trace_id', '')), 'mes.business_result')
             entries.append(entry)
-            display_messages[entry] = communication_message('business_result', {'action': row.action, 'payload': row.request_payload, 'result': row.response_payload})
+            display_messages[entry] = communication_message('business_result', {'action': row.action, 'payload': row.request_payload, 'result': {**(row.response_payload or {}), 'success': row.success,
+                    'error_message': row.error_message or (row.response_payload or {}).get('error_message', '')}})
 
     if category in ('', 'all', 'mes', 'communication'):
         events = []

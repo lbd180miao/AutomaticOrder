@@ -205,7 +205,8 @@ def step(state, plc, capture, save=lambda: None):
                     return
                 if not result.get('is_success'):
                     raise ValueError(result.get('error_message') or '3D 定位失败')
-                z_values = position_z_values(result, rack_slot=rack_slot)
+                from .trajectory import compose
+                z_values = compose(result, rack_slot=rack_slot)
                 pending = {
                     'ok': True,
                     'error': '',
@@ -234,13 +235,15 @@ def step(state, plc, capture, save=lambda: None):
         if not state.get('write_audit_started'):
             event('plc', '调试定位计算完成' if pending['ok'] else pending['error'],
                   f'写入料架{rack_slot}层高补偿 Z_{rack_slot}[0..4]' if pending['ok'] else f'写入料架{rack_slot}失败值 0',
-                  '开始写入并回读校验', event_code='plc.write_started', **audit)
+                  '开始写入并回读校验', level='INFO' if pending['ok'] else 'ERROR',
+                  reason=pending['error'], event_code='plc.write_started', **audit)
             state['write_audit_started'] = True
 
         def verified(name, value):
             plc.write_point(name, value)
-            if plc.read_point(name) != value:
-                raise ValueError(f'{name} 写后回读不一致')
+            actual = plc.read_point(name)
+            if actual != value:
+                raise ValueError(f'{name} 写后回读不一致：期望值={value}，实际值={actual}')
 
         try:
             for name, value in pending['z_values'].items():
@@ -255,6 +258,7 @@ def step(state, plc, capture, save=lambda: None):
             return
         event('plc', f'料架{rack_slot} Z_{rack_slot}[0..4] 写后回读一致', '完成定位调试回写',
               f'料架{rack_slot} Z 补偿已写入，等待触发复位' if pending['ok'] else f'定位失败，料架{rack_slot} Z_{rack_slot}[0..4] 已清零并回读确认',
+              level='INFO' if pending['ok'] else 'ERROR', reason=pending['error'],
               event_code='plc.write_verified', **audit)
         state.pop('write_audit_started', None)
         state.pop('write_audit_error', None)
@@ -505,6 +509,7 @@ def dual_group_position(result, recipe, *, detection_only=False):
         return {'result_id': result.get('result_id'), 'is_success': True,
                 'error_message': '', 'compensation_group': group_label,
                 'plc_groups': plc_label, 'plc_written_groups': written_groups,
+                'trajectory_rack_type': f'{layers}LayerRack',
                 'plc_omitted_groups': [], 'z_compensations': z_compensations, **values}
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         return {'result_id': result.get('result_id'), 'is_success': False,

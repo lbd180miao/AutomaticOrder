@@ -1,0 +1,387 @@
+{
+  "cloud_center_reference": {
+    "version": "rivet_absolute_v2",
+    "algorithm": "rivet",
+    "config": {
+      "algorithm": "rivet",
+      "rack_layers": 4,
+      "imageSize": [
+        1440,
+        1080
+      ],
+      "rois": [],
+      "selection_mode": "two_rows_v1",
+      "rack_slot": 1,
+      "selected_row": "bottom"
+    },
+    "taught_at": "2026-12-03T05:01:46.762237+00:00",
+    "coordinate_system": "camera",
+    "unit": "mm",
+    "shape": [
+      1080,
+      1440,
+      3
+    ],
+    "sensor_id": null,
+    "measurement": {
+      "success": true,
+      "coordinateSystem": "camera",
+      "unit": "mm",
+      "algorithm_version": "rivet_absolute_v2",
+      "points": [
+        {
+          "name": "P1",
+          "success": true,
+          "xyz": [
+            -365.3050994873047,
+            -79.8864517211914,
+            1480.7721557617188
+          ],
+          "pixel": [
+            330.5,
+            463.5
+          ],
+          "score": 100.0,
+          "valid_count": 305,
+          "sample_count": 308,
+          "status": "DIRECT_LOOKUP"
+        },
+        {
+          "name": "P2",
+          "success": true,
+          "xyz": [
+            107.39640998840332,
+            -82.84249496459961,
+            1489.1731567382812
+          ],
+          "pixel": [
+            825.5,
+            460.5
+          ],
+          "score": 100.0,
+          "valid_count": 234,
+          "sample_count": 308,
+          "status": "DIRECT_LOOKUP"
+        },
+        {
+          "name": "P3",
+          "success": true,
+          "xyz": [
+            591.1014709472656,
+            -86.4026870727539,
+            1502.5418090820312
+          ],
+          "pixel": [
+            1319.5,
+            458.5
+          ],
+          "score": 68.7724609375,
+          "valid_count": 284,
+          "sample_count": 300,
+          "status": "DIRECT_LOOKUP"
+        }
+      ],
+      "pixels": [
+        [
+          330.5,
+          463.5
+        ],
+        [
+          825.5,
+          460.5
+        ],
+        [
+          1319.5,
+          458.5
+        ]
+      ],
+      "detections": [
+        {
+          "name": "P1",
+          "candidates": [
+            {
+              "u": 330.5,
+              "v": 463.5,
+              "radius_px": 15.199999809265137,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "counts": {
+            "circle_candidates": 11,
+            "row_pairs": 2
+          },
+          "measurement": {
+            "xyz_mm": [
+              -365.3050994873047,
+              -79.8864517211914,
+              1480.7721557617188
+            ],
+            "valid_count": 305,
+            "sample_count": 308,
+            "valid_ratio": 0.9902597402597403,
+            "status": "DIRECT_LOOKUP",
+            "radius_ratio": 0.65,
+            "sampling_radius_px": 9.879999876022339,
+            "method": "二维坐标直接查表（双线性插值）",
+            "quality_reasons": [],
+            "raw_z_mean_mm": 1481.852271708504,
+            "raw_z_min_mm": 1477.7803955078125,
+            "raw_z_max_mm": 1487.75732421875,
+            "raw_z_median_mm": 1481.4715576171875,
+            "z_mean_mm": 1481.852271708504,
+            "z_min_mm": 1477.7803955078125,
+            "z_max_mm": 1487.75732421875,
+            "z_std_mm": 2.3021222626046804,
+            "z_median_mm": 1481.4715576171875,
+            "depth_spread_mm": 6.2560546874999545,
+            "inlier_count": 305
+          },
+          "error": ""
+        },
+        {
+          "name": "P2",
+          "candidates": [
+            {
+              "u": 825.5,
+              "v": 460.5,
+              "radius_px": 15.199999809265137,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "counts": {
+            "circle_candidates": 11,
+            "row_pairs": 2
+          },
+          "measurement": {
+            "xyz_mm": [
+              107.39640998840332,
+              -82.84249496459961,
+              1489.1731567382812
+            ],
+            "valid_count": 234,
+            "sample_count": 308,
+            "valid_ratio": 0.7597402597402597,
+            "status": "DIRECT_LOOKUP",
+            "radius_ratio": 0.65,
+            "sampling_radius_px": 9.879999876022339,
+            "method": "二维坐标直接查表（双线性插值）",
+            "quality_reasons": [],
+            "raw_z_mean_mm": 1489.6919519147302,
+            "raw_z_min_mm": 1483.7706298828125,
+            "raw_z_max_mm": 1497.2852783203125,
+            "raw_z_median_mm": 1489.10791015625,
+            "z_mean_mm": 1489.6919519147302,
+            "z_min_mm": 1483.7706298828125,
+            "z_max_mm": 1497.2852783203125,
+            "z_std_mm": 2.5786133704784726,
+            "z_median_mm": 1489.10791015625,
+            "depth_spread_mm": 6.7833129882812955,
+            "inlier_count": 234
+          },
+          "error": ""
+        },
+        {
+          "name": "P3",
+          "candidates": [
+            {
+              "u": 1319.5,
+              "v": 458.5,
+              "radius_px": 14.899999618530273,
+              "score": 68.7724609375,
+              "ranking_score": 1.37544921875,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "counts": {
+            "circle_candidates": 11,
+            "row_pairs": 2
+          },
+          "measurement": {
+            "xyz_mm": [
+              591.1014709472656,
+              -86.4026870727539,
+              1502.5418090820312
+            ],
+            "valid_count": 284,
+            "sample_count": 300,
+            "valid_ratio": 0.9466666666666667,
+            "status": "DIRECT_LOOKUP",
+            "radius_ratio": 0.65,
+            "sampling_radius_px": 9.684999752044678,
+            "method": "二维坐标直接查表（双线性插值）",
+            "quality_reasons": [],
+            "raw_z_mean_mm": 1503.3859549508968,
+            "raw_z_min_mm": 1495.2969970703125,
+            "raw_z_max_mm": 1508.70361328125,
+            "raw_z_median_mm": 1503.1358032226562,
+            "z_mean_mm": 1503.3859549508968,
+            "z_min_mm": 1495.2969970703125,
+            "z_max_mm": 1508.70361328125,
+            "z_std_mm": 2.3325901031698275,
+            "z_median_mm": 1503.1358032226562,
+            "depth_spread_mm": 5.182019042968932,
+            "inlier_count": 284
+          },
+          "error": ""
+        }
+      ],
+      "two_d_detection": {
+        "success": true,
+        "rows": {
+          "top": [
+            {
+              "u": 310.5,
+              "v": 289.5,
+              "radius_px": 14.899999618530273,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 814.5,
+              "v": 282.5,
+              "radius_px": 16.0,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 1341.5,
+              "v": 275.5,
+              "radius_px": 14.899999618530273,
+              "score": 69.634765625,
+              "ranking_score": 1.3926953125,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ],
+          "bottom": [
+            {
+              "u": 330.5,
+              "v": 463.5,
+              "radius_px": 15.199999809265137,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 825.5,
+              "v": 460.5,
+              "radius_px": 15.199999809265137,
+              "score": 100.0,
+              "ranking_score": 2.0,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            },
+            {
+              "u": 1319.5,
+              "v": 458.5,
+              "radius_px": 14.899999618530273,
+              "score": 68.7724609375,
+              "ranking_score": 1.37544921875,
+              "center_method": "two_row_circle",
+              "angular_support": 1.0
+            }
+          ]
+        },
+        "counts": {
+          "circle_candidates": 11,
+          "row_pairs": 2
+        },
+        "line_error_px": {
+          "top": 0.15615906886517905,
+          "bottom": 0.4974721941354687
+        },
+        "error": ""
+      },
+      "selected_row": "bottom",
+      "errorCode": "",
+      "errorMessage": "",
+      "warnings": [],
+      "registration": {
+        "quality_passed": true,
+        "failure_reasons": []
+      },
+      "robot_transform_context": {
+        "T_flange_camera": [
+          [
+            0.0138814,
+            -0.9975474,
+            -0.0686032,
+            -46.1094596
+          ],
+          [
+            0.865308,
+            0.0463647,
+            -0.4990915,
+            -168.9385052
+          ],
+          [
+            0.5010482,
+            -0.0524348,
+            0.8638294,
+            35.673773
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "T_base_flange": [
+          [
+            0.9997757073244273,
+            0.00878994750422911,
+            0.019268416302680103,
+            854.532
+          ],
+          [
+            -0.012023200912449471,
+            -0.513414478597717,
+            0.858056534154978,
+            880.255
+          ],
+          [
+            0.01743495580032729,
+            -0.8580957463996117,
+            -0.5131936401857815,
+            618.881
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "calibration_id": 4,
+        "calibration_name": "3D手眼标定-20261008",
+        "capture_pose_slot": 1,
+        "pose_source": "hand_eye_workspace_saved_pose"
+      }
+    }
+  },
+  "cloud_center_config": {
+    "algorithm": "rivet",
+    "rack_layers": 4,
+    "imageSize": [
+      1440,
+      1080
+    ],
+    "rois": [],
+    "selection_mode": "two_rows_v1",
+    "rack_slot": 1,
+    "selected_row": "bottom"
+  }
+}

@@ -87,7 +87,7 @@ class PLCCompensationWriter:
             'locate_ok': compensation.is_valid,
             'offset_x': round(compensation.compensation_x, 2),
             'offset_y': round(compensation.compensation_y, 2),
-            'offset_z': round(compensation.compensation_z, 2),
+            'offset_z': compensation.compensation_z,
             'offset_rz': round(compensation.compensation_rz, 3),
             'confidence': round((
                 compensation.confidence_x +
@@ -105,7 +105,9 @@ class PLCCompensationWriter:
                     plc_payload[f'offset_{axis}2'] = second_group[axis]
             if z_compensations is not None:
                 plc_payload['z_compensations'] = list(z_compensations)
-            z_values = position_z_values(plc_payload, rack_slot=slot)
+            from apps.devices.trajectory import compose, with_recipe_type
+            plc_payload = with_recipe_type(plc_payload, slot)
+            z_values = compose(plc_payload, rack_slot=slot)
             plc_payload['z_values'] = z_values
             with ownership() as (state, save):
                 if active(state):

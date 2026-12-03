@@ -74,6 +74,7 @@ class ExistingVisionGateway:
             values.setdefault(axis, 0.0)
         if 'z_compensations' in result and result['z_compensations'] is not None:
             values['z_compensations'] = [float(v) for v in result['z_compensations']]
+        values['trajectory_rack_type'] = result.get('trajectory_rack_type')
         return values
 
     def calculate_position_offsets(self, cycle, *, on_captured=None):
@@ -324,7 +325,12 @@ class ExistingVisionGateway:
                         product, rack, position_index=position, use_camera=True, use_recipe=True,
                         recipe_id=recipe_id, captured_image_path=image_path, require_ready_recipe=True,
                         is_production=not self.simulated)
-                    record('2d', '泡棉检测计算完成：' + ('OK' if result.is_passed else 'NG') + '，准备处理 PLC 检测结果')
+                    from apps.devices.listener_logs import event
+                    event('2d', '泡棉检测计算完成', '判定检测结果',
+                          'OK' if result.is_passed else 'NG：' + result.failure_reason,
+                          level='INFO' if result.is_passed else 'ERROR', event_code='vision.foam_result',
+                          task_id=result.vision_task_id, result_id=result.pk,
+                          reason='' if result.is_passed else result.failure_reason)
                     return bool(result.is_passed)
                 finally:
                     close_old_connections()
@@ -906,7 +912,7 @@ class StationWorkflowService:
         if phase == StationPhase.WAIT_POSITION:
             from apps.devices.plc_db100 import POSITION_FAILURE_OFFSET, normalize_rack_slot, rack_z_point_names
             from time import perf_counter
-            clearing_started = perf_counter()
+            failure_write_started = perf_counter()
             pending_data = (cycle.io_state.get('pending') or {}).get('data') or {}
             rack_slot = normalize_rack_slot(pending_data.get('rack_slot') or 1)
             z_names = rack_z_point_names(rack_slot)
@@ -916,17 +922,17 @@ class StationWorkflowService:
                 try:
                     self._write(name, POSITION_FAILURE_OFFSET, POINTS_BY_NAME[name].offset)
                     if self.plc.read_point(name) != POSITION_FAILURE_OFFSET:
-                        raise StationStepError(f'{name} 失败清零回读不一致', AlarmSource.DEVICE)
+                        raise StationStepError(f'{name} 失败值 999 回读不一致', AlarmSource.DEVICE)
                 except Exception as exc:
                     failed_axes.append(name)
-                    record('3d', f'[报警] 失败结果清零未完成：{name}：{exc}')
+                    record('3d', f'[报警] 失败值 999 回写未完成：{name}：{exc}')
             from apps.vision.task_lifecycle import plc_feedback
             plc_feedback((cycle.io_state.get('pending') or {}).get('position_job_id'),
                          'CLEAR_FAILED' if failed_axes else 'CLEARED', ', '.join(failed_axes))
-            event('plc', '本次 3D 定位或回写失败', f'向料架{rack_slot} Z_{rack_slot}[0..4] 写入失败值 0',
-                  '清零未完成：' + ', '.join(failed_axes) if failed_axes else f'料架{rack_slot} 5 个 Z 补偿清零写调用及回读确认完成',
+            event('plc', '本次 3D 定位或回写失败', f'向料架{rack_slot} Z_{rack_slot}[0..4] 写入失败值 999',
+                  '失败值回写未完成：' + ', '.join(failed_axes) if failed_axes else f'料架{rack_slot} 5 个 Z 值已写入 999 并回读确认',
                   level='ERROR' if failed_axes else 'WARN', event_code='plc.failure_zero_result',
-                  rack_slot=rack_slot, elapsed_ms=round((perf_counter()-clearing_started)*1000,2),
+                  rack_slot=rack_slot, elapsed_ms=round((perf_counter()-failure_write_started)*1000,2),
                   cycle_id=getattr(cycle, 'pk', None),
                   job_id=(cycle.io_state.get('pending') or {}).get('position_job_id'))
             try:
@@ -1177,7 +1183,9 @@ class StationWorkflowService:
             result = pending['values']
             if not result.get('is_success'):
                 self._write_failure_result(cycle)
-                record('3d', '四层本机检测 NG：已执行两组 XYZ 清零及失败结果回写，写入情况见 PLC 日志')
+                from apps.devices.failure_reasons import failure_reason
+                record('3d', '四层本机检测 NG；原因：' + failure_reason(result) +
+                       '；已执行失败结果回写，写入情况见 PLC 日志', level='ERROR', event_code='vision.local_ng')
             else:
                 record('3d', '四层本机检测完成：OK；未写入 PLC')
             self._set_phase(cycle, StationPhase.WAIT_POSITION_RESET)
@@ -1191,7 +1199,8 @@ class StationWorkflowService:
         values = pending['values']
         from apps.devices.plc_db100 import normalize_rack_slot, position_z_values
         rack_slot = normalize_rack_slot((pending.get('data') or {}).get('rack_slot') or 1)
-        z_values = position_z_values(values, rack_slot=rack_slot)
+        from apps.devices.trajectory import compose
+        z_values = compose(values, rack_slot=rack_slot)
         local_xyz = {
             axis: float(values[axis])
             for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2', 'x3', 'y3', 'z3', 'x4', 'y4', 'z4')

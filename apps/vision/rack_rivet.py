@@ -101,7 +101,9 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
     if preview_target in targets:
         targets = (preview_target,)
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    detection = detect_rows(gray)
+    from .rivet_settings import load_settings
+    detection = detect_rows(gray, rack_layers=config.get('rack_layers', 3),
+                            options=load_settings(), selected_row=config['selected_row'])
     selected = detection['rows'].get(config['selected_row'], [])
     points, pixels, errors, detections = [], [], [], []
     for target in targets:

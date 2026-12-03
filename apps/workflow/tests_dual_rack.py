@@ -650,6 +650,7 @@ class WorkflowTests(TestCase):
         from apps.devices.plc_db100 import rack_z_point_names
         axes = ('x', 'y', 'z', 'x2', 'y2', 'z2')
         self.service.vision.calculate_position_offsets.return_value = dict(zip(axes, (1, 2, 3, 4, 5, 6)))
+        self.service.vision.calculate_position_offsets.return_value['trajectory_rack_type'] = '3LayerRack'
         self.service.vision.inspect_foam.return_value = (True, None)
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
         self.poll(scan_complete=True)
@@ -669,28 +670,30 @@ class WorkflowTests(TestCase):
         from apps.devices.models import PLCListenerLog
         from apps.devices.plc_db100 import rack_z_point_names
         PLCListenerLog.objects.all().delete()
-        # Trigger 1 (210.3) -> Rack 1 (2-layer: 1 offset -> Z_1[1]=3.5, Z_1[0/2/3/4]=0.0)
+        # Trigger 1 routes to rack 1 and truncates the deviation toward zero.
         self.service.vision.calculate_position_offsets.return_value = {
+            'trajectory_rack_type': '2LayerRack',
             'x': 1.2, 'y': -2.4, 'z': 3.5, 'x2': 0.0, 'y2': 0.0, 'z2': 0.0,
             'z_compensations': [0.0, 3.5, 0.0, 0.0, 0.0],
         }
         cycle = self.poll(position_trigger=True)
-        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.5, 0.0, 0.0, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.0, 0.0, 0.0, 0.0])
         self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 0.0, 0.0, 0.0, 0.0])
         self.assertEqual(cycle.positioning_matrix[0], [1.2, -2.4, 3.5])
         self.assertTrue(PLCListenerLog.objects.filter(
             category='3d', message__contains='收到3D定位触发1（DB2.DBX210.3=True），料架1进行3D拍照').exists())
 
-        # Trigger 2 (211.1) -> Rack 2 (4-layer with missing B -> Z_2[1]=1.5, Z_2[2]=0.0, Z_2[3]=-2.25)
+        # Trigger 2 routes to rack 2; positive and negative deviations truncate.
         self.service.vision.calculate_position_offsets.return_value = {
+            'trajectory_rack_type': '4LayerRack',
             'x': 0.5, 'y': 0.6, 'z': 1.5, 'x2': 0.0, 'y2': 0.0, 'z2': 0.0,
             'x3': -0.8, 'y3': 0.9, 'z3': -2.25,
             'z_compensations': [0.0, 1.5, 0.0, -2.25, 0.0],
         }
         cycle = self.poll(position_trigger=False, position_trigger_2=True)
-        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 1.5, 0.0, -2.25, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 1.0, 0.0, -2.0, 0.0])
         # Rack 1 Z_1 values remain untouched by Rack 2 write.
-        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.5, 0.0, 0.0, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.0, 0.0, 0.0, 0.0])
         self.assertEqual(cycle.positioning_matrix[2], [-0.8, 0.9, -2.25])
         self.assertTrue(PLCListenerLog.objects.filter(
             category='3d', message__contains='收到3D定位触发2（DB2.DBX211.1=True），料架2进行3D拍照').exists())
@@ -914,12 +917,21 @@ class WorkflowTests(TestCase):
             self.assertEqual(self.plc.transport.buffer[70] & ~24, 0b11100111)
 
     def test_position_failure_publishes_ng_and_completion(self):
+        from apps.devices.plc_db100 import rack_z_point_names
         self.service.vision.calculate_position_offsets.side_effect = RuntimeError('camera offline')
-        self.plc.transport.buffer[71] = 0b11111001
-        self.poll(position_trigger=True)
-        self.assertTrue(self.plc.read_point('position_done'))
-        self.assertFalse(self.plc.read_point('position_success'))
-        self.assertEqual(self.plc.transport.buffer[71] & ~6, 0b11111001)
+        for slot, trigger in ((1, 'position_trigger'), (2, 'position_trigger_2')):
+            with self.subTest(rack_slot=slot):
+                for rack in (1, 2):
+                    for name in rack_z_point_names(rack):
+                        self.plc.write_point(name, 12.5)
+                self.plc.transport.buffer[71] = 0b11111001
+                self.poll(**{trigger: True})
+                self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(slot)], [999.0] * 5)
+                self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(3-slot)], [12.5] * 5)
+                self.assertTrue(self.plc.read_point('position_done'))
+                self.assertFalse(self.plc.read_point('position_success'))
+                self.assertEqual(self.plc.transport.buffer[71] & ~6, 0b11111001)
+                self.poll(**{trigger: False})
 
     def test_shared_feedback_addresses_match_real_contract(self):
         for name, address in {

@@ -5,6 +5,7 @@ from . import views, mapping_views
 app_name = 'devices'
 
 urlpatterns = [
+    path('robot-trajectory/', views.robot_trajectory_page, name='robot_trajectory'),
     path('api/manual-debug/', views.api_manual_debug, name='api_manual_debug'),
     path('api/plc-listener-debug/', views.api_plc_listener_debug, name='api_plc_listener_debug'),
     path('api/plc-logs/', views.api_plc_logs, name='api_plc_logs'),

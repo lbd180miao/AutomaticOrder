@@ -77,6 +77,11 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             settings_page = http.get(base + '/devices/settings/', timeout=5)
             assert settings_page.status_code == 200 and 'DB2.DBX164.0' in settings_page.text
             assert CAMERA_DEFAULTS['rvc_ip'] in settings_page.text and CAMERA_DEFAULTS['hik_ip'] in settings_page.text
+            trajectory_page = http.get(base + '/devices/robot-trajectory/', timeout=5)
+            assert trajectory_page.status_code == 200
+            assert all(f'name="{code}_{slot}_{index}"' in trajectory_page.text
+                       for code in ('2LayerRack', '3LayerRack', '4LayerRack', '5LayerRack')
+                       for slot in (1, 2) for index in range(5))
             live = http.get(base + '/vision/api/foam/stream/live/', timeout=5).json()
             assert live['success'] and not live['running'], live
             foam_page = http.get(base + '/vision/foam-inspector/', timeout=5)

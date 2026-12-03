@@ -119,7 +119,7 @@
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
     $('dp-empty').querySelector('small').textContent = '自动识别铆钉，确认标准位置后保存模板';
     $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = '自动识别上下两排各三个铆钉。料架1／3D触发1取下排，料架2／3D触发2取上排；所选排从左到右对应 P1、P2、P3。';
+    $('dp-mode-help').textContent = '按料架层数自动识别上下两排：4层每排3个，3层每排2个，2层每排1个。料架1／3D触发1取下排，料架2／3D触发2取上排；所选排从左到右对应 P1 起的编号。';
     $('dp-save-recipe').disabled = state.busy || state.capturing;
     $('dp-save-recipe').textContent = saveFeedback === '正在保存…' ? '正在保存…' : '保存配方';
     $('dp-draft-status').textContent = saveFeedback || (state.dirty ? '配方修改未保存' : state.config ? `料架${state.config.rack_slot} · 取${state.config.selected_row === 'top' ? '上' : '下'}排铆钉` : '请先载入图像');

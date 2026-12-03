@@ -95,7 +95,7 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
     payload['local_only_groups'] = []
     payload['plc_block_reason'] = '' if allowed else converted['error_message']
     payload['plc_note'] = (
-        '本机完整记录并展示各组 XYZ 偏差；PLC 按层写入层高 Z 补偿（Z[0] 固定为 0，未计算层默认写 0）'
+        '本机完整记录并展示各组 XYZ 偏差；PLC 按层写入层高 Z 补偿（轨迹基准值加截断取整后的偏差，未计算层使用基准值）'
         if allowed else ''
     )
     payload['locate_ok'] = payload['is_success'] = valid
@@ -107,8 +107,10 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
                                      else 'COMPENSATION_INVALID')
     payload['plc_publish_allowed'] = payload['compensation_valid'] = allowed
     event('3d', '铆钉识别和补偿校验完成', '检查是否允许写入 PLC',
-          ('识别成功且补偿在限值内，允许按层写入 PLC 层高 Z 补偿（未计算层默认写 0）；此步骤尚未写 PLC' if allowed else
-           '禁止有效补偿回写：' + payload['plc_block_reason']), level='INFO' if valid else 'ERROR',
+          ('识别成功且补偿在限值内，允许按层写入 PLC 层高 Z 补偿（未计算层使用轨迹基准值）；此步骤尚未写 PLC' if allowed else
+           '禁止有效补偿回写：' + payload['plc_block_reason']), level='INFO' if allowed else 'ERROR',
+          reason=payload.get('error_message') or payload.get('plc_block_reason', ''),
+          error_code=payload.get('error_code', ''), rack_slot=config.get('rack_slot'),
           event_code='vision.compensation_valid' if allowed else 'vision.compensation_rejected', offsets=offsets, **audit)
     payload['plc_payload'].update(plc_publish_allowed=allowed, compensation_valid=allowed)
     if allowed:

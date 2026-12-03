@@ -158,7 +158,8 @@ class MesService:
         success = bool(response.get('success'))
         error_msg = ''
         if not success:
-            error_msg = response.get('error', response.get('message', '未知错误'))
+            from apps.devices.failure_reasons import failure_reason
+            error_msg = failure_reason(response, 'MES 返回失败但未提供具体原因')
         MesRecord.objects.create(
             action=action,
             product=product,

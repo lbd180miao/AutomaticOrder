@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}机器人轨迹配置库 - AutomaticBoxing{% endblock %}
+{% block page_class %}device-overview{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'devices/status.css' %}?v=20261202">
+<style>
+.trajectory-slot{border:1px solid #dbe4f0;border-radius:8px;padding:16px;margin:12px 0;display:flex;flex-wrap:wrap;gap:16px}
+.trajectory-slot legend{padding:0 8px;font-weight:600}
+.trajectory-slot label{display:flex;flex-direction:column;gap:6px}
+.trajectory-slot input{width:130px;max-width:100%;padding:8px}
+</style>
+{% endblock %}
+{% block content %}
+<p><a href="{% url 'devices:settings' %}">← 返回设备设置</a></p>
+<section class="mapping-library">
+<h2>机器人轨迹配置库</h2>
+<p>PLC 写入值 = 整数基准值 + 机器人坐标系 Z 偏差（直接去掉小数）。Z[0] 及未计算层使用基准值。未设置时基准值为 0。保存后下次计算生效，写入当前配置的 PLC 地址。</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="action" value="save_trajectory">
+{% for row in trajectory_rows %}<h3>{{ row.code }}</h3>
+{% for slot in row.slots %}<fieldset class="trajectory-slot"><legend>料架 {{ slot.slot }}</legend>
+{% for cell in slot.cells %}<label>Z[{{ cell.index }}] <input type="number" step="1" required name="{{ cell.name }}" value="{{ cell.value }}"></label> {% endfor %}
+</fieldset>{% endfor %}{% endfor %}<button type="submit">保存机器人轨迹配置</button></form>
+{% if trajectory_error %}<p role="alert">{{ trajectory_error }}</p>{% endif %}
+{% if trajectory_saved %}<p role="status">机器人轨迹配置已保存。</p>{% endif %}
+</section>
+{% endblock %}

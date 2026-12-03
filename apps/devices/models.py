@@ -43,3 +43,8 @@ class PLCListenerLog(models.Model):
 
 class PLCLogWindow(models.Model):
     started_at = models.DateTimeField()
+
+
+class RobotTrajectory(models.Model):
+    rack_type = models.CharField(max_length=32, unique=True)
+    values = models.JSONField(default=dict)

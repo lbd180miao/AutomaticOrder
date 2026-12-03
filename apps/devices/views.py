@@ -869,6 +869,15 @@ def api_plc_logs(request):
 @require_http_methods(["GET", "POST"])
 def settings_page(request):
     from camera_network import load, save, DEFAULTS
+    from apps.vision.rivet_settings import RivetSettingsForm, load_settings
+    from apps.vision.models import PlcVisionDefaults
+    rivet_saved = False
+    rivet_form = RivetSettingsForm(initial=load_settings())
+    if request.method == 'POST' and request.POST.get('section') == 'rivet_2d':
+        rivet_form = RivetSettingsForm(request.POST)
+        if rivet_form.is_valid():
+            PlcVisionDefaults.objects.update_or_create(pk=1, defaults={'rivet_2d_settings': rivet_form.cleaned_data})
+            rivet_saved = True
     current = settings.AUTOMATIC_ORDER
     camera_values = load(settings.DATA_DIR) or {
         'rvc_ip': current.get('RVC_CAMERA', {}).get('CAMERA_IP') or DEFAULTS['rvc_ip'],
@@ -876,7 +885,7 @@ def settings_page(request):
     }
     camera_error = ''
     camera_saved = False
-    if request.method == 'POST':
+    if request.method == 'POST' and request.POST.get('section') != 'rivet_2d':
         camera_values = {key: request.POST.get(key, '') for key in DEFAULTS}
         try:
             camera_values = save(settings.DATA_DIR, camera_values)
@@ -887,6 +896,7 @@ def settings_page(request):
             logger.exception('保存相机网络配置失败')
             camera_error = '保存失败，请检查软件数据目录的写入权限后重试'
     return render(request, 'devices/settings.html', {
+        'rivet_form': rivet_form, 'rivet_saved': rivet_saved,
         'camera_values': camera_values,
         'camera_defaults': DEFAULTS,
         'camera_error': camera_error,
@@ -999,3 +1009,20 @@ def api_plc_listener_debug(request):
     from .listener_logs import record
     record('connection', '已恢复正常 PLC 上升沿触发逻辑')
     return JsonResponse(state)
+
+
+@require_http_methods(["GET", "POST"])
+def robot_trajectory_page(request):
+    from .trajectory import rows, save_values
+    trajectory_error = ''
+    trajectory_saved = False
+    if request.method == 'POST' and request.POST.get('action') == 'save_trajectory':
+        try:
+            save_values(request.POST)
+            trajectory_saved = True
+        except (ValueError, KeyError, TypeError) as exc:
+            trajectory_error = '保存失败：请完整填写 40 个有效数值。' + str(exc)
+    return render(request, 'devices/robot_trajectory.html', {
+        'trajectory_rows': rows(), 'trajectory_error': trajectory_error,
+        'trajectory_saved': trajectory_saved,
+    })

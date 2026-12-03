@@ -11,7 +11,7 @@ history = ('vision_visiontask', 'vision_visionimage', 'vision_racklocationresult
            'vision_foaminspectionresult', 'vision_racklayermeasurement')
 with sqlite3.connect(root / 'build/distributed_seed/preserved-baseline.sqlite3') as source:
     tables = [row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")
-              if any(word in row[0] for word in ('recipe', 'calibration', 'measurementprofile', 'cameraconfig', 'plcvisiondefaults'))]
+              if any(word in row[0] for word in ('recipe', 'calibration', 'measurementprofile', 'cameraconfig', 'plcvisiondefaults', 'robottrajectory'))]
     expected = {table: source.execute(f'SELECT * FROM "{table}" ORDER BY id').fetchall() for table in tables}
 report = {}
 for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):

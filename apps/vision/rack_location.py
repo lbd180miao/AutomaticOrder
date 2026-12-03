@@ -296,6 +296,7 @@ class PlcVisionResultWriter:
             )
             return {'success': False, 'rejected': True, 'error': rejection}
 
+        payload['trajectory_rack_type'] = converted['trajectory_rack_type']
         response = self.adapter.send_rack_offsets(payload)
         if response.get('success'):
             result.plc_write_status = 'SUCCESS'
