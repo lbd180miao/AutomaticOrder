@@ -16,6 +16,12 @@ with sqlite3.connect(root / 'build/distributed_seed/preserved-baseline.sqlite3')
 report = {}
 for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
+    mapping = root / 'build/distributed_seed/plc_db_mapping.json'
+    if mapping.is_file():
+        assert (folder / mapping.name).read_bytes() == mapping.read_bytes(), 'PLC mapping was not preserved'
+        assert mapping.read_bytes() == (root / mapping.name).read_bytes(), 'PLC mapping changed during build; rebuild the release'
+    else:
+        assert not (folder / 'plc_db_mapping.json').exists(), 'Unexpected PLC mapping'
     manifest = json.loads((folder / 'resource-manifest.json').read_text(encoding='utf-8'))
     allowed = {entry['path'] for entry in manifest['files']}
     expected_assets = set(UI_ASSET_PATHS) | {RIVET_ASSET} | {
@@ -39,6 +45,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
         assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
     report[role] = dict(bytes=sum(p.stat().st_size for p in files), visual_history=counts,
-                        template_assets=len(allowed - UI_ASSET_PATHS), ui_icons=len(UI_ASSET_PATHS), preserved_tables=tables)
+                        template_assets=len(allowed - UI_ASSET_PATHS), ui_icons=len(UI_ASSET_PATHS), preserved_tables=tables,
+                        plc_mapping_preserved=True)
 (release / 'clean-release-audit.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
 print(json.dumps(report, ensure_ascii=False, indent=2))

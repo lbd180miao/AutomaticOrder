@@ -5,47 +5,47 @@
       "db_number": 2,
       "points": {
         "product_barcode": {
-          "offset": 142,
+          "offset": 0,
           "bit": 0
         },
         "scan_complete": {
-          "offset": 164,
+          "offset": 22,
           "bit": 0
         },
         "rack_barcode": {
-          "offset": 166,
+          "offset": 24,
           "bit": 0
         },
         "rack_barcode_2": {
-          "offset": 188,
+          "offset": 46,
           "bit": 0
         },
         "position_trigger": {
-          "offset": 210,
+          "offset": 68,
           "bit": 3
         },
         "foam_trigger": {
-          "offset": 210,
+          "offset": 68,
           "bit": 4
         },
         "boxing_trigger": {
-          "offset": 210,
+          "offset": 68,
           "bit": 5
         },
         "boxing_trigger_2": {
-          "offset": 210,
+          "offset": 68,
           "bit": 6
         },
         "rack_working": {
-          "offset": 210,
+          "offset": 68,
           "bit": 7
         },
         "rack_working_2": {
-          "offset": 211,
+          "offset": 69,
           "bit": 0
         },
         "position_trigger_2": {
-          "offset": 211,
+          "offset": 69,
           "bit": 1
         },
         "heartbeat": {

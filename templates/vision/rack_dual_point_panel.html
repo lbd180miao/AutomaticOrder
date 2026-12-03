@@ -4,16 +4,14 @@
          data-save-url="{% url 'vision:rack_dual_point_save' %}">
 
   <p id="dp-mode-help" style="white-space:pre-wrap;"></p>
-  <!-- ROI 目标标签 -->
+  <!-- 自动识别模式 -->
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
     <label for="dp-rack-layers">识别模式：</label>
     <select id="dp-rack-layers" aria-label="识别模式">
-      <option value="4">四层料架 · 上中下横杆（三个铆钉）</option>
-      <option value="3">三层料架 · 上下横杆（两个铆钉）</option>
-      <option value="2">两层料架 · 横杆（一个铆钉）</option>
-      <option value="single">单铆钉中心取点 · 直接画 ROI</option>
+      <option value="4">四层料架 · 所选排左中右三个铆钉</option>
+      <option value="3">三层料架 · 所选排前两个铆钉</option>
+      <option value="2">两层料架 · 所选排第一个铆钉</option>
     </select>
-    <div id="dp-targets" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
     <button type="button" id="dp-save-recipe" class="btn btn-success" disabled>保存配方</button>
     <button type="button" id="dp-write-plc" class="btn btn-secondary" disabled>发送差值到 PLC</button>
     <span id="dp-draft-status" role="status"></span>
@@ -42,14 +40,14 @@
     <!-- 图像列 -->
     <div class="dp-image-column">
       <div class="dp-image-hint">
-        在原图拖动框选 · 框内拖动移动 · 右下角调整大小 · 坐标按原始像素保存
+        黄色 A1–A3：上排 · 绿色 B1–B3：下排 · 红十字：圆心 · 坐标为原图像素
       </div>
       <div class="dp-image-scroll">
         <div id="dp-empty">
           先采集点云，再点击「开始计算」
-          <small>按料架层数框选横杆铆钉，保存标准模板</small>
+          <small>自动识别上下两排铆钉，确认标准位置后保存模板</small>
         </div>
-        <canvas id="dp-canvas" hidden style="display:none;width:100%;max-width:none;touch-action:none;cursor:crosshair;"></canvas>
+        <canvas id="dp-canvas" hidden style="display:none;width:100%;max-width:none;touch-action:none;cursor:default;"></canvas>
       </div>
     </div>
 
@@ -59,7 +57,7 @@
 
       <div class="dp-depth-result">
         <p id="dp-depth-source">采集或导入后显示对应点云</p>
-        <canvas id="dp-depth-canvas" hidden aria-label="对应点云伪彩图，叠加 ROI 和铆钉中心"></canvas>
+        <canvas id="dp-depth-canvas" hidden aria-label="对应点云伪彩图，叠加所选铆钉中心"></canvas>
       </div>
     </aside>
   </div><!-- /.dp-layout -->

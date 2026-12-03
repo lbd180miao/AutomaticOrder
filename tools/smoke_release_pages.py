@@ -33,6 +33,8 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
     data.mkdir()
     for name in ('db.sqlite3', 'deployment.json', 'agv_gateway.json'):
         shutil.copy2(folder / name, data / name)
+    if (folder / 'plc_db_mapping.json').is_file():
+        shutil.copy2(folder / 'plc_db_mapping.json', data / 'plc_db_mapping.json')
     cfg = json.loads((data / 'agv_gateway.json').read_text())
     cfg['gateway_url'] = f'http://127.0.0.1:{port()}'
     (data / 'agv_gateway.json').write_text(json.dumps(cfg))

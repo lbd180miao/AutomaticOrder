@@ -194,7 +194,7 @@ def step(state, plc, capture, save=lambda: None):
                     state['capture_done'] = True
                     save()
 
-                result = capture(state['recipe_id'], state['layer_no'], on_captured=captured)
+                result = capture(state['recipe_id'], state['layer_no'], on_captured=captured, rack_slot=rack_slot)
                 state['result_id'] = result.get('result_id')
                 if result.get('detection_only'):
                     state.update(phase='WAIT_ACK', ok=bool(result.get('is_success')), done=True,
@@ -269,14 +269,14 @@ def step(state, plc, capture, save=lambda: None):
 
 
 @traced
-def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=None, is_production=False, task=None, recipe_error=None):
+def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=None, is_production=False, task=None, recipe_error=None, rack_slot=None):
     from apps.vision.models import VisionTask
     from django.utils import timezone
     task = task or VisionTask.objects.create(task_type='RACK_LOCATING', status='RUNNING',
                                      started_at=timezone.now(), is_production=is_production)
     try:
         result = _capture_position(recipe_id, layer_no, on_captured=on_captured, task=task,
-                                   captured_payload=captured_payload, recipe_error=recipe_error)
+                                   captured_payload=captured_payload, recipe_error=recipe_error, rack_slot=rack_slot)
         if not result.get('is_success'):
             task.status = 'FAILED'
             task.error_message = result.get('error_message') or '3D 定位失败'
@@ -293,7 +293,7 @@ def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=
             task.save(update_fields=['status', 'error_message', 'finished_at', 'updated_at'])
 
 
-def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captured_payload=None, recipe_error=None):
+def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captured_payload=None, recipe_error=None, rack_slot=None):
     from apps.vision.models import RackLocationRecipe
     from .listener_logs import record
     record('3d', f'自动采集：检查配方 ID={recipe_id}，层号={layer_no}')
@@ -373,7 +373,7 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
             record('3d', '自动采集：开始定位计算')
             result = service.calculate_workbench(
                 token=token, recipe_id=recipe_id, layer_no=layer_no, save_record=True, task=task,
-                acquired=captured.get("_acquired"),
+                acquired=captured.get("_acquired"), rack_slot=rack_slot,
             )
             converted = dual_group_position(result, recipe)
             if result.get('detection_only'):

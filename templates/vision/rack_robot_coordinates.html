@@ -1,0 +1,10 @@
+<section style="margin-top:18px;margin-bottom:18px;">
+  <h3>机器人坐标系下（mm）</h3>
+  <div class="table-wrap dp-camera-table-scroll">
+    <table class="data-table" aria-label="标准与当前铆钉机器人基坐标系坐标，单位毫米">
+      <thead><tr><th>铆钉</th><th>标准 XYZ（mm）</th><th>当前 XYZ（mm）</th><th>当前减标准 ΔXYZ（mm）</th></tr></thead>
+      <tbody id="{{ robot_coordinates_body_id }}" style="font-variant-numeric:tabular-nums;"></tbody>
+    </table>
+  </div>
+  <p data-robot-coordinate-status>完成标准模板与当前帧计算且标定有效后显示机器人坐标。</p>
+</section>

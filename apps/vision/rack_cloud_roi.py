@@ -36,6 +36,10 @@ def cloud_config(config):
 
 def config_status(config):
     config = config if isinstance(config, dict) else {}
+    if config.get('algorithm') == 'rivet' and config.get('selection_mode') == 'two_rows_v1':
+        complete = config.get('selected_row') in ('top', 'bottom')
+        return {'has_saved_roi': False, 'configured_count': len(required_targets(config)),
+                'is_complete': complete, 'rois': []}
     rois = config.get('rois') or []
     size = config.get('imageSize') or []
     try:

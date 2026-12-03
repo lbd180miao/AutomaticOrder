@@ -1,5 +1,5 @@
       <div {% if hide_result_heading %}hidden{% else %}style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;"{% endif %}>
-        <h3 style="margin:0;">定位结果 <span id="dp-result-state" class="badge badge-muted">待检测</span></h3>
+        <h3 style="margin:0;">定位结果 <span id="dp-result-row" class="badge badge-muted" hidden></span> <span id="dp-result-state" class="badge badge-muted">待检测</span></h3>
 {% if show_save_standard %}        <button type="button" id="dp-save-standard" class="btn btn-success btn-sm" disabled>保存为标准模板</button>{% endif %}
       </div>
       <div id="dp-robot-results-panel" style="margin-top:18px;margin-bottom:18px;">
@@ -19,6 +19,7 @@
         </table>
       </div>
       </div>
+      {% include "vision/rack_robot_coordinates.html" with robot_coordinates_body_id="dp-robot-coordinates" %}
       {% include "vision/rack_relative_vectors.html" with relative_body_id="dp-relative-results" %}
       <section id="dp-ng-details" hidden aria-live="polite" style="margin:12px 0;">
         <h3>NG 原因详情</h3>

@@ -14,9 +14,8 @@ class RivetTests(TestCase):
     def setUp(self):
         self.cloud = np.zeros((60, 60, 3))
         self.image = np.zeros((60, 60), np.uint8)
-        self.config = {'algorithm': 'rivet', 'rack_layers': 3, 'imageSize': [60, 60],
-                       'rois': [dict(target=name, x=i*20, y=0, width=20, height=20)
-                                for i, name in enumerate(rack_rivet.TARGETS[:2])]}
+        self.config = {'algorithm': 'rivet', 'selection_mode': rack_rivet.MODE, 'selected_row': 'bottom', 'rack_slot': 1, 'rack_layers': 3, 'imageSize': [60, 60],
+                       'rois': []}
         self.metadata = {'source': 'rvc_camera', 'camera': {'pointcloud_unit': 'mm', 'sn': 'test'}}
         self.xyz = np.array([[20., 10., 1000.], [20., 50., 1000.]])
         self.context = {'T_flange_camera': np.eye(4).tolist(),
@@ -26,40 +25,34 @@ class RivetTests(TestCase):
         return {'success': True, 'coordinateSystem': 'camera', 'unit': 'mm',
                 'points': [dict(name=f'P{i+1}', xyz=p.tolist(), success=True) for i,p in enumerate(xyz)]}
 
-    def detector(self, gray, roi, *args):
-        return [dict(u=roi[0]+10., v=10., ranking_score=90., score=90.)], {}
+    def detector(self, gray):
+        rows = {row: [dict(u=10.+i*20, v=y, ranking_score=90., score=90., radius_px=5.)
+                      for i in range(3)] for row, y in [('top', 5.), ('bottom', 10.)]}
+        return dict(success=True, rows=rows, counts={}, error='')
 
-    def test_crossbar_rivets_use_same_centers_as_single_roi_mode(self):
+    def test_crossbar_rivets_use_same_centers_as_preview(self):
         def measurement(cloud, hit):
             index = int(hit['u'] // 20)
             return {'xyz_mm': self.xyz[index].tolist(), 'status': 'OK_ESTIMATE'}
-
-        with patch.object(rack_rivet, 'detect_image', side_effect=self.detector) as detect, patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector) as detect, patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=measurement) as take_point:
-            previews = [rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, target)
+            previews = [rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target=target)
                         for target in rack_rivet.TARGETS[:2]]
-            preview_calls = detect.call_args_list[:]
             detect.reset_mock()
             take_point.reset_mock()
             result = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata)
-            self.assertEqual(detect.call_count, 2)
+            self.assertEqual(detect.call_count, 1)
             self.assertEqual(take_point.call_count, 2)
-            for before, after in zip(preview_calls, detect.call_args_list):
-                np.testing.assert_array_equal(before.args[0], after.args[0])
-                self.assertEqual(before.args[1:], after.args[1:])
         self.assertTrue(result['success'])
-        for point, detection, preview in zip(result['points'], result['detections'], previews):
-            center = preview['rivets'][0]
-            self.assertEqual(point['pixel'], center['pixel'])
-            self.assertEqual(point['xyz'], center['measurement']['xyz_mm'])
-            self.assertEqual(detection['measurement'], center['measurement'])
+        for point, preview in zip(result['points'], previews):
+            self.assertEqual(point['pixel'], preview['points'][0]['pixel'])
+            self.assertEqual(point['xyz'], preview['points'][0]['xyz'])
         self.assertNotIn('relative_vectors', result)
 
     def test_unloading_preview_and_reference(self):
         self.config['rack_layers'] = 2
         self.config['rack_layout'] = 'unloading'
-        self.config['rois'].pop(1)
-        with patch.object(rack_rivet, 'detect_image', side_effect=self.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[
                     {'xyz_mm': self.xyz[i].tolist()} for i in (0, 0)]):
             preview = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target='P1_rivet')
@@ -69,36 +62,31 @@ class RivetTests(TestCase):
         offsets = robot_point_difference(reference['measurement'], reference, self.context)['offsets']
         np.testing.assert_allclose(offsets, [[0, 0, 0]])
 
-    def test_preview_rejects_ambiguous_candidates_without_measuring(self):
-        hits = [dict(u=10., v=10., ranking_score=90.),
-                dict(u=16., v=10., ranking_score=89.)]
-        with patch.object(rack_rivet, 'detect_image', return_value=(hits, {})), patch.object(
+    def test_preview_rejects_ambiguous_rows_without_measuring(self):
+        detection = dict(success=False, rows={}, counts={}, error='存在多组相近铆钉排列')
+        with patch.object(rack_rivet, 'detect_rows', return_value=detection), patch.object(
                 rack_rivet, 'measure_with_fallback') as measure:
-            preview = rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, 'P1_rivet')
+            preview = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target='P1_rivet')
         self.assertFalse(preview['success'])
-        self.assertEqual(preview['rivets'], [])
-        self.assertIn('多个', preview['errorMessage'])
+        self.assertEqual(preview['pixels'], [None])
         measure.assert_not_called()
 
-    def test_preview_returns_only_unique_winner(self):
-        hits = [dict(u=16., v=10., ranking_score=30.),
-                dict(u=10., v=10., ranking_score=90.)]
-        with patch.object(rack_rivet, 'detect_image', return_value=(hits, {})), patch.object(
+    def test_preview_returns_only_requested_row_point(self):
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', return_value={'xyz_mm': [1, 2, 3]}) as measure:
-            preview = rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, 'P1_rivet')
-        self.assertEqual(preview['pixels'], [[10., 10.]])
+            preview = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target='P2_rivet')
+        self.assertEqual(preview['pixels'], [[30., 10.]])
         measure.assert_called_once()
 
     def test_preview_retains_candidate_but_rejects_unstable_depth(self):
-        hit = dict(u=10., v=10., ranking_score=90.)
         measurement = dict(xyz_mm=None, status='UNSTABLE_DEPTH',
                            depth_spread_mm=13.93247, valid_count=206, sample_count=211)
-        with patch.object(rack_rivet, 'detect_image', return_value=([hit], {})), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', return_value=measurement):
-            result = rack_rivet.inspect_roi(self.cloud, self.image, self.config, self.metadata, 'P1_rivet')
+            result = rack_rivet.measure(self.cloud, self.image, self.config, self.metadata, preview_target='P1_rivet')
         self.assertFalse(result['success'])
         self.assertEqual(result['pixels'], [[10., 10.]])
-        self.assertEqual(result['rivets'][0]['measurement'], measurement)
+        self.assertEqual(result['detections'][0]['measurement'], measurement)
         self.assertIn('13.93 mm', result['errorMessage'])
         self.assertIn('206/211', result['errorMessage'])
 
@@ -143,14 +131,14 @@ class RivetTests(TestCase):
         self.assertIn(other, hits)
 
     def test_template_detection_service_and_both_plc_groups(self):
-        with patch.object(rack_rivet, 'detect_image', side_effect=self.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'} for p in self.xyz]):
             reference = rack_rivet.build_template(self.cloud, self.config, self.metadata, self.image)
         self.assertNotIn('relative_vectors', reference)
-        recipe = SimpleNamespace(roi_config={'cloud_center_config': self.config,
+        recipe = SimpleNamespace(pk=1, capture_pose_slot=1, roi_config={'cloud_center_config': self.config,
             'cloud_center_reference': reference}, max_offset_x=10, max_offset_y=10, max_offset_z=10, layer_count=3)
         moved = self.xyz.copy(); moved[0] += [1,2,3]; moved[1] += [-4,5,-6]
-        with patch.object(rack_rivet, 'detect_image', side_effect=self.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'} for p in moved]), patch(
                 'apps.vision.rack_robot_points.workspace_context', return_value=self.context):
             result = evaluate_cloud(recipe, self.cloud, self.metadata, camera_image=self.image)
@@ -160,7 +148,7 @@ class RivetTests(TestCase):
         self.assertEqual([plc['compensation_'+a] for a in ('x','y','z','x2','y2','z2')], [-2,1,3,-5,-4,-6])
         recipe.max_offset_z = 2
         self.assertFalse(dual_group_position(result, recipe)['is_success'])
-        with patch.object(rack_rivet, 'detect_image', return_value=([], {})):
+        with patch.object(rack_rivet, 'detect_rows', return_value=dict(success=False, rows={}, counts={}, error='未找到上下排')):
             failed = evaluate_cloud(recipe, self.cloud, self.metadata, camera_image=self.image)
         self.assertFalse(failed['plc_publish_allowed'])
         self.assertEqual(failed['robot_groups'], {})
@@ -182,11 +170,10 @@ class RivetTests(TestCase):
                                    [[17, -8, -26], [17, -8, -26]])
 
     def test_missing_ambiguous_or_bad_depth_rejects_template(self):
-        for hits, measurement in [([], None),
-                ([dict(u=10.,v=10.,ranking_score=90),dict(u=15.,v=10.,ranking_score=89)], None),
-                ([dict(u=10.,v=10.,ranking_score=90)], {'xyz_mm': None, 'status': 'NO_DEPTH'})]:
-            with self.subTest(hits=hits), patch.object(rack_rivet, 'detect_image', return_value=(hits, {})), patch.object(
-                    rack_rivet, 'measure_with_fallback', return_value=measurement):
+        for detection in [dict(success=False, rows={}, counts={}, error='未找到上下排'),
+                          dict(success=False, rows={}, counts={}, error='多组相近排列'), self.detector(self.image)]:
+            with self.subTest(detection=detection), patch.object(rack_rivet, 'detect_rows', return_value=detection), patch.object(
+                    rack_rivet, 'measure_with_fallback', return_value={'xyz_mm': None, 'status': 'NO_DEPTH'}):
                 with self.assertRaises(ValueError):
                     rack_rivet.build_template(self.cloud, self.config, self.metadata, self.image)
 
@@ -223,7 +210,7 @@ class RivetEndpointTests(TestCase):
         from .rack_location import result_payload, PlcVisionResultWriter
         fixture = RivetTests(); fixture.setUp()
         with tempfile.TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder), patch.object(
-                rack_rivet, 'detect_image', side_effect=fixture.detector), patch.object(
+                rack_rivet, 'detect_rows', side_effect=fixture.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'}
                     for p in list(fixture.xyz)*2]), patch('apps.vision.rack_robot_points.workspace_context', return_value=fixture.context), patch(
                 'apps.vision.rack_cloud_service.archive_history'):
@@ -255,7 +242,6 @@ class RivetEndpointTests(TestCase):
             recipe.save(update_fields=['layer_no'])
             two = copy.deepcopy(fixture.config)
             two['rack_layers'] = 2
-            two['rois'].pop(1)
             for endpoint, extra in [('save', {}), ('cloud_match', {'action': 'save_template'})]:
                 with patch.object(rack_rivet, 'build_template', return_value={'measurement': {}}):
                     rejected = post(endpoint, {**body, 'config': two, **extra})
@@ -281,11 +267,9 @@ class RivetRecipeContractTests(TestCase):
                 indexes=[0] if layers == 2 else [0,1]
                 if unloading:
                     config['rack_layout']='unloading'
-                if layers == 2:
-                    config['rois'].pop(1)
                 def measures(points):
                     return [dict(xyz_mm=p.tolist(),status='OK_ESTIMATE',valid_count=24,sample_count=30) for p in points]
-                with patch.object(rack_rivet,'detect_image',side_effect=fixture.detector), patch.object(rack_rivet,'measure_with_fallback',side_effect=measures(fixture.xyz[indexes])):
+                with patch.object(rack_rivet,'detect_rows',side_effect=fixture.detector), patch.object(rack_rivet,'measure_with_fallback',side_effect=measures(fixture.xyz[indexes])):
                     reference=rack_rivet.build_template(fixture.cloud,config,fixture.metadata,fixture.image)
                 recipe=RackLocationRecipe.objects.create(recipe_name=f'{layers}-{unloading}',layer_count=layers,
                     roi_config={'cloud_center_config':config,'cloud_center_reference':reference},max_offset_x=10,max_offset_y=10,max_offset_z=10)
@@ -293,7 +277,7 @@ class RivetRecipeContractTests(TestCase):
                 self.assertTrue(summary['ready'],summary)
                 self.assertEqual(summary['points'][0]['valid_count'],24)
                 moved=fixture.xyz.copy();moved[0]+=[1,2,3];moved[1]+=[-4,5,-6]
-                with patch.object(rack_rivet,'detect_image',side_effect=fixture.detector), patch.object(rack_rivet,'measure_with_fallback',side_effect=measures(moved[indexes])), patch('apps.vision.rack_robot_points.workspace_context',return_value=fixture.context):
+                with patch.object(rack_rivet,'detect_rows',side_effect=fixture.detector), patch.object(rack_rivet,'measure_with_fallback',side_effect=measures(moved[indexes])), patch('apps.vision.rack_robot_points.workspace_context',return_value=fixture.context):
                     payload=evaluate_cloud(recipe,fixture.cloud,fixture.metadata,camera_image=fixture.image)
                 self.assertTrue(payload['is_success'],payload['error_message'])
                 record=save_result(recipe,payload,layer_no=1)
@@ -307,7 +291,7 @@ class RivetRecipeContractTests(TestCase):
                 if layers == 3:
                     self.assertEqual(record.result_data['robot_groups']['B']['translation_mm'],{'x':-5,'y':-4,'z':-6})
                 recipe.roi_config=copy.deepcopy(recipe.roi_config)
-                recipe.roi_config['cloud_center_config']['rois'][0]['x']+=1
+                recipe.roi_config['cloud_center_config']['selected_row']='top'
                 self.assertFalse(dual_group_position(payload,recipe)['is_success'])
 
     def test_2d_endpoints_retired_and_data_preserved(self):
@@ -325,7 +309,7 @@ class RivetRecipeContractTests(TestCase):
         import json
         from .models import RackLocationRecipe
         fixture=RivetTests();fixture.setUp()
-        with patch.object(rack_rivet,'detect_image',side_effect=fixture.detector),patch.object(rack_rivet,'measure_with_fallback',side_effect=[dict(xyz_mm=p.tolist(),status='OK_ESTIMATE') for p in fixture.xyz]):
+        with patch.object(rack_rivet,'detect_rows',side_effect=fixture.detector),patch.object(rack_rivet,'measure_with_fallback',side_effect=[dict(xyz_mm=p.tolist(),status='OK_ESTIMATE') for p in fixture.xyz]):
             ref=rack_rivet.build_template(fixture.cloud,fixture.config,fixture.metadata,fixture.image)
         recipe=RackLocationRecipe.objects.create(recipe_name='layers',layer_count=3,roi_config={'cloud_center_config':fixture.config,'cloud_center_reference':ref})
         response=self.client.patch('/vision/api/vision/3d/recipes/',json.dumps({'id':recipe.pk,'layer_count':2}),content_type='application/json')
@@ -343,9 +327,8 @@ class FourLayerRivetTests(TestCase):
         fixture = RivetTests(); fixture.setUp()
         self.fixture = fixture
         fixture.config['rack_layers'] = 4
-        fixture.config['rois'].append(dict(target='P3_rivet', x=40, y=0, width=20, height=20))
         fixture.xyz = np.vstack([fixture.xyz, [20., 90., 1000.]])
-        with patch.object(rack_rivet, 'detect_image', side_effect=fixture.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=fixture.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=self.measures(fixture.xyz)):
             self.reference = rack_rivet.build_template(fixture.cloud, fixture.config, fixture.metadata, fixture.image)
         self.recipe = RackLocationRecipe.objects.create(recipe_name='four-crossbars', layer_count=4,
@@ -358,12 +341,12 @@ class FourLayerRivetTests(TestCase):
     def evaluate(self, shift=None):
         f = self.fixture
         moved = f.xyz + (np.asarray(shift) if shift is not None else [[1,2,3], [-4,5,-6], [7,-8,9]])
-        with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=self.measures(moved)), patch(
                 'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
             return evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image, layer_no=4)
 
-    def test_three_crossbar_offsets_publish_first_two_groups_only(self):
+    def test_three_crossbar_offsets_publish_all_three_groups(self):
         from unittest.mock import Mock
         from .rack_cloud_service import save_result
         from .rack_location import PlcVisionResultWriter
@@ -414,7 +397,7 @@ class FourLayerRivetTests(TestCase):
             with self.subTest(missing=missing):
                 samples = self.measures(f.xyz + [1, 2, 3])
                 samples[missing] = dict(xyz_mm=None, status='NO_DEPTH')
-                with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
                         rack_rivet, 'measure_with_fallback', side_effect=samples), patch(
                         'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
                     payload = evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image)
@@ -433,13 +416,13 @@ class FourLayerRivetTests(TestCase):
         f = self.fixture
         samples = self.measures(f.xyz)
         samples[2] = dict(xyz_mm=None, status='NO_DEPTH')
-        with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=samples):
             reference = rack_rivet.build_template(f.cloud, f.config, f.metadata, f.image)
             self.assertTrue(reference['measurement']['success'])
             self.assertIsNone(reference['measurement']['points'][2]['xyz'])
         samples[1] = dict(xyz_mm=None, status='NO_DEPTH')
-        with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+        with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=samples):
             payload = evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image)
         self.assertFalse(payload['is_success'])
@@ -450,7 +433,7 @@ class FourLayerRivetTests(TestCase):
         for valid_indexes in ((0, 1), (0,), ()):
             samples = [dict(xyz_mm=p.tolist(), status='OK_ESTIMATE') if i in valid_indexes
                        else dict(xyz_mm=None, status='NO_DEPTH') for i, p in enumerate(f.xyz)]
-            with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+            with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
                     rack_rivet, 'measure_with_fallback', side_effect=samples):
                 if not valid_indexes:
                     with self.assertRaisesRegex(ValueError, '没有有效'):
@@ -511,7 +494,7 @@ class FourLayerRivetTests(TestCase):
                 samples = self.measures(f.xyz + [1, 2, 3])
                 for index in missing:
                     samples[index] = dict(xyz_mm=None, status='NO_DEPTH')
-                with patch.object(rack_rivet, 'detect_image', side_effect=f.detector), patch.object(
+                with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
                         rack_rivet, 'measure_with_fallback', side_effect=samples), patch(
                         'apps.vision.rack_robot_points.workspace_context', return_value=f.context), patch(
                         'apps.vision.rack_cloud_service.save_history_images'), patch(
@@ -533,13 +516,14 @@ class FourLayerRivetTests(TestCase):
                 self.assertEqual(log.context['local_calculation'], calculation)
                 self.assertIn('本步骤未写 PLC', log.message)
 
-    def test_missing_third_roi_is_not_complete(self):
+    def test_automatic_rows_do_not_require_legacy_rois(self):
         from .rack_cloud_roi import config_status
         config = copy.deepcopy(self.fixture.config)
-        config['rois'].pop()
-        self.assertFalse(config_status(config)['is_complete'])
-        with self.assertRaisesRegex(ValueError, '横杆铆钉'):
-            rack_rivet.measure(self.fixture.cloud, self.fixture.image, config, self.fixture.metadata)
+        config['rois'] = []
+        self.assertTrue(config_status(config)['is_complete'])
+        with patch.object(rack_rivet, 'detect_rows', side_effect=self.fixture.detector), patch.object(
+                rack_rivet, 'measure_with_fallback', side_effect=self.measures(self.fixture.xyz)):
+            self.assertTrue(rack_rivet.measure(self.fixture.cloud, self.fixture.image, config, self.fixture.metadata)['success'])
 
     def test_four_layer_recipe_create_and_copy(self):
         import json
@@ -560,7 +544,7 @@ class FourLayerRivetTests(TestCase):
         import cv2
         f=self.fixture
         with tempfile.TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory), patch.object(
-                rack_rivet,'detect_image',side_effect=f.detector), patch.object(
+                rack_rivet,'detect_rows',side_effect=f.detector), patch.object(
                 rack_rivet,'measure_with_fallback',side_effect=self.measures(f.xyz)), patch(
                 'apps.vision.rack_robot_points.workspace_context',return_value=f.context), patch(
                 'apps.vision.rack_cloud_service.archive_history'):

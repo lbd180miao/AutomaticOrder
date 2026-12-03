@@ -507,7 +507,7 @@ class RackLocationService:
         # Persisted captures are normalized to mm by the frame loader.
         metadata['camera'] = {**metadata.get('camera', {}), 'pointcloud_unit': 'mm'}
         return evaluate_cloud(recipe, cloud, metadata, layer_no=layer_no, token=token,
-                              save_record=save_record, task=kwargs.get('task'),
+                              save_record=save_record, task=kwargs.get('task'), rack_slot=kwargs.get('rack_slot'),
                               camera_image=(acquired['image'][..., ::-1].copy() if acquired is not None and acquired['image'] is not None and acquired['image'].ndim == 3 else acquired['image'] if acquired is not None else None))
 
     def trigger(self, *, layer_no, position_no=1, recipe_id=None, rack_side=RackSide.BOTH,

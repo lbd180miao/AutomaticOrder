@@ -69,6 +69,28 @@
       robotBody.appendChild(row);
     });
   }
+  function robotCoordinates(body, result, reference, robot, names) {
+    if (!body) return;
+    body.replaceChildren();
+    const sourceNames = (reference?.points || []).map(point => point.name);
+    const converted = robot?.coordinateSystem === 'robot_base' && robot?.unit === 'mm';
+    const rivet = isRivet(result, reference) || names.includes('P3');
+    for (const name of names) {
+      const index = sourceNames.indexOf(name);
+      const row = document.createElement('tr');
+      cell(row, rivet ? pointLabel(name, names) : `模板区域 ${names.indexOf(name) + 1}`, true);
+      for (const field of ['standard', 'current', 'offsets']) {
+        const values = converted && index >= 0 ? robot[field]?.[index] : null;
+        cell(row, validXYZ(values) ? xyz(values) : '—');
+      }
+      body.appendChild(row);
+    }
+    const status = body.closest('section')?.querySelector('[data-robot-coordinate-status]');
+    if (status) status.textContent = !converted
+      ? (robot?.errorMessage || '完成标准模板与当前帧计算且标定有效后显示机器人坐标。')
+      : (robot.success === false ? '本次转换结果仅供诊断。' : '由相机坐标通过手眼标定及拍照姿态转换至机器人基坐标系。')
+        + (robot.same_pose_assumed ? '标准模板未保存拍照姿态，按与当前帧相同的拍照姿态转换。' : '');
+  }
   function history(data, robot = data.robot_result) {
     const result = data.result;
     const reference = data.reference?.measurement || result?.reference;
@@ -77,12 +99,18 @@
     if (isLegacy(result, reference)) names = names.filter(name => name !== 'P3');
     camera(document.getElementById('dpXyzBody'), result, reference, names);
     robotOffsets(document.getElementById('dpRobotBody'), result, robot, names);
+    robotCoordinates(document.getElementById('dpRobotCoordinatesBody'), result, reference, robot, names);
     const help = document.getElementById('dpHistoryMeaning');
     if (help) help.textContent = (data.is_success === false || data.locate_ok === false ? '本次补偿无效，数值仅供诊断。' : '') + '相机差值为当前坐标减本配方标准坐标；机器人偏差按保存的检测记录显示。' + (data.plc_partial_groups ? '四层料架前两组（A/B）写入 PLC，第三组（C）仅本机保留。' : data.detection_only ? '四层仅显示三组偏差，暂不发送 PLC。' : '');
   }
   function render(root, evaluation, reference, names) {
     const $ = id => root.querySelector("#" + id);
     const result = evaluation?.result;
+    const rowLabel = $('dp-result-row');
+    if (rowLabel) {
+      rowLabel.textContent = ({top: '上排铆钉', bottom: '下排铆钉'})[result?.selected_row] || '';
+      rowLabel.hidden = !rowLabel.textContent;
+    }
     const teaching = evaluation?.teaching_only === true;
     const rivet = isRivet(result, reference);
     // A newly measured ROI is not comparable with the old saved template.
@@ -90,6 +118,7 @@
     const quality = result?.registration;
     const robot = teaching ? null : evaluation?.robot_result;
     window.rackResultTables.robotOffsets($('dp-robot-results'), result, robot, names);
+    robotCoordinates($('dp-robot-coordinates'), result, reference, robot, names);
     $('dp-robot-status').textContent = !quality ? '铆钉检测通过且标定有效后，显示横杆当前坐标与本配方标准坐标在机器人基坐标系中的差值。'
         : !quality.quality_passed ? '当前定位未通过筛选，不输出机器人坐标系偏差。'
           : teaching ? [evaluation.teaching_reason, '铆钉坐标已计算，等待保存标准模板；本阶段尚未进行机器人坐标转换。请确认当前帧为标准位置，保存模板后再点击「开始计算」。'].filter(Boolean).join('；')
@@ -141,5 +170,5 @@
       $('dp-result-state').textContent = reference ? '基准已就绪 · 待检测' : '待建立基准模板';
     }
   }
-  window.rackResultTables = {camera, robotOffsets, history, render};
+  window.rackResultTables = {camera, robotOffsets, robotCoordinates, history, render};
 })();

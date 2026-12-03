@@ -24,7 +24,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                'mes_gateway_project.mes_client', 'apps.mes.binding_service', 'apps.vision.recipe_utils',
                'apps.vision.history_cycle', 'apps.vision.rack_rivet_detection',
                'rvc_service.camera_controller', 'rvc_service.server',
-               'apps.vision.rack_rivet', 'apps.vision.rack_cloud_roi', 'apps.vision.rack_robot_points',
+               'apps.vision.rack_rivet', 'apps.vision.rack_rivet_rows', 'apps.vision.rack_cloud_roi', 'apps.vision.rack_robot_points',
                'apps.vision.rack_cloud_service', 'apps.vision.rack_location', 'apps.vision.rack_dual_point_views',
                'apps.vision.migrations.0031_dual_rack_vision_defaults', 'apps.vision.foam_selection', 'apps.vision.plc_defaults', 'apps.vision.views_foam_stream',
                'apps.vision.foam_trigger_video', 'apps.vision.foam_video_sessions', 'apps.vision.views', 'apps.vision.models', 'apps.vision.foam_live', 'apps.vision.foam_ng_log', 'apps.vision.algorithms.foam_stream',
@@ -46,7 +46,8 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                      'static/vision/js/rivet_recipes.js', 'static/vision/foam_stream.css',
                      'templates/vision/recipe_management.html', 'templates/vision/foam_stream_workbench.html',
                      'templates/devices/settings.html', 'templates/devices/inspection_status.html', 'templates/devices/inspection_log.html',
-                     'templates/devices/latest_inspections.html', 'templates/devices/status.html'):
+                     'templates/devices/latest_inspections.html', 'templates/devices/status.html',
+                     'templates/devices/plc_points.html'):
         assert (folder / relative).read_bytes() == (ROOT / relative).read_bytes(), relative
     profile = folder / 'media/vision/foam_stream_templates/pic2/profile.json'
     for view in json.loads(profile.read_text(encoding='utf-8'))['views']:

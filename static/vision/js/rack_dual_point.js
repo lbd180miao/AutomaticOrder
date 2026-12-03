@@ -1,4 +1,4 @@
-/* Point-cloud template ROI editor. Reuses the workbench frame snapshot. */
+/* Automatic two-row rivet display. Reuses the workbench frame snapshot. */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -25,11 +25,10 @@
   let saveFeedback = '';
   let recipeReloadPending = false;
   const recipeId = () => String($('recipe-select')?.value || $('recipe-id')?.value || '');
-  const single = () => $('dp-rack-layers').value === 'single';
+  const single = () => false;
   const twoLayer = () => $('dp-rack-layers').value === '2';
   const pointNames = () => single() ? ['P1'] : twoLayer() ? ['P1'] : $('dp-rack-layers').value === '4' ? ['P1', 'P2', 'P3'] : ['P1', 'P2'];
   const activeTargets = () => pointNames().map(name => name + "_rivet");
-  const roi = () => state.config?.rois.find(r => r.target === targets[state.selected]);
   const status = text => { $('dp-status').textContent = text; };
   const currentFrame = () => window.rackLocatorOfflineBridge?.snapshot();
   // Frame snapshots also contain saved template points and old results. Those
@@ -64,7 +63,7 @@
       }));
       const body = $('dp-single-rows');
       body.replaceChildren();
-      $('dp-single-coordinate').textContent = rows.length ? '' : state.centerPreview?.errorMessage || state.result?.errorMessage || '请保存 ROI 配方后点击开始计算。';
+      $('dp-single-coordinate').textContent = rows.length ? '' : state.centerPreview?.errorMessage || state.result?.errorMessage || '请点击开始计算，自动识别铆钉。';
       $('dp-single-coordinate').hidden = !!rows.length;
       rows.forEach(({name, pixel, score, radius_px, measurement: m}, index) => {
         const reason = m.quality_reasons?.join('，') || m.status;
@@ -118,20 +117,12 @@
     $('dp-save-standard').disabled = single() || state.busy || state.capturing || (!state.prepared || !recipeId() || !state.teachToken || !!state.drag);
     $('dp-save-standard').textContent = '保存当前帧为铆钉标准模板';
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
-    $('dp-empty').querySelector('small').textContent = '分别框选所选铆钉，保存参考状态模板';
+    $('dp-empty').querySelector('small').textContent = '自动识别铆钉，确认标准位置后保存模板';
     $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = single() ? '在原图画一个 ROI，点击开始计算后显示铆钉中心和相机 XYZ。' : $('dp-rack-layers').value === '4' ? '分别框选上、中、下横杆的 3 颗铆钉，与本配方标准坐标比较。调整 ROI 仅改变搜索区域，可直接复用已保存标准模板。' : twoLayer() ? "框选当前料架的横杆铆钉，与本配方标准坐标比较。左右料架分别示教配方；调整 ROI 仅改变搜索区域。" : `分别框选 1 号上横杆、2 号下横杆铆钉，与本配方标准坐标比较。调整 ROI 仅改变搜索区域，已保存标准坐标可直接复用；修改料架层数后需重新保存模板。`;
-    $('dp-targets').querySelectorAll('button').forEach((button, index) => {
-      button.hidden = !activeTargets().includes(targets[index]);
-      button.textContent = (single() ? "框选铆钉" : targetLabel(index)) + (state.config?.rois.some(r => r.target === targets[index]) ? ' ✓' : '');
-      button.style.outline = index === state.selected ? `2px solid ${colors[index]}` : '';
-      button.disabled = (state.busy && !calculating) || state.capturing;
-    });
-    // Keep validation failures clickable so the user can see why saving is blocked.
-    // Selecting an existing ROI only arms redraw; it does not invalidate its saved box.
-    $('dp-save-recipe').disabled = state.busy || state.capturing || !!state.drag;
+    $('dp-mode-help').textContent = '自动识别上下两排各三个铆钉。料架1／3D触发1取下排，料架2／3D触发2取上排；所选排从左到右对应 P1、P2、P3。';
+    $('dp-save-recipe').disabled = state.busy || state.capturing;
     $('dp-save-recipe').textContent = saveFeedback === '正在保存…' ? '正在保存…' : '保存配方';
-    $('dp-draft-status').textContent = saveFeedback || (state.dirty ? 'ROI 草稿未保存 · 请先保存配方再计算' : state.config ? '已载入配方' : '请先载入图像和 ROI');
+    $('dp-draft-status').textContent = saveFeedback || (state.dirty ? '配方修改未保存' : state.config ? `料架${state.config.rack_slot} · 取${state.config.selected_row === 'top' ? '上' : '下'}排铆钉` : '请先载入图像');
     $('dp-evaluate').disabled = state.busy || state.capturing;
 
   }
@@ -141,7 +132,7 @@
     state.dirty = true;
     state.revision++;
 
-    status(`ROI 已框选 ${state.config.rois.length}/${activeTargets().length}，已暂存为草稿，点击「保存配方」写入当前配方。`);
+    status('识别配方已修改，请保存配方。');
     refresh(); draw(); renderResults();
   }
   function drawDepth() {
@@ -151,13 +142,6 @@
     depthCtx.drawImage(state.depthImage, 0, 0);
     const unit = depthCanvas.width / (depthCanvas.getBoundingClientRect().width || depthCanvas.width);
     depthCtx.font = `${16*unit}px sans-serif`;
-    state.config?.rois.forEach(r => {
-      const index = targets.indexOf(r.target);
-      if (index < 0) return;
-      depthCtx.strokeStyle = colors[index]; depthCtx.fillStyle = colors[index]; depthCtx.lineWidth = 2*unit;
-      depthCtx.strokeRect(r.x, r.y, r.width, r.height);
-      depthCtx.fillText(regionLabel(index), r.x+4*unit, r.y+16*unit);
-    });
     state.result?.pixels?.forEach((pixel, index) => {
       if (!pixel?.every(Number.isFinite)) return;
       const [x, y] = pixel;
@@ -191,38 +175,29 @@
     if (!state.image) return;
     ctx.drawImage(state.image, 0, 0);
     const unit = canvas.width / (canvas.getBoundingClientRect().width || canvas.width);
-    if (state.dirty && savedConfig) {
-      ctx.save(); ctx.setLineDash([7*unit, 5*unit]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2*unit;
-      ctx.font = `${14*unit}px sans-serif`; ctx.fillStyle = '#fff';
-      savedConfig.rois.forEach(r => {
-        ctx.strokeRect(r.x, r.y, r.width, r.height);
-        ctx.fillText('已保存 · 计算区域', r.x, Math.max(14*unit, r.y-5*unit));
-      }); ctx.restore();
-    }
-    state.config?.rois.forEach(r => {
-      const index = targets.indexOf(r.target);
-      if (index < 0) return;
-      ctx.strokeStyle = colors[index]; ctx.lineWidth = (index === state.selected ? 3 : 2)*unit;
-      ctx.strokeRect(r.x, r.y, r.width, r.height);
-      ctx.fillStyle = colors[index]; ctx.font = `${17*unit}px sans-serif`;
-      ctx.fillText(regionLabel(index), r.x+4*unit, r.y+16*unit);
-      if (index === state.selected) ctx.fillRect(r.x+r.width-5*unit, r.y+r.height-5*unit, 10*unit, 10*unit);
-    });
-    state.result?.pixels?.forEach((pixel, index) => {
-      if (!pixel?.every(Number.isFinite)) return;
-      const [x, y] = pixel;
-      ctx.strokeStyle = '#ff3030'; ctx.lineWidth = 2*unit; ctx.beginPath();
-      ctx.moveTo(x-12*unit,y); ctx.lineTo(x+12*unit,y); ctx.moveTo(x,y-12*unit); ctx.lineTo(x,y+12*unit); ctx.stroke();
-      ctx.font = `${17*unit}px sans-serif`;
-      ctx.fillStyle = '#ff3030'; ctx.fillText(centerLabel(index),x+15*unit,y);
+    const rows = state.result?.two_d_detection?.rows || {};
+    [['top', 'A', '#facc15'], ['bottom', 'B', '#4ade80']].forEach(([row, prefix, color]) => {
+      const points = rows[row] || [];
+      if (points.length !== 3) return;
+      ctx.strokeStyle = color; ctx.lineWidth = unit;
+      ctx.beginPath(); ctx.moveTo(points[0].u, points[0].v); ctx.lineTo(points[2].u, points[2].v); ctx.stroke();
+      points.forEach((p, index) => {
+        ctx.strokeStyle = color; ctx.lineWidth = 2*unit;
+        ctx.beginPath(); ctx.arc(p.u, p.v, p.radius_px + 3*unit, 0, Math.PI*2); ctx.stroke();
+        ctx.strokeStyle = '#ff3030'; ctx.beginPath();
+        ctx.moveTo(p.u-6*unit,p.v); ctx.lineTo(p.u+6*unit,p.v);
+        ctx.moveTo(p.u,p.v-6*unit); ctx.lineTo(p.u,p.v+6*unit); ctx.stroke();
+        const selected = state.result.selected_row === row;
+        const label = `${prefix}${index+1}${selected ? ' / P'+(index+1) : ''} (${p.u.toFixed(1)}, ${p.v.toFixed(1)})`;
+        ctx.font = `${12*unit}px sans-serif`;
+        const x = Math.max(4*unit, Math.min(p.u-60*unit, canvas.width-ctx.measureText(label).width-4*unit));
+        const y = Math.max(16*unit, p.v-p.radius_px-10*unit);
+        ctx.lineWidth = 3*unit; ctx.strokeStyle = '#000'; ctx.strokeText(label,x,y);
+        ctx.fillStyle = color; ctx.fillText(label,x,y);
+      });
     });
   }
 
-  function point(event) {
-    const rect = canvas.getBoundingClientRect();
-    return {x: Math.max(0, Math.min(canvas.width, (event.clientX-rect.left)*canvas.width/rect.width)),
-            y: Math.max(0, Math.min(canvas.height, (event.clientY-rect.top)*canvas.height/rect.height))};
-  }
   // Pixel coordinates are diagnostic hover text, separate from camera XYZ (mm).
   [canvas, depthCanvas].forEach(surface => {
     surface.addEventListener('pointermove', event => {
@@ -238,75 +213,6 @@
     });
     surface.addEventListener('pointerleave', () => { surface.title = ''; });
   });
-  labels.forEach((label, index) => {
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-secondary';
-    button.style.borderColor = colors[index]; button.textContent = label;
-    button.addEventListener('click', () => {
-      if (calculating) { state.selected = index; state.redraw = true; refresh(); draw(); return; }
-      return action(async () => {
-      if (!state.prepared || state.prepared.recipe_id !== recipeId() || state.prepared.frame !== currentFrame()?.pointcloud_token) await loadFrame();
-      checkFrame(); state.selected = index; state.redraw = true;
-      status(single() ? "拖动框选待识别的铆钉。" : `请拖动重画 ${targetLabel(index)}，画完暂存为草稿，再点击「保存配方」。`);
-      refresh(); draw();
-    }); });
-    $('dp-targets').appendChild(button);
-  });
-  canvas.addEventListener('pointerdown', event => {
-    if (!state.image || (state.busy && !calculating) || state.capturing || event.button !== 0) return;
-    try { checkFrame(); } catch (error) { status(error.message); return; }
-    const p = point(event), r = roi(), tolerance = 10*canvas.width/canvas.getBoundingClientRect().width;
-    const resize = r && Math.abs(p.x-r.x-r.width)<tolerance && Math.abs(p.y-r.y-r.height)<tolerance;
-    const inside = r && p.x>=r.x && p.x<=r.x+r.width && p.y>=r.y && p.y<=r.y+r.height;
-    state.drag = {start: p, original: r ? {...r} : null, mode: state.redraw ? 'new' : resize ? 'resize' : inside ? 'move' : 'new'};
-    canvas.setPointerCapture(event.pointerId);
-  });
-  canvas.addEventListener('pointermove', event => {
-    if (!state.drag) return;
-    const p = point(event), {start, original, mode} = state.drag;
-    let box;
-    if (mode === 'move') {
-      box = {...original, x: Math.max(0, Math.min(canvas.width-original.width, original.x+p.x-start.x)),
-             y: Math.max(0, Math.min(canvas.height-original.height, original.y+p.y-start.y))};
-    } else if (mode === 'resize') {
-      box = {...original, width: Math.max(3, p.x-original.x), height: Math.max(3, p.y-original.y)};
-    } else {
-      box = {...(original || {}), id: `roi${state.selected+1}`, target: targets[state.selected],
-             x: Math.min(p.x,start.x), y: Math.min(p.y,start.y), width: Math.abs(p.x-start.x), height: Math.abs(p.y-start.y)};
-
-    }
-    state.config.rois = state.config.rois.filter(r => r.target !== box.target).concat(box);
-    edited();
-  });
-  function endDrag() {
-    if (!state.drag) return;
-    state.drag = null; state.redraw = false;
-    state.config.rois = state.config.rois.filter(r => r.width >= 3 && r.height >= 3);
-    edited();
-  }
-  async function calculateRivet() {
-    checkFrame();
-    const revision = state.revision;
-    const selected = activeTargets().filter(target => state.config.rois.some(r => r.target === target));
-    if (!selected.length) throw new Error('请先在原图框选铆钉。');
-    status('正在识别框内铆钉中心…');
-    const rivets = [], errors = [];
-    for (const target of selected) {
-      const {result} = await request(panel.dataset.cloudMatchUrl, {...frameRequest(), ...state.prepared,
-        config: state.config, action: 'preview_rivet', single_roi: true, target});
-      checkFrame();
-      if (revision !== state.revision) return;
-      const name = target.replace('_rivet', '');
-      (result.rivets || []).forEach(row => rivets.push({...row, name}));
-      if (!result.success) errors.push(name + '：' + result.errorMessage);
-    }
-    state.result = {success: !!rivets.length, rivets, pixels: rivets.map(row => row.pixel), errorMessage: errors.join('；')};
-    state.centerPreview = state.result;
-    draw(); renderResults();
-    status([`识别到 ${rivets.length} 个铆钉中心，详情见上方表格。`, ...errors].join(' '));
-  }
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
-  canvas.addEventListener('lostpointercapture', endDrag);
   async function action(fn) {
     if (state.busy || state.capturing) return;
     state.busy = true; refresh();
@@ -328,42 +234,29 @@
     saveFeedback = '';
     const snapshot = currentFrame(), selectedRecipe = recipeId();
     if (!snapshot?.pointcloud_token) throw new Error('请先点击「采集点云」。');
-    status('正在读取相机原图和已保存的ROI…');
+    status('正在读取相机原图和自动识别配方…');
     const data = await request(panel.dataset.prepareUrl, {...frameRequest(snapshot), recipe_id: selectedRecipe, algorithm: algorithm()});
     const img = new Image(); img.src = data.image_url; await img.decode();
     if (selectedRecipe !== recipeId() || snapshot.pointcloud_token !== currentFrame()?.pointcloud_token) throw new Error('加载期间配方或采集帧变化，请重新载入。');
     state.dirty = false; state.redraw = false;
     state.image = img; state.config = data.config; savedConfig = clone(data.config);
-    if (single()) {
-      state.config = {...data.config, rois: []};
-    } else {
-    state.config.rack_layers = data.config.rack_layers || (data.config.rois.length ? 3 : (twoLayer() ? 2 : Number($('dp-rack-layers').value)));
-    $('dp-rack-layers').value = state.config.rack_layout === 'unloading' ? '2' : String(state.config.rack_layers);
-    }
-    const activeRois = state.config.rois.filter(r => activeTargets().includes(r.target));
-    state.dirty = activeRois.length !== state.config.rois.length;
-    state.config.rois = activeRois;
+    state.config.rack_layers = data.config.rack_layers;
+    $('dp-rack-layers').value = String(state.config.rack_layers);
     state.centerPreview = null;
     state.selected = 0; state.result = null; state.evaluation = null; state.teachToken = null; state.reference = data.reference;
     state.prepared = {image_token: data.image_token, cloud_token: data.cloud_token, recipe_id: selectedRecipe, frame: snapshot.pointcloud_token};
     canvas.width = data.width; canvas.height = data.height; canvas.hidden = false; canvas.style.display = 'block';
     $('dp-empty').hidden = true;
-    if (JSON.stringify(state.config.imageSize) !== JSON.stringify([data.width, data.height])) {
-      state.config.rois = []; state.config.imageSize = [data.width, data.height];
-      status('原图尺寸与已存 ROI 不同，已清除本地框选，请重新绘制后保存。');
-    } else status(`原图 ${data.width} × ${data.height}，配方 #${selectedRecipe || '未选择'}。ROI 已载入 ${state.config.rois.length}/${activeTargets().length}。\n${data.three_d_status}`);
+    status(`原图 ${data.width} × ${data.height}，配方 #${selectedRecipe}。${data.three_d_status}`);
     state.revision++; refresh(); draw();
     void loadDepth(data, state.prepared);
   }
   $('dp-save-recipe').addEventListener('click', () => action(async () => {
     try {
       if (!recipeId()) throw new Error('请先选择配方。');
-      if (!state.prepared || !state.config) throw new Error('请先采集或加载点云，再框选 ROI。');
+      if (!state.prepared || !state.config) throw new Error('请先采集或加载点云。');
       checkFrame();
       const selectedRecipe = recipeId(), revision = state.revision;
-      const missing = activeTargets().filter(target => !state.config.rois.some(r => r.target === target));
-      if (missing.length) throw new Error(`尚缺 ${missing.map(target => targetLabel(targets.indexOf(target))).join('、')}，请完成后保存。`);
-      if (state.drag) throw new Error('请先松开鼠标，结束框选。');
       saveFeedback = '正在保存…'; refresh();
       const saved = await request(panel.dataset.saveUrl, {...state.prepared, recipe_id: selectedRecipe, config: state.config});
       checkFrame();
@@ -376,8 +269,8 @@
       const name = $('recipe-select')?.selectedOptions?.[0]?.textContent.trim() || selectedRecipe;
       saveFeedback = '已保存到配方';
       status(state.reference
-        ? `ROI 已保存到配方「${name}」。点击「开始计算」即可按新 ROI 计算当前铆钉坐标与标准模板的差值。`
-        : `ROI 已保存到配方「${name}」。请点击「开始计算」，确认标准位置中心点后保存标准模板。`);
+        ? `自动识别配置已保存到配方「${name}」。点击「开始计算」即可按自动识别结果 计算当前铆钉坐标与标准模板的差值。`
+        : `自动识别配置已保存到配方「${name}」。请点击「开始计算」，确认标准位置中心点后保存标准模板。`);
     } catch (error) {
       saveFeedback = `保存失败：${error.message}`;
       status(saveFeedback);
@@ -385,14 +278,8 @@
   }));
   $('dp-evaluate').addEventListener('click', () => action(async () => {
     if (!state.prepared || state.prepared.recipe_id !== recipeId() || state.prepared.frame !== currentFrame()?.pointcloud_token) await loadFrame();
-    if (!single() && state.dirty) throw new Error('ROI 草稿尚未保存，请先点击「保存配方」，再开始计算。彩色框是草稿，白色虚线是旧计算区域。');
+    if (state.dirty) throw new Error('配方修改尚未保存，请先点击「保存配方」。');
     checkFrame(); state.result = null; state.centerPreview = null; state.evaluation = null; state.teachToken = null;
-    if (single()) {
-      if (roi()) await calculateRivet();
-      else status('请直接在原图框选一个铆钉。');
-      return;
-    }
-    if (!savedConfig?.rois?.length) throw new Error('请先完成 ROI 并保存配方，再点击开始计算。');
     const prepared = state.prepared;
     calculating = true; refresh();
     status('正在使用已保存配方识别铆钉中心…');
@@ -450,30 +337,24 @@
     $('dp-depth-source').textContent = '采集或导入后显示对应点云';
     canvas.hidden = true; canvas.style.display = 'none'; $('dp-empty').hidden = false;
 
-    status('采集点云后点击「开始计算」，自动载入原图与配方 ROI。'); refresh(); draw(); renderResults();
+    status('采集点云后点击「开始计算」，自动载入原图与识别配方。'); refresh(); draw(); renderResults();
   }
   $('dp-rack-layers').addEventListener('change', () => {
     state.selected = 0; state.redraw = false;
-    if (state.config && single()) {
-      state.config = {...state.config, rois: []};
-      edited();
-      status('请直接在原图框选一个铆钉。');
-      return;
-    }
     if (state.config) {
       state.config.rack_layers = (twoLayer() ? 2 : Number($('dp-rack-layers').value));
       // Preserve legacy two-layer layout metadata until the user changes layers.
       if (!twoLayer()) delete state.config.rack_layout;
       state.config.rois = state.config.rois.filter(r => activeTargets().includes(r.target));
       edited();
-      status('料架层数已修改，请完成框选并重新保存铆钉标准模板。');
+      status('料架层数已修改，请保存配方并重新保存铆钉标准模板。');
     } else { refresh(); renderResults(); }
   });
   $('recipe-select')?.addEventListener('change', () => {
     $('dp-rack-layers').value = '3';
     invalidateFrame();
     // The source frame is independent of the recipe. Reload its canvas with
-    // the newly selected recipe's ROI/reference instead of discarding the view.
+    // the newly selected recipe's automatic selection/reference instead of discarding the view.
     recipeReloadPending = !!currentFrame()?.pointcloud_token;
     if (recipeReloadPending && !state.busy && !state.capturing) {
       recipeReloadPending = false;
@@ -489,7 +370,7 @@
     // Capture owns the entire transition through image decoding. DOM mutations
     // and hidden preview image events are not completion signals.
     bridge.startCapture = () => {
-      if (state.busy || state.capturing || state.drag) throw new Error('当前操作尚未完成，请结束框选或等待处理完成后再采集。');
+      if (state.busy || state.capturing || state.drag) throw new Error('当前操作尚未完成，请等待处理完成后再采集。');
       invalidateFrame();
       state.capturing = true; refresh();
       $('dp-frame-status').textContent = '正在采集相机数据…';
@@ -497,9 +378,9 @@
     bridge.finishCapture = async () => {
       state.capturing = false;
       recipeReloadPending = false;
-      $('dp-frame-status').textContent = '采集完成，正在载入原图与 ROI…';
+      $('dp-frame-status').textContent = '采集完成，正在载入原图与识别配方…';
       if (!await action(loadFrame)) throw new Error(`加载画布失败：${$('dp-status').textContent}`);
-      $('dp-frame-status').textContent = '相机原图与 ROI 已载入，可以拖动框选。';
+      $('dp-frame-status').textContent = '相机原图与识别配方 已载入，可以开始自动识别。';
     };
     bridge.failCapture = error => {
       state.capturing = false; refresh();
@@ -517,7 +398,7 @@
     bridge.load = async payload => {
       if (state.busy || state.capturing) throw new Error('当前操作尚未完成，请稍后重新加载数据包。');
       originalLoad(payload); invalidateFrame();
-      $('dp-frame-status').textContent = '数据包已加载，正在自动载入原图与ROI…';
+      $('dp-frame-status').textContent = '数据包已加载，正在自动载入原图与识别配方…';
       // The prepare endpoint reads the original frame directly. A hidden preview
       // may fail or never emit load, and must not gate the actual canvas.
       if (!await action(loadFrame)) {
@@ -525,7 +406,7 @@
         $('dp-frame-status').textContent = message;
         throw new Error(message);
       }
-      $('dp-frame-status').textContent = '数据包原图与 ROI 已载入画布。';
+      $('dp-frame-status').textContent = '数据包原图与识别配方 已载入画布。';
     };
   }
   window.addEventListener('rack-cloud-result', event => {

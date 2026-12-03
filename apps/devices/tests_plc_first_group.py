@@ -22,7 +22,8 @@ class FirstGroupTests(SimpleTestCase):
                 values[name] = value
                 writes.append((name, value))
         state = {'phase':'WAIT_TRIGGER','recipe_id':8,'layer_no':1}
-        def capture(*_, on_captured):
+        def capture(*_, on_captured, rack_slot):
+            self.assertEqual(rack_slot, 1)
             self.assertTrue(values['position_trigger'])
             on_captured()
             self.assertFalse(values.get('position_done', False))
@@ -160,7 +161,8 @@ class NewDBContractTests(SimpleTestCase):
         plc = PLCAdapter(MemoryPLCTransport())
         plc.write_point('position_trigger', True)
         state = {'phase':'WAIT_TRIGGER','recipe_id':1,'layer_no':1}
-        def capture(*_, on_captured):
+        def capture(*_, on_captured, rack_slot):
+            self.assertEqual(rack_slot, 1)
             on_captured()
             return {'is_success':True,'compensation_x':1,'compensation_y':2,'compensation_z':3}
         step(state, plc, capture)

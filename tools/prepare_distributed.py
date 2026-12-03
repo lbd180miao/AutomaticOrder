@@ -35,3 +35,11 @@ token = json.loads(pairing.read_text())['token']
     'mes_authorization': '', 'mes_headers': {},
 }, ensure_ascii=False, indent=2), encoding='utf-8')
 print('Prepared database snapshot, independent build spec and paired configuration.')
+
+# Only this explicit configuration file is added, never the entire data folder.
+mapping = ROOT / 'plc_db_mapping.json'
+target_mapping = STAGE / mapping.name
+if mapping.is_file():
+    shutil.copy2(mapping, target_mapping)
+else:
+    target_mapping.unlink(missing_ok=True)

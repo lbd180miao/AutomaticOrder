@@ -23,6 +23,10 @@ for file in agv.rglob('*'):
 for sidecar in ('db.sqlite3-wal', 'db.sqlite3-shm', 'db.sqlite3-journal'):
     (agv / sidecar).unlink(missing_ok=True)
 copy_resources(agv)
+# Persist the operator's saved profiles and active selection in both full apps.
+mapping = STAGE / 'plc_db_mapping.json'
+if mapping.is_file():
+    shutil.copy2(mapping, agv / mapping.name)
 if not agv_only:
     shutil.copytree(agv, external)
     (external / 'AGVControl.exe').rename(external / 'ExternalControl.exe')

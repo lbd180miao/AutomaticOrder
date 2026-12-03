@@ -28,7 +28,8 @@ class CaptureCompletionTests(TestCase):
         original_write = plc.write_point
         plc.write_point = Mock(wraps=original_write)
 
-        def capture(*_, on_captured):
+        def capture(*_, on_captured, rack_slot):
+            self.assertEqual(rack_slot, 1)
             self.assertTrue(plc.read_point('position_trigger'))
             on_captured()
             plc.write_point.assert_not_called()  # Capture completion has no PLC handshake.

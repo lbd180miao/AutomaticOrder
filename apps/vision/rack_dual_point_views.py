@@ -14,6 +14,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from .rack_cloud_roi import required_targets, image_roi, algorithm_keys
+from .rack_rivet_rows import recipe_config
 from .models import RackLocationRecipe
 from apps.devices.log_context import traced
 
@@ -117,6 +118,7 @@ def prepare(request):
             reference = None
             config = {**draft_config(w, h), 'algorithm': algorithm,
                       'rack_layers': recipe.layer_count if recipe else 3}
+        config = recipe_config(recipe, config, image_size=[w, h])
         raw_reference = reference
         if reference:
             from .rack_rivet import resolve_point_xyz
@@ -127,9 +129,9 @@ def prepare(request):
                          'center_xyz': np.asarray(coordinates, dtype=float).mean(axis=0).tolist()
                          if coordinates else None}}
         from .rack_rivet import teaching_reason
-        ready_status = ('原图、ROI 与标准模板已准备；点击「开始计算」即可按当前 ROI 计算差值'
+        ready_status = ('原图与自动识别配方已准备；点击「开始计算」识别铆钉并计算差值'
                         if not teaching_reason(raw_reference, config)
-                        else '原图与 ROI 已准备；请先点击「开始计算」并在标准位置保存标准模板')
+                        else '原图与自动识别配方已准备；请先点击「开始计算」并在标准位置保存标准模板')
         return JsonResponse({'success': True, 'image_token': token, 'width': w, 'height': h,
                              'image_url': reverse('vision:rack_dual_point_image')+'?token='+token,
                              'depth_preview_url': reverse('vision:rack_dual_point_depth')+'?token='+cloud_token,
@@ -173,13 +175,10 @@ def original_image(request):
 
 def validate_config(config, shape):
     if config.get('imageSize') != [shape[1], shape[0]]:
-        raise ValueError('ROI 配置分辨率与当前原图不同，请重新框选或加载对应原图')
-    rois = config['rois']
-    targets = required_targets(config)
-    if len(rois) != len(targets) or {r['target'] for r in rois} != set(targets):
-        raise ValueError(f'请完成 {len(targets)} 个 ROI，覆盖所选算法要求的参考区域')
-    for roi in rois:
-        image_roi(roi, shape)
+        raise ValueError('配置分辨率与当前原图不同，请重新加载原图')
+    required_targets(config)
+    if config.get('selection_mode') != 'two_rows_v1' or config.get('selected_row') not in ('top', 'bottom'):
+        raise ValueError('请加载已绑定视觉触发的自动识别配方')
     # Verify finite JSON before persisting any draft.
     json.dumps(config, allow_nan=False)
 
@@ -194,13 +193,14 @@ def save_config(request):
         config_key, reference_key = algorithm_keys(config.get('algorithm', 'cloud_center'))
         with transaction.atomic():
             recipe = RackLocationRecipe.objects.select_for_update().get(pk=data['recipe_id'])
+            config = recipe_config(recipe, config, image_size=[image.shape[1], image.shape[0]])
             recipe.roi_config = {**(recipe.roi_config or {}), config_key: config}
             recipe.layer_count = config.get('rack_layers', recipe.layer_count)
             from .rack_rivet import sync_recipe_layers
             sync_recipe_layers(recipe)
             recipe.save(update_fields=['roi_config', 'layer_count', 'updated_at'])
         return JsonResponse({'success': True, 'recipe_id': recipe.pk, 'config': config,
-                             'message': 'ROI 配置已保存；调整 ROI 可直接按新区域计算差值，仅修改料架层数或标准位置时需重新保存标准模板'})
+                             'message': '自动识别配方已保存；修改料架层数或标准位置时需重新保存标准模板'})
     except (OSError, ValueError, KeyError, TypeError, signing.BadSignature, RackLocationRecipe.DoesNotExist) as exc:
         return error_response(exc)
 
@@ -334,21 +334,14 @@ def cloud_match(request):
         recipe = RackLocationRecipe.objects.get(pk=data['recipe_id'])
         algorithm = (data.get('config') or {}).get('algorithm', 'cloud_center')
         config_key, reference_key = algorithm_keys(algorithm)
-        if data.get('use_saved_config'):
-            saved_config = (recipe.roi_config or {}).get(config_key)
-            if not saved_config or not saved_config.get('rois'):
-                raise ValueError('请先保存 ROI 配方，再开始计算')
-            data['config'] = saved_config
+        requested_config = ((recipe.roi_config or {}).get(config_key) if data.get('use_saved_config') else data.get('config'))
+        data['config'] = recipe_config(recipe, requested_config, image_size=[image.shape[1], image.shape[0]])
         if action == 'preview_rivet':
             from .rack_rivet import measure
             config = data['config']
             target = data['target']
             if target not in required_targets(config):
                 raise ValueError('无效铆钉编号')
-            if data.get('single_roi') is True:
-                from .rack_rivet import inspect_roi
-                result = inspect_roi(package['cloud'], image, config, package['metadata'], target)
-                return JsonResponse({'success': True, 'result': result})
             result = measure(package['cloud'], image, config, package['metadata'], preview_target=target)
             return JsonResponse({'success': True, 'result': result})
         if action == 'save_template':

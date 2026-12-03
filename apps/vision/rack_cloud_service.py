@@ -14,10 +14,12 @@ from apps.devices.log_context import traced
 
 @traced
 def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record=False,
-                   product=None, rack=None, algorithm='rivet', camera_image=None, task=None):
+                   product=None, rack=None, algorithm='rivet', camera_image=None, task=None, rack_slot=None):
     config_key, reference_key = algorithm_keys(algorithm)
     reference = (recipe.roi_config or {}).get(reference_key)
-    config = (recipe.roi_config or {}).get(config_key) or {}
+    from .rack_rivet_rows import recipe_config
+    config = recipe_config(recipe, (recipe.roi_config or {}).get(config_key) or {}, rack_slot=rack_slot,
+                           image_size=[cloud.shape[1], cloud.shape[0]])
     if config.get('algorithm') != 'rivet':
         raise ValueError('料架定位已改为铆钉算法，请重新框选并保存铆钉标准模板')
     if reference and required_targets(config) != required_targets(reference.get('config') or {}):
@@ -303,7 +305,8 @@ def save_history_images(record, cloud, token, camera_image=None):
     if camera is not None and 'ORIGINAL' not in existing:
         images.append(('ORIGINAL', camera))
     if camera is not None:
-        annotated = annotate_camera_rois(camera, record.roi_data or {})
+        from .rack_rivet_rows import annotate
+        annotated = annotate(camera, (record.result_data.get('result') or {}).get('two_d_detection'))
         cv2.putText(annotated, 'OK' if record.is_success else 'NG', (12, 28),
                     cv2.FONT_HERSHEY_SIMPLEX, .8, (0, 180, 0) if record.is_success else (0, 0, 255), 2)
         images.append(('RESULT', annotated))
@@ -322,21 +325,5 @@ def save_history_images(record, cloud, token, camera_image=None):
 
 
 def annotate_camera_rois(image, config):
-    """Draw the capture-time recipe's pixel ROIs on its 2D camera frame."""
-    import cv2
-    import math
-    annotated = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if image.ndim == 2 else image.copy()
-    height, width = annotated.shape[:2]
-    size = config.get('imageSize') or [width, height]
-    sx, sy = width / float(size[0]), height / float(size[1])
-    for index, roi in enumerate(config.get('rois') or []):
-        x, y = float(roi['x']), float(roi['y'])
-        w, h = float(roi.get('width', roi.get('w'))), float(roi.get('height', roi.get('h')))
-        if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
-            continue
-        p0 = (round(x * sx), round(y * sy))
-        p1 = (round((x + w) * sx), round((y + h) * sy))
-        cv2.rectangle(annotated, p0, p1, (255, 200, 0), 2)
-        cv2.putText(annotated, str(roi.get('target') or f'ROI {index+1}'),
-                    (p0[0], max(14, p0[1]-5)), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 200, 0), 1)
-    return annotated
+    """Capture preview before detection: show the original without obsolete ROI boxes."""
+    return image.copy()

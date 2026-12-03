@@ -91,7 +91,7 @@ class ExistingVisionGateway:
         recipe, recipe_error = self._resolve_position_recipe(rack_slot)
         try:
             if recipe is not None and not recipe_error:
-                result = capture_position(recipe.id, recipe.layer_no, on_captured=on_captured, is_production=True)
+                result = capture_position(recipe.id, recipe.layer_no, on_captured=on_captured, is_production=True, rack_slot=rack_slot)
             else:
                 result = capture_position(
                     getattr(recipe, 'id', None),
@@ -259,7 +259,7 @@ class ExistingVisionGateway:
                             pass
                     raise StationStepError(message, AlarmSource.RECIPE)
                 result = capture_position(recipe.pk, recipe.layer_no, captured_payload=payload,
-                                          is_production=True, task=task)
+                                          is_production=True, task=task, rack_slot=correlation.get('rack_slot'))
                 check(task)
                 if result.get('detection_only'):
                     if not active(task).update(
