@@ -81,6 +81,9 @@ test/
 tests.py
 test_*.py
 tests_*.py
+!apps/vision/tests_halcon_rivet.py
+!apps/vision/tests_rivet_rows.py
+!apps/vision/tests_rivet_settings.py
 !apps/devices/tests_trajectory_recipe.py
 !apps/devices/tests_process_snapshot.py
 !apps/vision/tests_foam_quality.py

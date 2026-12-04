@@ -1,0 +1,784 @@
+[
+  {
+    "image": "3d_SDK\\pic\\2026-12-02_18-59-43_360278_31\\image2d.png",
+    "shape": [
+      1080,
+      1440,
+      3
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 3.232,
+    "matches": [
+      {
+        "u": 843.1793934254432,
+        "v": 294.4930686188416,
+        "angle": -0.0003824544424295955,
+        "scale_row": 0.9978412251832776,
+        "scale_column": 0.9992406942001552,
+        "score": 0.9985499978065491,
+        "ranking_score": 0.9985499978065491,
+        "radius_px": 19.990785104685983,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 820.46169883506,
+        "v": 499.916702947534,
+        "angle": -0.015407610172822482,
+        "scale_row": 0.9746457278576269,
+        "scale_column": 1.1,
+        "score": 0.9933099746704102,
+        "ranking_score": 0.9933099746704102,
+        "radius_px": 20.729260414737205,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 342.8417656649767,
+        "v": 289.61855960774005,
+        "angle": 1.0351118503009051,
+        "scale_row": 1.1,
+        "scale_column": 0.9999320717819236,
+        "score": 0.9901154637336731,
+        "ranking_score": 0.9901154637336731,
+        "radius_px": 20.996439978656525,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 312.58196772942904,
+        "v": 516.5931732014649,
+        "angle": -0.04620418432172024,
+        "scale_row": 1.0215972990672018,
+        "scale_column": 1.0190203440121728,
+        "score": 0.9892690181732178,
+        "ranking_score": 0.9892690181732178,
+        "radius_px": 20.426566319654142,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1337.1401078012382,
+        "v": 300.2149690585916,
+        "angle": 1.7692751132129887,
+        "scale_row": 0.9993668826753849,
+        "scale_column": 0.997958883080686,
+        "score": 0.9821667075157166,
+        "ranking_score": 0.9821667075157166,
+        "radius_px": 19.993225947461877,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1315.119951249988,
+        "v": 489.2708277155763,
+        "angle": 3.4460780024472912,
+        "scale_row": 0.9806721633627815,
+        "scale_column": 0.9974451953445665,
+        "score": 0.9764488339424133,
+        "ranking_score": 0.9764488339424133,
+        "radius_px": 19.800242919683736,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-02_20-02-30_119633_34\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.018,
+    "matches": [
+      {
+        "u": 816.0995941194204,
+        "v": 469.8874958286766,
+        "angle": 3.1590735309148923,
+        "scale_row": 0.9634916339790864,
+        "scale_column": 0.9926170952957392,
+        "score": 0.9948126077651978,
+        "ranking_score": 0.9948126077651978,
+        "radius_px": 19.578477775092296,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 832.4190795807262,
+        "v": 276.5575932762342,
+        "angle": 0.20998231164375136,
+        "scale_row": 0.9527749581911209,
+        "scale_column": 0.9768734808994909,
+        "score": 0.9940834641456604,
+        "ranking_score": 0.9940834641456604,
+        "radius_px": 19.314274533023095,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 339.6993311291047,
+        "v": 272.7047542535301,
+        "angle": 1.2808189543743582,
+        "scale_row": 0.9757639262361446,
+        "scale_column": 0.9594886316192036,
+        "score": 0.9939431548118591,
+        "ranking_score": 0.9939431548118591,
+        "radius_px": 19.371193039054976,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 329.5389541132203,
+        "v": 483.4147598452712,
+        "angle": 2.0587981919246325,
+        "scale_row": 0.9797605077993411,
+        "scale_column": 0.9752888710004612,
+        "score": 0.9844887256622314,
+        "ranking_score": 0.9844887256622314,
+        "radius_px": 19.569993092395126,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1290.598726227021,
+        "v": 460.5652110001019,
+        "angle": 0.3108146809210255,
+        "scale_row": 0.9,
+        "scale_column": 0.9883955557566136,
+        "score": 0.9843651652336121,
+        "ranking_score": 0.9843651652336121,
+        "radius_px": 18.882118543609607,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1305.807962156362,
+        "v": 282.24757920561007,
+        "angle": 4.442103354272232,
+        "scale_row": 0.9,
+        "scale_column": 0.987831190647286,
+        "score": 0.9803066849708557,
+        "ranking_score": 0.9803066849708557,
+        "radius_px": 18.876727012634305,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-02_20-04-23_142202_36\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.017,
+    "matches": [
+      {
+        "u": 816.0142864503134,
+        "v": 469.7343878873763,
+        "angle": 3.1442139637190025,
+        "scale_row": 0.9618289810650438,
+        "scale_column": 0.9928663276581818,
+        "score": 0.9959068894386292,
+        "ranking_score": 0.9959068894386292,
+        "radius_px": 19.56403331063817,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 832.822642254203,
+        "v": 276.8612764847728,
+        "angle": 1.66628650213751,
+        "scale_row": 0.9727892118562956,
+        "scale_column": 0.9710120358042712,
+        "score": 0.9943793416023254,
+        "ranking_score": 0.9943793416023254,
+        "radius_px": 19.457442356785467,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 339.58907148926227,
+        "v": 272.49650132017393,
+        "angle": 1.2590391465894128,
+        "scale_row": 0.9765027148424261,
+        "scale_column": 0.9632773731198133,
+        "score": 0.9932804107666016,
+        "ranking_score": 0.9932804107666016,
+        "radius_px": 19.41674737519901,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1292.1020660723343,
+        "v": 459.6185317520653,
+        "angle": 3.066624636858733,
+        "scale_row": 0.9,
+        "scale_column": 0.9802613976054918,
+        "score": 0.9879639744758606,
+        "ranking_score": 0.9879639744758606,
+        "radius_px": 18.80426133189911,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 329.38447669609013,
+        "v": 483.20252084769237,
+        "angle": 2.067380793964704,
+        "scale_row": 0.9838449533264609,
+        "scale_column": 0.9788411603003232,
+        "score": 0.9811103343963623,
+        "ranking_score": 0.9811103343963623,
+        "radius_px": 19.646424148622724,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1306.1440934423115,
+        "v": 282.13198800444945,
+        "angle": 3.8889205036173697,
+        "scale_row": 0.9,
+        "scale_column": 0.997135491950126,
+        "score": 0.9763152003288269,
+        "ranking_score": 0.9763152003288269,
+        "radius_px": 18.965417834179835,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-02_POS1_L1_120011\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.018,
+    "matches": [
+      {
+        "u": 733.5065965494218,
+        "v": 659.8328835211299,
+        "angle": 1.838360458804792,
+        "scale_row": 1.049935704318961,
+        "scale_column": 1.1,
+        "score": 0.9932886958122253,
+        "ranking_score": 0.9932886958122253,
+        "radius_px": 21.515020690016858,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 750.8859657987565,
+        "v": 443.89355873862485,
+        "angle": 5.140090233211072,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.992939829826355,
+        "ranking_score": 0.992939829826355,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 201.29027358389203,
+        "v": 445.50683471960565,
+        "angle": 3.7472711071687996,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9878429770469666,
+        "ranking_score": 0.9878429770469666,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1264.9284175880339,
+        "v": 641.6020036136256,
+        "angle": 2.662564328672673,
+        "scale_row": 1.001261740171874,
+        "scale_column": 1.1,
+        "score": 0.9816811084747314,
+        "ranking_score": 0.9816811084747314,
+        "radius_px": 21.010395440403816,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 195.17537689826688,
+        "v": 677.8989350729125,
+        "angle": 4.815232602070466,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9804809093475342,
+        "ranking_score": 0.9804809093475342,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1282.6424425623375,
+        "v": 443.9850295563961,
+        "angle": 5.812434373812775,
+        "scale_row": 1.0344591786348398,
+        "scale_column": 1.1,
+        "score": 0.9757312536239624,
+        "ranking_score": 0.9757312536239624,
+        "radius_px": 21.35586143986158,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-03_13-36-55_057025_86\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.017,
+    "matches": [
+      {
+        "u": 739.4498555282847,
+        "v": 650.1915046508295,
+        "angle": 4.159790390936962,
+        "scale_row": 1.0221185350688533,
+        "scale_column": 1.0341430771951412,
+        "score": 0.9933323264122009,
+        "ranking_score": 0.9933323264122009,
+        "radius_px": 20.58282680046965,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 219.64111591804627,
+        "v": 659.2291256667423,
+        "angle": 2.068827139725977,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9901372194290161,
+        "ranking_score": 0.9901372194290161,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 150.28111983634332,
+        "v": 487.7245613549278,
+        "angle": 3.5395032769282837,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9868486523628235,
+        "ranking_score": 0.9868486523628235,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1257.454554332916,
+        "v": 453.65161383325346,
+        "angle": 3.3191805067281597,
+        "scale_row": 1.0058661627016017,
+        "scale_column": 1.1,
+        "score": 0.9842501878738403,
+        "ranking_score": 0.9842501878738403,
+        "radius_px": 21.05864944370825,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1262.6265490837031,
+        "v": 642.0617104104035,
+        "angle": 4.738723084828533,
+        "scale_row": 1.0179878850927506,
+        "scale_column": 0.9985329453847669,
+        "score": 0.9800618290901184,
+        "ranking_score": 0.9800618290901184,
+        "radius_px": 20.18443406830769,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 691.1421473464421,
+        "v": 472.79572706523567,
+        "angle": 1.8861695050230878,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9749095439910889,
+        "ranking_score": 0.9749095439910889,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-03_13-38-23_184843_87\\image2d.png",
+    "shape": [
+      1080,
+      1440,
+      3
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.025,
+    "matches": [
+      {
+        "u": 739.4498555282847,
+        "v": 650.1915046508295,
+        "angle": 4.159790390936962,
+        "scale_row": 1.0221185350688533,
+        "scale_column": 1.0341430771951412,
+        "score": 0.9933323264122009,
+        "ranking_score": 0.9933323264122009,
+        "radius_px": 20.58282680046965,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 219.64111591804627,
+        "v": 659.2291256667423,
+        "angle": 2.068827139725977,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9901372194290161,
+        "ranking_score": 0.9901372194290161,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 150.28111983634332,
+        "v": 487.7245613549278,
+        "angle": 3.5395032769282837,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9868486523628235,
+        "ranking_score": 0.9868486523628235,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1257.454554332916,
+        "v": 453.65161383325346,
+        "angle": 3.3191805067281597,
+        "scale_row": 1.0058661627016017,
+        "scale_column": 1.1,
+        "score": 0.9842501878738403,
+        "ranking_score": 0.9842501878738403,
+        "radius_px": 21.05864944370825,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1262.6265490837031,
+        "v": 642.0617104104035,
+        "angle": 4.738723084828533,
+        "scale_row": 1.0179878850927506,
+        "scale_column": 0.9985329453847669,
+        "score": 0.9800618290901184,
+        "ranking_score": 0.9800618290901184,
+        "radius_px": 20.18443406830769,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 691.1421473464421,
+        "v": 472.79572706523567,
+        "angle": 1.8861695050230878,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9749095439910889,
+        "ranking_score": 0.9749095439910889,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-03_POS1_L1_011433\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.016,
+    "matches": [
+      {
+        "u": 739.2342182232064,
+        "v": 661.8397992965032,
+        "angle": 5.737170722116276,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.993742048740387,
+        "ranking_score": 0.993742048740387,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 177.4453282081524,
+        "v": 488.0021510923714,
+        "angle": 5.801842793475455,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.992235541343689,
+        "ranking_score": 0.992235541343689,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 205.3207671872321,
+        "v": 669.7432938089337,
+        "angle": 5.9538913116132175,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9907018542289734,
+        "ranking_score": 0.9907018542289734,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1301.72673820329,
+        "v": 458.1393851723514,
+        "angle": 2.0109522789158403,
+        "scale_row": 1.1,
+        "scale_column": 1.0430020855822997,
+        "score": 0.9731467962265015,
+        "ranking_score": 0.9731467962265015,
+        "radius_px": 21.443862021857022,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1277.3230609364366,
+        "v": 653.3711565638132,
+        "angle": 3.9035031733750123,
+        "scale_row": 1.0160717935797694,
+        "scale_column": 1.0064757944793896,
+        "score": 0.9642749428749084,
+        "ranking_score": 0.9642749428749084,
+        "radius_px": 20.24547348593601,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 726.0551516460545,
+        "v": 474.5639786007415,
+        "angle": 2.4561710193953386,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9071322083473206,
+        "ranking_score": 0.9071322083473206,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-03_POS1_L1_011559\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.018,
+    "matches": [
+      {
+        "u": 336.4303645708542,
+        "v": 483.82615385353336,
+        "angle": 1.2086632776820718,
+        "scale_row": 0.9597397204871444,
+        "scale_column": 0.9568201526383072,
+        "score": 0.9946950078010559,
+        "ranking_score": 0.9946950078010559,
+        "radius_px": 19.18474207029702,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 820.3001964963212,
+        "v": 479.5647342645398,
+        "angle": 2.9702740785269754,
+        "scale_row": 0.9567750605838993,
+        "scale_column": 0.9946909902117731,
+        "score": 0.9941423535346985,
+        "ranking_score": 0.9941423535346985,
+        "radius_px": 19.53048770699293,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 808.7797310061427,
+        "v": 307.4058090968973,
+        "angle": 0.20169240686356707,
+        "scale_row": 0.9734016630289855,
+        "scale_column": 0.9663268081297066,
+        "score": 0.9938624501228333,
+        "ranking_score": 0.9938624501228333,
+        "radius_px": 19.416552844737353,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 318.2375484471643,
+        "v": 315.0307157240689,
+        "angle": 3.2424387126827696,
+        "scale_row": 0.9770998582894422,
+        "scale_column": 0.9599961345505791,
+        "score": 0.9935574531555176,
+        "ranking_score": 0.9935574531555176,
+        "radius_px": 19.389575025914578,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1321.6663918571933,
+        "v": 299.0939927696726,
+        "angle": 3.5180329512439497,
+        "scale_row": 0.9,
+        "scale_column": 1.0137217959236888,
+        "score": 0.978821873664856,
+        "ranking_score": 0.978821873664856,
+        "radius_px": 19.122502220301598,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1301.8351604454822,
+        "v": 476.656131209791,
+        "angle": 3.9891838949571437,
+        "scale_row": 0.9,
+        "scale_column": 0.964012274755662,
+        "score": 0.9568221569061279,
+        "ranking_score": 0.9568221569061279,
+        "radius_px": 18.647757366350554,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-03_POS1_L1_011750\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.017,
+    "matches": [
+      {
+        "u": 179.10043475434156,
+        "v": 532.184552908936,
+        "angle": 3.947098978900828,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9927026033401489,
+        "ranking_score": 0.9927026033401489,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 741.7766115502606,
+        "v": 706.0372555414067,
+        "angle": 3.8037236735830207,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9924485683441162,
+        "ranking_score": 0.9924485683441162,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 206.71567351419162,
+        "v": 714.2462630007536,
+        "angle": 2.056589574630122,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9921715259552002,
+        "ranking_score": 0.9921715259552002,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 728.0862496361939,
+        "v": 518.6662253520391,
+        "angle": 2.99896854568618,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.974740743637085,
+        "ranking_score": 0.974740743637085,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1304.1117895970888,
+        "v": 501.06429858451634,
+        "angle": 4.625752262793434,
+        "scale_row": 1.1,
+        "scale_column": 1.0371249539045404,
+        "score": 0.9553319215774536,
+        "ranking_score": 0.9553319215774536,
+        "radius_px": 21.383360493907723,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1280.2752383014383,
+        "v": 697.0031162097703,
+        "angle": 2.662433900446981,
+        "scale_row": 0.9781558660656371,
+        "scale_column": 1.1,
+        "score": 0.9253848791122437,
+        "ranking_score": 0.9253848791122437,
+        "radius_px": 20.766554567852587,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  },
+  {
+    "image": "3d_SDK\\pic\\2026-12-03_POS1_L1_011801\\image2d.png",
+    "shape": [
+      1080,
+      1440
+    ],
+    "count": 6,
+    "exact_equal_to_halcon_read_image": true,
+    "seconds": 0.017,
+    "matches": [
+      {
+        "u": 741.5729885742397,
+        "v": 706.7648249714861,
+        "angle": 2.5708101538553843,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9926450848579407,
+        "ranking_score": 0.9926450848579407,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 178.89646693998068,
+        "v": 532.1350540790608,
+        "angle": 3.9666353977338793,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9924545288085938,
+        "ranking_score": 0.9924545288085938,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 207.1921730497936,
+        "v": 713.611417078938,
+        "angle": 3.424238835597928,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9888091683387756,
+        "ranking_score": 0.9888091683387756,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 727.6270099180321,
+        "v": 517.8781025670562,
+        "angle": 4.44540248454554,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9783222675323486,
+        "ranking_score": 0.9783222675323486,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1304.2404076271023,
+        "v": 501.1746992561334,
+        "angle": 3.4148040356904223,
+        "scale_row": 1.1,
+        "scale_column": 1.1,
+        "score": 0.9626939296722412,
+        "ranking_score": 0.9626939296722412,
+        "radius_px": 22.022000000000002,
+        "center_method": "halcon_30mm_aniso_v1"
+      },
+      {
+        "u": 1279.5811830619705,
+        "v": 696.7623685963753,
+        "angle": 4.749245157167168,
+        "scale_row": 1.0074602667670496,
+        "scale_column": 1.0161244547508588,
+        "score": 0.9374243021011353,
+        "ranking_score": 0.9374243021011353,
+        "radius_px": 20.25589739296031,
+        "center_method": "halcon_30mm_aniso_v1"
+      }
+    ]
+  }
+]

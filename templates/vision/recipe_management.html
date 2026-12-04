@@ -13,7 +13,7 @@
 <div class="rp-library"><div class="rp-library-title">视觉配方库</div><div class="rp-library-body"><p class="rp-note rp-library-note">每条配方可独立编辑、复制或删除；系统参数中的视觉数据保存路径为全局配置，修改后会同步到全部配方并在视觉记录中生效。</p><div class="rp-actions rp-toolbar"><input id="rp-search" type="search" placeholder="搜索配方名称" aria-label="搜索配方"></div>
 <p class="rp-note">读取料框码并查询料框类型后，自动选用对应的 2／3／4 层启用配方；每种层数请只保留一个启用配方。左右料架可以共用同一层数配方。</p><div id="rp-auto-selection"></div>
 <p id="rp-message" role="status"></p><div id="rp-list">正在读取配方…</div>
-</div></div><p class="rp-note rp-footnote">3D 触发1对应左料架和拍照姿态1，触发2对应右料架和拍照姿态2；两路均识别上下两排，并取下排铆钉计算。当前帧铆钉相机坐标通过手眼转换得到机器人基坐标系 XYZ（mm），无需模板，不计算前后偏差，暂不写 PLC。</p>
+</div></div><p class="rp-note rp-footnote">3D 触发1对应左料架和拍照姿态1，触发2对应右料架和拍照姿态2；全图识别铆钉；触发1取下排，触发2取上排计算。当前帧铆钉相机坐标通过手眼转换得到机器人基坐标系 XYZ（mm），无需模板，不计算前后偏差，暂不写 PLC。</p>
 <dialog id="rp-dialog" class="rp-dialog"><form id="rp-form"><h2 id="rp-title">配方参数</h2><h3>2D 泡棉倒伏检测</h3><div class="rp-fields"><label class="rp-field">算法选择<select name="foam_algorithm"><option value="rack_2_3">二/三层料架（原算法）</option><option value="rack_4">四层料架（半倾倒为正常）</option></select></label><label class="rp-field">泡棉颜色<select name="foam_color"><option value="gray">灰色</option><option value="white">白色</option></select></label><label class="rp-field">检测时间<select name="foam_duration_seconds"><option value="1">1 秒</option><option value="2">2 秒</option><option value="3">3 秒</option><option value="4">4 秒</option><option value="5" selected>5 秒</option><option value="6">6 秒</option><option value="7">7 秒</option><option value="8">8 秒</option><option value="9">9 秒</option><option value="10">10 秒</option></select></label></div><p class="rp-note">触发检测时按当前工作料框自动匹配配方的算法、泡棉颜色与检测时间拍摄视频并分析（1~10 秒可选，默认 5 秒）。</p><h3>基本信息与 3D 定位配置</h3><div class="rp-fields">
 <label class="rp-field">配方名称<input name="recipe_name" required maxlength="128"></label>
 <label class="rp-field">料架层数<select name="layer_count"><option value="4">四层</option><option value="3">三层</option><option value="2">两层</option></select></label><label class="rp-field">启用<select name="enabled"><option value="true">启用</option><option value="false">禁用</option></select></label>
@@ -24,5 +24,5 @@
 <label class="rp-field">日志保存路径<input name="log_dir" required maxlength="512" placeholder="{{ default_log_dir }}"></label>
 </div><p class="rp-note">全局生效：修改后立即同步应用到全部配方、3D/2D 视觉数据与日志保存位置（已开始的采集在原目录完成，新采集使用新路径）；支持相对路径（相对于程序数据目录{% if data_dir %}：{{ data_dir }}{% endif %}）或本机绝对路径（如 D:\vision_data\3d）。</p><p class="rp-note">保存层数及识别配置，并在手眼标定页面配置两路拍照姿态后即可检测；复制配方无需复制标准点，改变层数无需重新示教。</p><div class="rp-actions"><button type="submit" class="btn btn-primary" id="rp-save">保存</button><button type="button" class="btn btn-secondary" id="rp-cancel">取消</button></div></form></dialog>
 </section>
-<script src="{% static 'vision/js/rivet_recipes.js' %}?v=18" defer></script>
+<script src="{% static 'vision/js/rivet_recipes.js' %}?v=19" defer></script>
 {% endblock %}

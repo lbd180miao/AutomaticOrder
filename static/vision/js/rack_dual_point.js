@@ -6,9 +6,6 @@
   if (!panel) return;
   const canvas = $('dp-canvas'), ctx = canvas.getContext('2d');
   const depthCanvas = $('dp-depth-canvas'), depthCtx = depthCanvas.getContext('2d');
-  const targets = ['P1_rivet', 'P2_rivet', 'P3_rivet'];
-  const labels = ['1 号 · 上横杆铆钉', '2 号 · 下横杆铆钉', '3 号 · 下横杆铆钉'];
-  const targetLabel = index => index === 1 && $('dp-rack-layers').value === '4' ? '2 号 · 中横杆铆钉' : labels[index];
   const algorithm = () => 'rivet';
   const regionLabel = index => `铆钉 ${index + 1}`;
   const centerLabel = index => {
@@ -26,9 +23,7 @@
   let recipeReloadPending = false;
   const recipeId = () => String($('recipe-select')?.value || $('recipe-id')?.value || '');
   const single = () => false;
-  const twoLayer = () => $('dp-rack-layers').value === '2';
-  const pointNames = () => single() ? ['P1'] : twoLayer() ? ['P1'] : $('dp-rack-layers').value === '4' ? ['P1', 'P2', 'P3'] : ['P1', 'P2'];
-  const activeTargets = () => pointNames().map(name => name + "_rivet");
+  const pointNames = () => state.result?.points?.map(p => p.name) || Array.from({length: (state.config?.rack_layers || 3)-1}, (_, i) => `P${i+1}`);
   const status = text => { $('dp-status').textContent = text; };
   const currentFrame = () => window.rackLocatorOfflineBridge?.snapshot();
   // Frame snapshots also contain saved template points and old results. Those
@@ -55,40 +50,6 @@
   }
   function renderResults() {
     $('dp-template-results').hidden = single();
-    $('dp-single-results').hidden = false;
-    {
-      const rows = state.centerPreview?.rivets || state.result?.rivets || (state.result?.detections || []).filter(d => d.measurement && d.candidates?.length).map(d => ({
-        name: d.name, pixel: [d.candidates[0].u, d.candidates[0].v], score: d.candidates[0].score,
-        radius_px: d.candidates[0].radius_px, measurement: d.measurement
-      }));
-      const body = $('dp-single-rows');
-      body.replaceChildren();
-      $('dp-single-coordinate').textContent = rows.length ? '' : state.centerPreview?.errorMessage || state.result?.errorMessage || '请点击开始计算，自动识别铆钉。';
-      $('dp-single-coordinate').hidden = !!rows.length;
-      rows.forEach(({name, pixel, score, radius_px, measurement: m}, index) => {
-        const reason = m.quality_reasons?.join('，') || m.status;
-        const coords = m.xyz_mm || m.candidate_xyz_mm;
-        const estimated = !m.xyz_mm && !!coords;
-        const row = document.createElement('tr');
-        [single() ? index + 1 : name, fmt(score, 1), fmt(radius_px, 1), (m.valid_count ?? '—') + '/' + (m.sample_count ?? '—'),
-          fmt(pixel[0], 2), fmt(pixel[1], 2), ...[0, 1, 2].map(i => fmt(coords?.[i]))]
-          .forEach(value => cell(row, value));
-        const statusCell = cell(row, m.xyz_mm
-          ? (m.status === 'DIRECT_LOOKUP' ? '二维直取坐标'
-            : m.status === 'ESTIMATED' ? '邻域估算坐标'
-            : m.status === 'SPARSE_ESTIMATE' ? '扩大范围估算' : '坐标可用')
-          : estimated ? '估算值 · 仅供参考' : '无法估算');
-        statusCell.className = 'dp-coordinate-status';
-        if (!coords || (!estimated && m.quality_reasons?.length)) {
-          const detail = document.createElement('small');
-          detail.textContent = reason;
-          statusCell.appendChild(detail);
-        }
-        if (estimated) row.className = 'dp-estimated-row';
-        body.appendChild(row);
-      });
-      if (single()) return;
-    }
     window.rackResultTables.render(panel, state.evaluation, state.reference?.measurement, pointNames());
   }
   function checkFrame() {
@@ -117,11 +78,10 @@
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
     $('dp-empty').querySelector('small').textContent = '自动识别铆钉并输出本次机器人 XYZ，无需模板';
     $('dp-debug-rack-slot').disabled = state.busy || state.capturing || state.dirty;
-    $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = '按料架层数自动识别上下两排：4层每排3个，3层每排2个，2层每排1个。料架1／3D触发1和料架2／3D触发2均取下排；所选排从左到右对应 P1 起的编号。';
+    $('dp-mode-help').textContent = '全图识别并显示所有达到 HALCON 阈值的铆钉，不限制层数或排数。3D 触发1／左侧料架取下排，3D 触发2／右侧料架取上排；所选排从左到右：两层配方取前1个、三层取前2个、四层取前3个，编号 P1、P2…。';
     $('dp-save-recipe').disabled = state.busy || state.capturing;
     $('dp-save-recipe').textContent = saveFeedback === '正在保存…' ? '正在保存…' : '保存配方';
-    $('dp-draft-status').textContent = saveFeedback || (state.dirty ? '配方修改未保存' : state.config ? `料架${state.config.rack_slot} · 取${state.config.selected_row === 'top' ? '上' : '下'}排铆钉` : '请先载入图像');
+    $('dp-draft-status').textContent = saveFeedback || (state.dirty ? '配方修改未保存' : state.config ? `料架${state.config.rack_slot} · 全图识别 · ${state.config.selected_row === 'top' ? '取上排' : '取下排'}` : '请先载入图像');
     $('dp-evaluate').disabled = state.busy || state.capturing;
 
   }
@@ -174,29 +134,23 @@
     if (!state.image) return;
     ctx.drawImage(state.image, 0, 0);
     const unit = canvas.width / (canvas.getBoundingClientRect().width || canvas.width);
-    const rows = state.result?.two_d_detection?.rows || {};
-    [['top', 'A', '#facc15'], ['bottom', 'B', '#4ade80']].forEach(([row, prefix, color]) => {
-      const points = rows[row] || [];
-      if (!points.length) return;
-      if (points.length > 1) {
-        ctx.strokeStyle = color; ctx.lineWidth = unit;
-        ctx.beginPath(); ctx.moveTo(points[0].u, points[0].v);
-        ctx.lineTo(points[points.length - 1].u, points[points.length - 1].v); ctx.stroke();
-      }
-      points.forEach((p, index) => {
-        ctx.strokeStyle = color; ctx.lineWidth = 2*unit;
-        ctx.beginPath(); ctx.arc(p.u, p.v, p.radius_px + 3*unit, 0, Math.PI*2); ctx.stroke();
-        ctx.strokeStyle = '#ff3030'; ctx.beginPath();
-        ctx.moveTo(p.u-6*unit,p.v); ctx.lineTo(p.u+6*unit,p.v);
-        ctx.moveTo(p.u,p.v-6*unit); ctx.lineTo(p.u,p.v+6*unit); ctx.stroke();
-        const selected = state.result.selected_row === row;
-        const label = `${prefix}${index+1}${selected ? ' / P'+(index+1) : ''} (${p.u.toFixed(1)}, ${p.v.toFixed(1)})`;
-        ctx.font = `${12*unit}px sans-serif`;
-        const x = Math.max(4*unit, Math.min(p.u-60*unit, canvas.width-ctx.measureText(label).width-4*unit));
-        const y = Math.max(16*unit, p.v-p.radius_px-10*unit);
-        ctx.lineWidth = 3*unit; ctx.strokeStyle = '#000'; ctx.strokeText(label,x,y);
-        ctx.fillStyle = color; ctx.fillText(label,x,y);
-      });
+    const detection = state.result?.two_d_detection;
+    const matches = detection?.matches || Object.values(detection?.rows || {}).flat();
+    matches.forEach((p, index) => {
+      if (p.row_accepted === false) return;
+      const output = state.result?.points?.find(point => point.pixel && Math.hypot(point.pixel[0]-p.u, point.pixel[1]-p.v) < .01);
+      const color = output ? '#facc15' : '#4ade80';
+      ctx.strokeStyle = color; ctx.lineWidth = 2*unit;
+      ctx.beginPath(); ctx.arc(p.u, p.v, p.radius_px + 3*unit, 0, Math.PI*2); ctx.stroke();
+      ctx.strokeStyle = '#ff3030'; ctx.beginPath();
+      ctx.moveTo(p.u-6*unit,p.v); ctx.lineTo(p.u+6*unit,p.v);
+      ctx.moveTo(p.u,p.v-6*unit); ctx.lineTo(p.u,p.v+6*unit); ctx.stroke();
+      const label = `${p.name || 'R'+(index+1)}${output ? ' / '+output.name : ''} (${p.u.toFixed(1)}, ${p.v.toFixed(1)})`;
+      ctx.font = `${12*unit}px sans-serif`;
+      const x = Math.max(4*unit, Math.min(p.u-60*unit, canvas.width-ctx.measureText(label).width-4*unit));
+      const y = Math.max(16*unit, p.v-p.radius_px-10*unit);
+      ctx.lineWidth = 3*unit; ctx.strokeStyle = '#000'; ctx.strokeText(label,x,y);
+      ctx.fillStyle = color; ctx.fillText(label,x,y);
     });
   }
 
@@ -243,7 +197,6 @@
     state.dirty = false; state.redraw = false;
     state.image = img; state.config = data.config; savedConfig = clone(data.config);
     state.config.rack_layers = data.config.rack_layers;
-    $('dp-rack-layers').value = String(state.config.rack_layers);
     state.centerPreview = null;
     state.selected = 0; state.result = null; state.evaluation = null; state.teachToken = null; state.reference = data.reference;
     state.prepared = {image_token: data.image_token, cloud_token: data.cloud_token, recipe_id: selectedRecipe, frame: snapshot.pointcloud_token};
@@ -293,9 +246,10 @@
     state.centerPreview = null;
     state.result = data.result; state.evaluation = data; state.teachToken = data.teach_token; state.reference = data.reference;
     draw();
-    status(data.is_success
+    const count = data.result?.two_d_detection?.matches?.length || 0;
+    status(`全图识别 ${count} 个铆钉。` + (data.is_success
       ? (data.fallback_used ? `铆钉识别 NG，已使用料架${data.fallback_source.rack_slot}备用 Z 计算偏差：${data.z_compensations.join('，')}；未写入 PLC。` : '本次铆钉机器人 XYZ 已计算并保存；未写入 PLC。')
-      : '计算未通过：' + (data.error_message || data.result?.errorMessage || '请查看检测详情'));
+      : '计算未通过：' + (data.error_message || data.result?.errorMessage || '请查看检测详情')));
   }));
   function invalidateFrame() {
     state.centerPreview = null;
@@ -313,19 +267,7 @@
     recipeReloadPending = !!currentFrame()?.pointcloud_token;
     status('调试料架已切换，请确认当前图像来自该料架，再开始计算。');
   });
-  $('dp-rack-layers').addEventListener('change', () => {
-    state.selected = 0; state.redraw = false;
-    if (state.config) {
-      state.config.rack_layers = (twoLayer() ? 2 : Number($('dp-rack-layers').value));
-      // Preserve legacy two-layer layout metadata until the user changes layers.
-      if (!twoLayer()) delete state.config.rack_layout;
-      state.config.rois = state.config.rois.filter(r => activeTargets().includes(r.target));
-      edited();
-      status('料架层数已修改，请保存配方后重新计算。');
-    } else { refresh(); renderResults(); }
-  });
   $('recipe-select')?.addEventListener('change', () => {
-    $('dp-rack-layers').value = '3';
     invalidateFrame();
     // The source frame is independent of the recipe. Reload its canvas with
     // the newly selected recipe's automatic selection/reference instead of discarding the view.

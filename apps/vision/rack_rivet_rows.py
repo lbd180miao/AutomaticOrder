@@ -5,6 +5,8 @@ import math
 import cv2
 import numpy as np
 
+from .algorithms.halcon_rivet import detect_image as detect_halcon
+
 MODE = 'two_rows_v1'
 
 def recipe_config(recipe, config=None, *, rack_slot=None, image_size=None):
@@ -20,13 +22,43 @@ def recipe_config(recipe, config=None, *, rack_slot=None, image_size=None):
             defaults.active_rack_slot if defaults and defaults.active_rack_slot in (1, 2) else 1)
     slot = validate_slot(rack_slot)
     result.update(algorithm='rivet', selection_mode=MODE, rack_slot=slot,
-                  selected_row='bottom', rois=[],
+                  selected_row='bottom' if slot == 1 else 'top', rois=[],
                   rack_layers=result.get('rack_layers', recipe.layer_count))
     if image_size is not None:
         result['imageSize'] = list(image_size)
     return result
 
 def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
+    # Recognition is independent of the PLC's fixed row/point assignment.
+    options = dict(options or {}, halcon_num_matches=0)
+    hits = detect_halcon(gray, options=options)
+    matches = [dict(hit, name=f'R{index}') for index, hit in enumerate(
+        sorted(hits, key=lambda p: (p['v'], p['u'])), 1)]
+    try:
+        if isinstance(rack_layers, bool) or rack_layers not in (2, 3, 4):
+            raise ValueError('料架层数必须为 2、3 或 4')
+        # Establish full rows before taking the recipe's leftmost prefix.
+        # Otherwise a two-point recipe can select the two highest-score matches
+        # rather than the first two physical rivets on a four-layer rack image.
+        for detected_layers in range(4, rack_layers - 1, -1):
+            result = _select_rows(gray, hits, detected_layers, options, selected_row)
+            if result['success'] or (detected_layers == 4 and len(hits) >= 6):
+                # Never bypass a failed three-point line check by reducing a
+                # four-layer image to two-point pairs (always collinear).
+                break
+        result['detected_rows'] = result['rows']
+        result['rows'] = {row: sorted(points, key=lambda p: p['u'])[:rack_layers-1]
+                          for row, points in result['rows'].items()}
+    except ValueError as exc:
+        result = dict(success=False, rows={}, counts={'circle_candidates': len(hits)}, error=str(exc))
+    accepted = {(p['u'], p['v']) for points in result.get('detected_rows', {}).values() for p in points}
+    for match in matches:
+        match['row_accepted'] = (match['u'], match['v']) in accepted
+    result.update(matches=matches, matched_count=len(matches), detection_success=bool(matches))
+    return result
+
+
+def _select_rows(gray, hits, rack_layers=4, options=None, selected_row='top'):
     from .rivet_settings import DEFAULTS
     options = dict(DEFAULTS, **(options or {}))
     if selected_row not in ('top', 'bottom'):
@@ -35,32 +67,9 @@ def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
         raise ValueError('料架层数必须为 2、3 或 4')
     row_size = rack_layers - 1
     height, width = gray.shape
-    sx, sy = width / 1440., height / 1080.
-    scale = min(sx, sy)
-    equalized = cv2.createCLAHE(2, (8, 8)).apply(gray)
-    circles = cv2.HoughCircles(cv2.GaussianBlur(equalized, (5, 5), 1), cv2.HOUGH_GRADIENT,
-                              1, max(1, options['min_distance']*scale) if options['distance_enabled'] else 1,
-                              param1=options['edge_threshold'] if options['custom_hough'] else 70,
-                              param2=options['circle_threshold'] if options['custom_hough'] else 18,
-                              minRadius=max(1, round(options['min_radius']*scale)) if options['radius_enabled'] else 1,
-                              maxRadius=max(2, round(options['max_radius']*scale)) if options['radius_enabled'] else 0)
-    hits = []
-    source = gray.astype(np.float32)
-    angles = np.arange(64)*2*np.pi/64
-    for x, y, radius in circles[0] if circles is not None else []:
-        def sample(r):
-            return cv2.remap(source, (x+r*np.cos(angles)).astype(np.float32)[None, :],
-                             (y+r*np.sin(angles)).astype(np.float32)[None, :], cv2.INTER_LINEAR)[0]
-        inside = np.maximum.reduce([sample(radius*k) for k in (.65, .8, .95)])
-        delta = inside-sample(radius*1.3)
-        support, contrast = float(np.mean(delta > options['brightness_delta'])), float(np.median(delta))
-        score = (support+max(0, min(contrast, options['brightness_cap']))/options['brightness_cap']
-                 if options['brightness_enabled'] else 1.)
-        hits.append(dict(u=float(x), v=float(y), radius_px=float(radius),
-                         score=score*50, ranking_score=score, center_method='two_row_circle',
-                         angular_support=support))
-    # Geometry ranks candidates; absolute position, slope and spacing never
-    # reject a detected circle. Bound the search cost on noisy full frames.
+    line_tolerance = float(options.get('row_line_tolerance_px', 10.)) * min(width/1440., height/1080.)
+    if not np.isfinite(line_tolerance) or line_tolerance <= 0:
+        raise ValueError('铆钉排直线容差必须为正数')
     candidates = sorted(hits, key=lambda p: p['ranking_score'], reverse=True)
     if options['candidate_limit_enabled']:
         candidates = candidates[:options['candidate_limit']]
@@ -75,6 +84,8 @@ def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
             dx, dy = right['u']-left['u'], right['v']-left['v']
             length = max(float(np.hypot(dx, dy)), 1e-6)
             error = abs(dx*(middle['v']-left['v'])-dy*(middle['u']-left['u']))/length
+            if error > line_tolerance:
+                continue
             spacing_error = abs(np.hypot(middle['u']-left['u'], middle['v']-left['v'])
                                 - np.hypot(right['u']-middle['u'], right['v']-middle['v']))/length
         radius = max(float(np.mean([p['radius_px'] for p in points])), 1.)
@@ -117,7 +128,7 @@ def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
     counts = dict(circle_candidates=len(hits), row_pairs=len(pairs))
     if not pairs:
         return dict(success=False, rows={}, counts=counts,
-                    error=f'未找到可组成上下两排各 {row_size} 个的 {2*row_size} 个独立铆钉候选')
+                    error=f'未找到可组成上下两排各 {row_size} 个的独立铆钉；每排需近似共线（直线容差 {line_tolerance:.1f} px）')
     pairs.sort(key=lambda p:p[0], reverse=True)
     best = pairs[0]
     if options['min_score_enabled'] and best[0]/(2*row_size) < options['min_score']:
@@ -127,6 +138,16 @@ def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
 
 def annotate(image, detection):
     output = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if image.ndim == 2 else image.copy()
+    if 'matches' in (detection or {}):
+        for point in detection['matches']:
+            if point.get('row_accepted') is False:
+                continue
+            x, y = round(point['u']), round(point['v'])
+            cv2.circle(output, (x, y), round(point['radius_px'])+4, (0,255,70), 2, cv2.LINE_AA)
+            cv2.drawMarker(output, (x,y), (0,0,255), cv2.MARKER_CROSS, 12, 1)
+            cv2.putText(output, point['name'], (max(0,x-20), max(20,y-25)),
+                        cv2.FONT_HERSHEY_SIMPLEX, .55, (0,255,70), 1, cv2.LINE_AA)
+        return output
     for row, prefix, color in [('top', 'A', (0,220,255)), ('bottom', 'B', (0,255,70))]:
         points = (detection or {}).get('rows', {}).get(row, [])
         if not points:

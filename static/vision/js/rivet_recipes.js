@@ -32,7 +32,7 @@
     const resolvedVideo=recipe.resolved_video_2d_dir&&recipe.resolved_video_2d_dir!==videoDir?` <span class="rp-note">（实际目录：${esc(recipe.resolved_video_2d_dir)}）</span>`:'';
     return `<h3>系统参数（全局生效）</h3><dl class="rp-sys-params"><div><dt>3D 历史记录路径</dt><dd><code>${esc(historyDir)}</code>${resolvedHistory}</dd></div><div><dt>2D 视频保存路径</dt><dd><code>${esc(videoDir)}</code>${resolvedVideo}</dd></div><div><dt>日志保存路径</dt><dd><code>${esc(recipe.log_dir||globalLog)}</code></dd></div></dl><h3>2D 泡棉倒伏检测</h3><p>算法：${recipe.foam_algorithm==='rack_4'?'四层料架（半倾倒正常）':'二/三层料架'} · 泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 检测时间：${duration} 秒 · 触发录像检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'坐标计算配置就绪':esc((summary.issues||['请配置手眼标定与拍照位姿']).join('；'))}</p>
       <p>输出：本次机器人基坐标系 X / Y / Z，单位 mm；无需标准模板，不计算偏差，暂不写 PLC。</p>
-      <p>左右料架共用 · 两路均取下排 · 铆钉 ${esc((summary.point_names||[]).join(' / '))}</p>
+      <p>左右料架共用 · 左侧触发1取下排 · 右侧触发2取上排 · 铆钉 ${esc((summary.point_names||[]).join(' / '))}</p>
       <p class="rp-note">按触发编号使用手眼页面的有效标定及对应拍照姿态（触发1用姿态1，触发2用姿态2）；实际拍照位置须与该位姿一致。</p>`;
   }
   function render(){

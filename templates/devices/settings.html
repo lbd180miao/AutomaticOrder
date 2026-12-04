@@ -33,23 +33,24 @@
 <section class="mapping-library" aria-labelledby="rivet-2d-title">
   <details class="rivet-settings"{% if rivet_form.is_bound %} open{% endif %}>
   <summary class="mapping-heading">
-    <div><h2 id="rivet-2d-title">料架二维识别阈值设置</h2><p>配置料架铆钉识别参数，保存后用于下一次识别，无需重启。</p></div>
+    <div><h2 id="rivet-2d-title">料架二维识别与排列设置</h2><p>配置 HALCON 模板匹配参数，保存后下一次识别生效，无需重启。</p></div>
     <span class="detail-label">查看详情<img src="{% static 'devices/icons/chevron-right.svg' %}" alt=""></span>
   </summary>
   <div class="rivet-settings-content">
-  <p>全局生效，保存后用于下一次识别，无需重启。像素参数以 1440×1080 为基准，随图像缩放。4 / 3 / 2 层每排分别识别 3 / 2 / 1 个铆钉。</p>
+  <p>匹配分数范围为 0–1，默认最低分数 0.8。原图不缩放、不增强。当前模型支持行列缩放 0.9–1.1、4 层金字塔。全图返回所有达到匹配阈值的铆钉，不限制匹配数量；机器人／PLC 取点仍使用配方规则。</p>
   <form method="post" action="{% url 'devices:settings' %}#rivet-2d-title">
     {% csrf_token %}<input type="hidden" name="section" value="rivet_2d">
     {{ rivet_form.non_field_errors }}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">
     {% for field in rivet_form %}
+      {% if field.name == 'row_line_tolerance_px' %}<h3 style="grid-column:1/-1">铆钉排直线防呆</h3>{% endif %}
+      {% if field.name == 'halcon_min_score' %}<h3 style="grid-column:1/-1">HALCON 模板匹配参数</h3>{% endif %}
       <div>{{ field.label_tag }}<div style="margin-top:6px">{{ field }}</div>
         {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
         {{ field.errors }}
       </div>
     {% endfor %}
     </div>
-    <p>关闭候选截断会增加计算量；超过计算预算会明确报错，不会偷偷截断。关闭双排要求或评分项可能增加背景圆被选中的机会。</p>
     <button type="submit">保存二维识别设置</button>
     {% if rivet_saved %}<p role="status">已保存，下一次识别使用新参数。</p>{% endif %}
   </form>

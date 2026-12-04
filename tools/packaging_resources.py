@@ -33,6 +33,8 @@ FOAM_TEMPLATE_PATHS = frozenset(
      for number in (1, 2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20)]
 )
 
+HALCON_ASSET = 'apps/vision/algorithms/halcon_rivet/assets/30mm圆垫片识别.shm'
+
 RIVET_ASSET = 'apps/vision/algorithms/rivet_vendor/assets/head_patterns.npz'
 
 
@@ -75,6 +77,10 @@ def copy_resources(destination):
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / RIVET_ASSET, target)
     manifest = [{'path': RIVET_ASSET, 'bytes': target.stat().st_size, 'kind': 'rivet_standard_template'}]
+    target = destination / HALCON_ASSET
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / HALCON_ASSET, target)
+    manifest.append({'path': HALCON_ASSET, 'bytes': target.stat().st_size, 'kind': 'halcon_shape_model'})
     for relative in sorted(UI_ASSET_PATHS):
         target = destination / relative
         source = ROOT / 'static' / 'devices/icons' / target.name

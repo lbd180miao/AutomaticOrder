@@ -3,7 +3,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
-from packaging_resources import is_visual_data, UI_ASSET_PATHS, RIVET_ASSET, FOAM_TEMPLATE_PATHS
+from packaging_resources import is_visual_data, UI_ASSET_PATHS, RIVET_ASSET, HALCON_ASSET, FOAM_TEMPLATE_PATHS
 
 root = Path(__file__).resolve().parents[1]
 release = Path(sys.argv[1]).resolve()
@@ -24,7 +24,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
         assert not (folder / 'plc_db_mapping.json').exists(), 'Unexpected PLC mapping'
     manifest = json.loads((folder / 'resource-manifest.json').read_text(encoding='utf-8'))
     allowed = {entry['path'] for entry in manifest['files']}
-    expected_assets = set(UI_ASSET_PATHS) | {RIVET_ASSET} | {
+    expected_assets = set(UI_ASSET_PATHS) | {RIVET_ASSET, HALCON_ASSET} | {
         'media/' + name for name in FOAM_TEMPLATE_PATHS}
     assert allowed == expected_assets, 'Resource manifest differs from current runtime allowlist'
     assert not (folder / 'media/standard_masks').exists(), 'Retired foam assets must not ship'

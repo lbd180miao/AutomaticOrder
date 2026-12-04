@@ -8,6 +8,7 @@ bundle_visual_data = True
 datas = [('templates', 'templates'), ('static', 'static'), ('staticfiles', 'staticfiles'), ('db.sqlite3', '.'), ('Env.json', '.')]
 # Never bundle SDK capture samples or point clouds. Only camera parameter files.
 datas += [('apps/vision/algorithms/rivet_vendor/assets/head_patterns.npz', 'apps/vision/algorithms/rivet_vendor/assets')]
+datas += [('apps/vision/algorithms/halcon_rivet/assets/30mm圆垫片识别.shm', 'apps/vision/algorithms/halcon_rivet/assets')]
 datas += [(str(p), '2d_SDK') for p in Path('2d_SDK').glob('*.mfs')]
 datas += [(str(Path('mes_gateway_project') / name), 'mes_gateway_project')
           for name in ('web.html', 'app.css')]
@@ -15,6 +16,9 @@ binaries = []
 hiddenimports = ['waitress', 'chg_hik', 'LW_DM_Api', 'LW_DM_Type', 'camera_network']
 hiddenimports += collect_submodules('AutomaticOrder')
 hiddenimports += collect_submodules('apps')
+# HALCON 19.11 uses the installed .NET interface through pythonnet.
+hiddenimports += ['clr', 'pythonnet']
+hiddenimports += collect_submodules('clr_loader')
 hiddenimports += collect_submodules('rvc_service')
 hiddenimports += collect_submodules('mes_gateway_project')
 hiddenimports += collect_submodules('whitenoise')

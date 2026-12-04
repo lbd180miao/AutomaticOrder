@@ -8,13 +8,7 @@
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
     <label for="dp-debug-rack-slot">本次调试料架：</label>
     <select id="dp-debug-rack-slot"><option value="1">左料架 · 姿态1</option><option value="2">右料架 · 姿态2</option></select>
-    <span>仅用于本次调试，不保存到配方；均取下排铆钉。</span>
-    <label for="dp-rack-layers">识别模式：</label>
-    <select id="dp-rack-layers" aria-label="识别模式">
-      <option value="4">四层料架 · 所选排左中右三个铆钉</option>
-      <option value="3">三层料架 · 所选排前两个铆钉</option>
-      <option value="2">两层料架 · 所选排第一个铆钉</option>
-    </select>
+    <span>全图识别所有铆钉；坐标取点：左侧下排、右侧上排。</span>
     <button type="button" id="dp-save-recipe" class="btn btn-success" disabled>保存配方</button>
     <span id="dp-draft-status" role="status"></span>
   </div>
@@ -25,29 +19,18 @@
     选择配方并采集点云后，点击「开始计算」。
   </div>
 
-      <section id="dp-single-results" class="dp-results dp-single-summary" hidden>
-        <h3>铆钉检测结果 · 相机坐标</h3>
-        <div class="dp-single-table-scroll" role="region" aria-label="铆钉坐标表，可横向滚动" tabindex="0">
-          <table class="dp-single-table" aria-label="铆钉中心坐标">
-            <thead><tr><th scope="col">编号</th><th scope="col">二维外观分/100</th><th scope="col">半径 (px)</th><th scope="col">有效点/采样点</th><th scope="col">u (px)</th><th scope="col">v (px)</th><th scope="col">X (mm)</th><th scope="col">Y (mm)</th><th scope="col">Z (mm)</th><th scope="col">三维坐标状态</th></tr></thead>
-            <tbody id="dp-single-rows" aria-live="polite"></tbody>
-          </table>
-        </div>
-        <p id="dp-single-coordinate" aria-live="polite"></p>
-      </section>
-
   <!-- 主体：图像 + 结果 -->
   <div class="dp-layout">
 
     <!-- 图像列 -->
     <div class="dp-image-column">
       <div class="dp-image-hint">
-        黄色 A：上排 · 绿色 B：下排 · 每排铆钉数＝料架层数−1，从左到右编号 · 红十字：圆心 · 坐标为原图像素
+        绿色 R：通过分排的铆钉 · 黄色 P：配方选中的坐标输出点 · 红十字：中心 · 坐标为原图像素
       </div>
       <div class="dp-image-scroll">
         <div id="dp-empty">
           先采集点云，再点击「开始计算」
-          <small>自动识别上下两排铆钉，直接计算本次机器人坐标</small>
+          <small>全图显示所有匹配铆钉，配方取点用于机器人坐标</small>
         </div>
         <canvas id="dp-canvas" hidden style="display:none;width:100%;max-width:none;touch-action:none;cursor:default;"></canvas>
       </div>
@@ -126,17 +109,6 @@
     vertical-align: top;
   }
   .dp-results th { color: #475569; background: #f1f5f9; }
-  .dp-single-summary { margin-bottom: 16px; }
-  .dp-single-summary[hidden] { display: none; }
-  .dp-single-summary h3 { margin-bottom: 12px; }
-  .dp-single-table tbody tr:not(.dp-estimated-row) { background: #eff6ff; }
-  .dp-single-table tbody td { padding-top: 14px; padding-bottom: 14px; }
-  .dp-single-table-scroll { max-width: 100%; overflow-x: auto; }
-  .dp-results .dp-single-table { font-size: 14px; font-variant-numeric: tabular-nums; }
-  .dp-single-table th, .dp-single-table td { text-align: center; white-space: nowrap; border-right: 1px solid #e2e8f0; }
-  .dp-results .dp-single-table th { background: #fff; }
-  .dp-single-table th:last-child, .dp-single-table td:last-child { border-right: 0; }
-  .dp-single-table .dp-coordinate-status { min-width: 170px; white-space: normal; }
   .dp-coordinate-status small { display: block; margin-top: 4px; color: #64748b; }
   .dp-estimated-row { background: #fffbeb; }
   .dp-camera-table-scroll { overflow-x: auto; }
