@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}AutomaticBoxing{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261115-settings">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261204-full-width">
   {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -13,10 +13,12 @@
     <div class="brand">AutomaticBoxing</div>
     <nav class="main-nav" aria-label="主导航">
       {% with path=request.path %}
-      <a href="{% url 'devices:status' %}" class="{% if '/devices/' in path or '/workflow/' in path or path == '/' %}active{% endif %}">检测</a>
+      <a href="{% url 'devices:status' %}" class="{% if request.resolver_match.view_name != 'devices:robot_trajectory_recipe' and request.resolver_match.view_name != 'devices:log_records' %}{% if '/devices/' in path or '/workflow/' in path or path == '/' %}active{% endif %}{% endif %}">检测</a>
       <a href="{% url 'vision:task_list' %}" class="{% if '/vision/' in path and request.resolver_match.view_name != 'vision:task_history' %}active{% endif %}">视觉</a>
       <a href="{% url 'mes:record_list' %}" class="{% if '/mes/' in path %}active{% endif %}">MES</a>
       <a href="{% url 'vision:task_history' %}" class="{% if request.resolver_match.view_name == 'vision:task_history' %}active{% endif %}">视觉历史记录</a>
+      <a href="{% url 'devices:log_records' %}" class="{% if request.resolver_match.view_name == 'devices:log_records' %}active{% endif %}">日志记录</a>
+      <a href="{% url 'devices:robot_trajectory_recipe' %}" class="{% if request.resolver_match.view_name == 'devices:robot_trajectory_recipe' %}active{% endif %}">机器人轨迹配方</a>
       {% endwith %}
     </nav>
     <div class="topbar-status" aria-label="系统状态">

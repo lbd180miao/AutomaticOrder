@@ -9,19 +9,34 @@
     </ul>
     <dl class="inspection-plc-values">
       <div><dt>产品条码</dt><dd data-point="product_barcode">—</dd></div>
-      <div><dt>料框码 1</dt><dd data-point="rack_barcode">—</dd></div>
-      <div><dt>料框码 2</dt><dd data-point="rack_barcode_2">—</dd></div>
-      <div><dt>料箱 1 工作中</dt><dd data-point="rack_working">—</dd></div>
-      <div><dt>料箱 2 工作中</dt><dd data-point="rack_working_2">—</dd></div>
+{% if not show_process %}      <div><dt>料框码 1</dt><dd data-point="rack_barcode">—</dd></div>{% endif %}
+{% if not show_process %}      <div><dt>料框码 2</dt><dd data-point="rack_barcode_2">—</dd></div>{% endif %}
+{% if not show_process %}      <div><dt>料箱 1 工作中</dt><dd data-point="rack_working">—</dd></div>{% endif %}
+{% if not show_process %}      <div><dt>料箱 2 工作中</dt><dd data-point="rack_working_2">—</dd></div>{% endif %}
     </dl>
-    <details class="inspection-signal-details" open><summary>PLC 信号详情</summary><dl class="inspection-plc-values">
+    <dl class="inspection-plc-values">
       <div class="plc-heartbeat-row" data-heartbeat-row title="上位机发送给 PLC 的心跳信号（{{ plc_point_meta.heartbeat.address|default:'DB2.DBX70.0' }} · Bool）；每 0.5 秒自动翻转写入"><dt>发往 PLC 心跳<span class="plc-point-addr" data-heartbeat-address>（{{ plc_point_meta.heartbeat.offset_text|default:'70.0' }}）</span></dt><dd data-heartbeat>—</dd></div>
       <div class="plc-heartbeat-resume-row" data-heartbeat-resume-row hidden><dt>手动调试心跳恢复</dt><dd><button type="button" class="plc-heartbeat-resume-btn" data-heartbeat-resume data-url="{% url 'devices:api_manual_debug' %}">恢复 PLC 心跳</button></dd></div>
       <div title="{{ plc_point_meta.scan_complete.address|default:'DB2.DBX164.0' }} · Bool；False → True 时读取本次产品条码"><dt>扫码完成（{{ plc_point_meta.scan_complete.offset_text|default:'164.0' }}）</dt><dd data-point="scan_complete">—</dd></div>
-      <div title="{{ plc_point_meta.position_trigger.address|default:'DB2.DBX210.3' }} · Bool；读到 True 触发料架 1 进行 3D 拍照并回写 Z_1[0..4]"><dt>3D定位触发1（{{ plc_point_meta.position_trigger.offset_text|default:'210.3' }}）</dt><dd data-point="position_trigger">—</dd></div>
-      <div title="{{ plc_point_meta.position_trigger_2.address|default:'DB2.DBX211.1' }} · Bool；读到 True 触发料架 2 进行 3D 拍照并回写 Z_2[0..4]"><dt>3D定位触发2（{{ plc_point_meta.position_trigger_2.offset_text|default:'211.1' }}）</dt><dd data-point="position_trigger_2">—</dd></div>
-      <div title="{{ plc_point_meta.boxing_trigger.address|default:'DB2.DBX210.5' }} · Bool；上升沿触发料框 1 MES 封箱上传"><dt>MES封箱上传触发1（{{ plc_point_meta.boxing_trigger.offset_text|default:'210.5' }}）</dt><dd data-point="boxing_trigger">—</dd></div>
-      <div title="{{ plc_point_meta.boxing_trigger_2.address|default:'DB2.DBX210.6' }} · Bool；上升沿触发料框 2 MES 封箱上传"><dt>MES封箱上传触发2（{{ plc_point_meta.boxing_trigger_2.offset_text|default:'210.6' }}）</dt><dd data-point="boxing_trigger_2">—</dd></div>
-    </dl></details>
+    </dl>
+    <div class="plc-monitor" data-url="{% url 'devices:api_plc_monitor' %}">
+      <details data-plc-direction="IN">
+        <summary>读取PLC数据</summary>
+        <table class="plc-monitor-table"><thead><tr><th>点位名称</th><th>当前值</th></tr></thead><tbody data-plc-monitor-values>
+          {% for name, point in plc_point_meta.items %}{% if point.direction == 'IN' and not point.shown_in_primary %}
+          <tr><td>{{ point.description }}</td><td data-plc-value>—</td></tr>
+          {% endif %}{% endfor %}
+        </tbody></table>
+      </details>
+      <details data-plc-direction="OUT">
+        <summary>写进PLC数据</summary>
+        <table class="plc-monitor-table"><thead><tr><th>点位名称</th><th>当前值</th></tr></thead><tbody data-plc-monitor-values>
+          {% for name, point in plc_point_meta.items %}{% if point.direction == 'OUT' and not point.shown_in_primary %}{% if not show_process or name|slice:':13' != 'layer_delta_z' %}
+          <tr><td>{{ point.description }}</td><td data-plc-value>—</td></tr>
+          {% endif %}{% endif %}{% endfor %}
+        </tbody></table>
+      </details>
+    </div>
+    {% if show_process %}{% include "devices/process_panel.html" %}{% endif %}
   </div>
 </aside>

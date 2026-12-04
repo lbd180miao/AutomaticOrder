@@ -113,25 +113,14 @@ def prepare(request):
         algorithm = data.get('algorithm', 'rivet')
         config_key, reference_key = algorithm_keys(algorithm)
         config = (recipe.roi_config or {}).get(config_key) if recipe else None
-        reference = (recipe.roi_config or {}).get(reference_key) if recipe else None
+        reference = None
         if not config or config.get('algorithm') != 'rivet':
             reference = None
             config = {**draft_config(w, h), 'algorithm': algorithm,
                       'rack_layers': recipe.layer_count if recipe else 3}
-        config = recipe_config(recipe, config, image_size=[w, h])
-        raw_reference = reference
-        if reference:
-            from .rack_rivet import resolve_point_xyz
-            ref_measurement = reference['measurement']
-            coordinates = [xyz for p in ref_measurement['points']
-                           if (xyz := resolve_point_xyz(p, ref_measurement)) is not None]
-            reference = {'measurement': {**ref_measurement,
-                         'center_xyz': np.asarray(coordinates, dtype=float).mean(axis=0).tolist()
-                         if coordinates else None}}
-        from .rack_rivet import teaching_reason
-        ready_status = ('原图与自动识别配方已准备；点击「开始计算」识别铆钉并计算差值'
-                        if not teaching_reason(raw_reference, config)
-                        else '原图与自动识别配方已准备；请先点击「开始计算」并在标准位置保存标准模板')
+        config = recipe_config(recipe, config, rack_slot=data.get('rack_slot', 1), image_size=[w, h])
+        reference = None
+        ready_status = '原图与识别配方已准备；开始计算本次铆钉机器人 XYZ，无需模板'
         return JsonResponse({'success': True, 'image_token': token, 'width': w, 'height': h,
                              'image_url': reverse('vision:rack_dual_point_image')+'?token='+token,
                              'depth_preview_url': reverse('vision:rack_dual_point_depth')+'?token='+cloud_token,
@@ -178,7 +167,7 @@ def validate_config(config, shape):
         raise ValueError('配置分辨率与当前原图不同，请重新加载原图')
     required_targets(config)
     if config.get('selection_mode') != 'two_rows_v1' or config.get('selected_row') not in ('top', 'bottom'):
-        raise ValueError('请加载已绑定视觉触发的自动识别配方')
+        raise ValueError('请加载有效的双排铆钉识别配方')
     # Verify finite JSON before persisting any draft.
     json.dumps(config, allow_nan=False)
 
@@ -193,14 +182,14 @@ def save_config(request):
         config_key, reference_key = algorithm_keys(config.get('algorithm', 'cloud_center'))
         with transaction.atomic():
             recipe = RackLocationRecipe.objects.select_for_update().get(pk=data['recipe_id'])
-            config = recipe_config(recipe, config, image_size=[image.shape[1], image.shape[0]])
+            config = recipe_config(recipe, config, rack_slot=data.get('rack_slot', 1), image_size=[image.shape[1], image.shape[0]])
             recipe.roi_config = {**(recipe.roi_config or {}), config_key: config}
             recipe.layer_count = config.get('rack_layers', recipe.layer_count)
             from .rack_rivet import sync_recipe_layers
             sync_recipe_layers(recipe)
             recipe.save(update_fields=['roi_config', 'layer_count', 'updated_at'])
         return JsonResponse({'success': True, 'recipe_id': recipe.pk, 'config': config,
-                             'message': '自动识别配方已保存；修改料架层数或标准位置时需重新保存标准模板'})
+                             'message': '自动识别配方已保存；可直接计算本次铆钉机器人 XYZ'})
     except (OSError, ValueError, KeyError, TypeError, signing.BadSignature, RackLocationRecipe.DoesNotExist) as exc:
         return error_response(exc)
 
@@ -247,14 +236,23 @@ def recompute_robot_deviation(request):
             raise ValueError('该记录不是双交点定位结果，无法重新计算')
 
         stored_result = record.result_data.get('result') or {}
-        if not stored_result.get('success'):
+        if not stored_result.get('success') and record.result_data.get('output_mode') != 'robot_absolute_xyz':
             raise ValueError('原始计算未成功，没有有效的相机坐标可以转换')
+
+        if record.result_data.get('output_mode') == 'robot_absolute_xyz':
+            from .rack_absolute import transform_points
+            context = (record.result_data.get('robot_result') or {}).get('context')
+            if not context:
+                raise ValueError('历史记录缺少拍照时的标定和位姿，不能用当前位姿冒充')
+            robot = transform_points(stored_result, context, record.result_data['recipe_config'])
+            return JsonResponse({'success': True, 'robot_result': robot, 'rows': robot['points'],
+                                 'calibration_name': context.get('calibration_name', '')})
 
         reference_key = ('cloud_center_reference' if record.result_data.get('algorithm') in ('cloud_center', 'rivet')
                          else 'cloud_match_reference' if record.result_data.get('source') == 'cloud_match'
                          else 'dual_point_camera_reference')
         recipe = record.recipe
-        reference = (recipe.roi_config or {}).get(reference_key) if recipe else None
+        reference = record.result_data.get('reference') or (recipe.roi_config or {}).get(reference_key)
         if not reference:
             raise ValueError('配方尚未保存标准模板，请先在工作台执行「保存为标准模板」')
 
@@ -290,13 +288,6 @@ def recompute_robot_deviation(request):
         return error_response(exc)
 
 
-def _teaching_token(reference, recipe, data):
-    return signing.dumps({'reference': reference, 'recipe_id': recipe.pk,
-                          'recipe_version': recipe.updated_at.isoformat(),
-                          'image_token': data['image_token'], 'cloud_token': data['cloud_token']},
-                         salt=SALT+'-teaching', compress=True)
-
-
 @require_POST
 @traced
 def cloud_match(request):
@@ -307,12 +298,10 @@ def cloud_match(request):
     from apps.devices.listener_logs import event
     data = {}
     try:
-        from .rack_rivet import build_template
-        from .rack_robot_points import evaluate_robot_points, workspace_context
         data = json.loads(request.body or '{}')
         action = data.get('action', 'evaluate')
-        if action not in ('evaluate', 'save_template', 'preview_rivet'):
-            raise ValueError('未知点云匹配操作')
+        if action not in ('evaluate', 'preview_rivet'):
+            raise ValueError('当前流程无需模板，仅支持计算当前坐标或预览铆钉')
         if action == 'evaluate':
             task = VisionTask.objects.create(task_type='RACK_LOCATING', status='RUNNING', started_at=timezone.now())
         if action != 'preview_rivet':
@@ -335,7 +324,7 @@ def cloud_match(request):
         algorithm = (data.get('config') or {}).get('algorithm', 'cloud_center')
         config_key, reference_key = algorithm_keys(algorithm)
         requested_config = ((recipe.roi_config or {}).get(config_key) if data.get('use_saved_config') else data.get('config'))
-        data['config'] = recipe_config(recipe, requested_config, image_size=[image.shape[1], image.shape[0]])
+        data['config'] = recipe_config(recipe, requested_config, rack_slot=data.get('rack_slot', 1), image_size=[image.shape[1], image.shape[0]])
         if action == 'preview_rivet':
             from .rack_rivet import measure
             config = data['config']
@@ -344,96 +333,14 @@ def cloud_match(request):
                 raise ValueError('无效铆钉编号')
             result = measure(package['cloud'], image, config, package['metadata'], preview_target=target)
             return JsonResponse({'success': True, 'result': result})
-        if action == 'save_template':
-            config = data['config']
-            validate_config(config, image.shape)
-            if data.get('use_saved_config'):
-                taught = signing.loads(data.get('teach_token', ''), salt=SALT+'-teaching', max_age=3600)
-                if (taught['recipe_id'] != recipe.pk or
-                        taught['recipe_version'] != recipe.updated_at.isoformat() or
-                        taught['image_token'] != data['image_token'] or taught['cloud_token'] != data['cloud_token'] or
-                        taught['reference']['config'] != config):
-                    raise ValueError('配方或采集帧已变化，请重新开始计算后保存示教点')
-                reference = taught['reference']
-            else:
-                reference = build_template(package['cloud'], config, package['metadata'], image)
-            try:
-                reference['measurement']['robot_transform_context'] = workspace_context(recipe)
-            except ValueError:
-                pass
-            with transaction.atomic():
-                recipe = RackLocationRecipe.objects.select_for_update().get(pk=recipe.pk)
-                if data.get('use_saved_config') and taught['recipe_version'] != recipe.updated_at.isoformat():
-                    raise ValueError('配方已变化，请重新开始计算')
-                recipe.roi_config = {**(recipe.roi_config or {}), reference_key: reference,
-                                     config_key: config}
-                recipe.layer_count = config.get('rack_layers', recipe.layer_count)
-                from .rack_rivet import sync_recipe_layers
-                sync_recipe_layers(recipe)
-                recipe.save(update_fields=['roi_config', 'layer_count', 'updated_at'])
-            result = reference['measurement']
-            valid_names = [p['name'] for p in result['points'] if p.get('success')]
-            event('3d', f"标准帧有效铆钉 {len(valid_names)}/{len(result['points'])}",
-                  '保存铆钉标准模板', '模板已保存，未写 PLC', recipe_id=recipe.pk,
-                  valid_points=valid_names, points=result['points'])
-        else:
-            reference = (recipe.roi_config or {}).get(reference_key)
-            config = data.get('config') or (recipe.roi_config or {}).get(config_key) or {}
-            from .rack_rivet import teaching_reason
-            reason = teaching_reason(reference, config)
-            if data.get('use_saved_config') and reason:
-                validate_config(config, image.shape)
-                reference = build_template(package['cloud'], config, package['metadata'], image)
-                if task:
-                    VisionTask.objects.filter(pk=task.pk).update(status='SUCCESS', finished_at=timezone.now())
-                return JsonResponse({'success': True, 'teaching_only': True, 'result': reference['measurement'],
-                    'teaching_reason': reason,
-                    'reference': (recipe.roi_config or {}).get(reference_key), 'config': config,
-                    'teach_token': _teaching_token(reference, recipe, data), 'plc_publish_allowed': False})
-            if reference and required_targets(config) != required_targets(reference.get('config') or {}):
-                raise ValueError('料架层数与标准模板不同，请重新保存点云标准模板')
-            if reason:
-                raise ValueError(reason)
-            from .rack_cloud_service import evaluate_cloud
-            from .rack_cloud_match import sensor_id as frame_sensor_id
-            from django.conf import settings
-            media_root = Path(settings.MEDIA_ROOT).resolve()
-            history_token = str(cloud_path.resolve().relative_to(media_root)) if cloud_path.resolve().is_relative_to(media_root) else ''
-            payload = evaluate_cloud(recipe, package['cloud'], package['metadata'],
-                layer_no=int(data.get('layer_no') or 1), token=history_token,
-                task=task, save_record=True, algorithm=algorithm, camera_image=image)
-            teach_token = None
-            if data.get('use_saved_config') and payload['result'].get('success'):
-                clean_measurement = {
-                    k: v for k, v in payload['result'].items()
-                    if k not in ('delta_camera_mm', 'diagnostic_delta_camera_mm')
-                }
-                taught_reference = {
-                    **reference,
-                    'config': copy.deepcopy(config),
-                    'shape': list(package['cloud'].shape),
-                    'sensor_id': frame_sensor_id(package['metadata']),
-                    'measurement': clean_measurement,
-                    'taught_at': timezone.now().isoformat(),
-                }
-                teach_token = _teaching_token(taught_reference, recipe, data)
-            return JsonResponse({'success': True, 'result': payload['result'], 'teach_token': teach_token,
-                'reference': payload['reference'], 'robot_result': payload['robot_result'],
-                'config': payload.get('recipe_config') or config, 'plc_publish_allowed': payload['plc_publish_allowed'],
-                'plc_payload': payload['plc_payload'],
-                'detection_only': payload.get('detection_only', False),
-                'plc_partial_groups': payload.get('plc_partial_groups', False),
-                'plc_note': payload.get('plc_note', ''),
-                'local_only_groups': payload.get('local_only_groups', []),
-                'plc_block_reason': payload.get('plc_block_reason', ''),
-                'is_success': payload['is_success'], 'failure_reason': payload['error_message'],
-                'error_message': payload['error_message'], 'error_code': payload['error_code'],
-                'result_id': payload['result_id'], 'task_id': payload['task_id']})
-        robot = evaluate_robot_points(result, reference, recipe) if result['success'] else None
-        # Experimental results stay separate from legacy edge-result history.
-        return JsonResponse({'success': True, 'result': result,
-            'reference': {'measurement': reference['measurement']}, 'robot_result': robot,
-            'config': reference['config'], 'plc_publish_allowed': False})
+        validate_config(data['config'], image.shape)
+        from .rack_cloud_service import evaluate_cloud
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+        history_token = str(cloud_path.resolve().relative_to(media_root)) if cloud_path.resolve().is_relative_to(media_root) else ''
+        payload = evaluate_cloud(recipe, package['cloud'], package['metadata'],
+            layer_no=int(data.get('layer_no') or 1), token=history_token,
+            task=task, save_record=True, algorithm=algorithm, camera_image=image, rack_slot=data['config']['rack_slot'])
+        return JsonResponse({'success': True, **payload, 'config': payload['recipe_config']})
     except Exception as exc:
         event('3d', str(exc) or type(exc).__name__, '处理工作台铆钉请求', '请求失败，未写 PLC',
               level='ERROR', task_id=getattr(task, 'pk', None), recipe_id=data.get('recipe_id') if isinstance(data, dict) else None)

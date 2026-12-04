@@ -36,6 +36,11 @@ def record(category, message, *, level=None, event_code='legacy', trace_id=None,
 
 def event(category, cause, action, result, *, level='INFO', event_code=None, trace_id=None, **context):
     """One human-readable causal event; callers never log credentials or images."""
+    slot = context.get("rack_slot")
+    if slot in (1, 2) and (category == "3d" or (category == "plc" and "z_values" in context)):
+        trigger_label = f"3D定位触发{slot}"
+        if trigger_label not in str(cause):
+            cause = f"{trigger_label}：{cause}"
     details = json.dumps(context, ensure_ascii=False, default=str) if context else ''
     return record(category, f'[{level}] 因 {cause}；执行：{action}；结果：{result}' +
            (f'；关联：{details}' if details else ''), level=level, event_code=event_code or category + '.operation',

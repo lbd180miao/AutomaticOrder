@@ -1,13 +1,10 @@
-"""Validate actual template data, never infer readiness from recipe names."""
-def validate_automatic_recipe(recipe):
+"""Validate configuration and calibration for template-free robot coordinates."""
+def validate_automatic_recipe(recipe, rack_slot=None):
     from .rack_rivet import recipe_summary
-    from .rack_robot_points import workspace_context, robot_point_difference
     if not recipe.enabled:
-        raise ValueError('默认视觉配方已禁用')
-    summary = recipe_summary(recipe)
+        raise ValueError('自动匹配配方已禁用')
+    summary = recipe_summary(recipe, rack_slot=rack_slot)
     if not summary['ready']:
-        raise ValueError('默认3D配方不可用于自动定位：' + '；'.join(summary['issues']))
+        raise ValueError('自动匹配的3D配方不可用于自动定位：' + '；'.join(summary['issues']))
     if not 1 <= recipe.layer_no <= recipe.layer_count:
         raise ValueError('检测层号超出配方层数')
-    reference = recipe.roi_config['cloud_center_reference']
-    robot_point_difference(reference['measurement'], reference, workspace_context(recipe))

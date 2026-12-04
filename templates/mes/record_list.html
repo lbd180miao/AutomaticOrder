@@ -1,12 +1,11 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}MES - AutomaticBoxing{% endblock %}
-{% block page_class %}mes-simple{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'mes/records.css' %}?v=20261201-mes-parameters">{% endblock %}
+{% block page_class %}mes-simple page-full-width{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'mes/records.css' %}?v=20261204-binding-recovery">{% endblock %}
 {% block content %}
 <section class="mes-local" aria-labelledby="bindings-title">
-  <div class="mes-section-heading"><h2 id="bindings-title">本地绑定数据</h2><p>自动同步产线封箱校验状态；编辑仅存本地，点击「手动封箱」才会依次绑定新增条码并触发封箱。</p></div>
-  <p class="mes-description">封箱校验前为「未封箱」，校验及封箱后更新为「OK」或「NG」。当状态为 NG 时，点击「编辑」补全缺失产品条码并保存，再点击「手动封箱」依次绑定新增条码并自动封箱；已成功绑定 MES 的条码不可在本地修改或删除。</p>
+  <div class="mes-section-heading"><h2 id="bindings-title">本地绑定数据</h2></div>
   <div class="mes-toolbar">
     <form method="get" class="mes-search">
       <label class="sr-only" for="binding-keyword">查询本地绑定</label>
@@ -31,7 +30,7 @@
       <td data-mes-field="mes_hu_max_qty">{{ row.mes_hu_max_qty|default_if_none:'—' }}</td>
       <td data-mes-field="mes_hu_qty">{{ row.mes_hu_qty|default_if_none:'—' }}</td>
       <td data-mes-field="mes_pkg_type_code">{{ row.mes_pkg_type_code|default:'—' }}</td>
-      <td class="binding-products{% if row.is_sealed_ok %} is-locked{% endif %}">{% for item in row.product_items %}<div class="binding-code-row" data-code="{{ item.code }}" data-bound="{% if item.bound %}1{% else %}0{% endif %}"><span class="binding-code-text">{{ item.code }}</span><span class="binding-code-tag {% if item.bound %}is-bound{% else %}is-pending{% endif %}">{% if item.bound %}已绑{% else %}待绑{% endif %}</span></div>{% empty %}<span class="mes-muted">未绑定</span>{% endfor %}</td>
+      <td class="binding-products{% if row.is_sealed_ok %} is-locked{% endif %}">{% for item in row.product_items %}<div class="binding-code-row is-{{ item.state }}" data-queued="{% if item.queued %}1{% else %}0{% endif %}" data-code="{{ item.code }}" data-bound="{% if item.bound %}1{% else %}0{% endif %}"><span class="binding-code-text">{{ item.code }}</span><span class="binding-code-tag {% if item.bound %}is-bound{% else %}is-pending{% endif %}">{{ item.label }}</span></div>{% empty %}<span class="mes-muted">未绑定</span>{% endfor %}</td>
       <td class="binding-bin{% if row.is_sealed_ok %} is-locked{% endif %}">{{ row.bin_code|default:'—' }}</td>
       <td class="binding-seal-status">
         <span class="seal-badge seal-{{ row.seal_status|lower }}">{{ row.get_seal_status_display }}</span>
@@ -60,7 +59,7 @@
     <h2 id="binding-dialog-title">新增绑定</h2><p class="mes-description">保存仅更新本地记录，不会自动提交 MES；补全缺失条码后，请在列表点击「手动封箱」依次绑定并封箱。</p>
     <label>料框码 <span class="mes-danger">*</span><input name="rack_code" required maxlength="64" autocomplete="off"></label>
     <div id="binding-bound-section" class="binding-bound-section" hidden>
-      <div class="binding-bound-title">已成功绑定 MES 的条码（只读，MES 无解绑接口）</div>
+      <div class="binding-bound-title">已绑定 / 异常保留条码（只读）</div>
       <div id="binding-bound-list" class="binding-bound-list"></div>
     </div>
     <label><span id="binding-products-label">全部产品条码</span><textarea id="binding-products-input" name="product_codes" rows="5" aria-describedby="products-hint"></textarea></label><small id="products-hint">每行一个产品条码，可留空；重复条码自动合并。</small>
@@ -95,4 +94,4 @@
 
 <dialog id="binding-delete-dialog" aria-labelledby="binding-delete-title"><form id="binding-delete-form" method="post" action="{% url 'mes:local_binding_save' %}">{% csrf_token %}<input type="hidden" name="id"><input type="hidden" name="operation" value="delete"><h2 id="binding-delete-title">删除本地绑定</h2><p>确定删除料框 <strong id="binding-delete-rack"></strong> 的本地绑定？</p><p class="mes-description">删除后无法恢复，不会删除 MES 数据或生产任务。</p><p class="mes-form-error" role="alert"></p><div class="mes-dialog-actions"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="submit" class="btn mes-delete-button">确认删除</button></div></form></dialog>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261201-local-staging"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261204-binding-recovery"></script>{% endblock %}

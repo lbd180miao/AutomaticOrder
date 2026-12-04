@@ -136,8 +136,9 @@ def _ensure_rvc_service(cfg):
         if _service_alive(port):
             return
         root = Path(settings.BASE_DIR)
-        log_dir = Path(getattr(settings, "DATA_DIR", root)) / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
+        from log_storage import ConfiguredLogDirectory
+        log_dir = ConfiguredLogDirectory(getattr(settings, "DATA_DIR", root), settings.DATABASES["default"]["NAME"])
+        log_dir().mkdir(parents=True, exist_ok=True)
         from camera_network import DEFAULTS as CAMERA_DEFAULTS
         cmd = ([sys.executable, '--rvc-service'] if getattr(sys, 'frozen', False)
                else [sys.executable, '-u', '-m', 'rvc_service']) + [

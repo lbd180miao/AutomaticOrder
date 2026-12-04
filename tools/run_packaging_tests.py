@@ -15,6 +15,8 @@ TESTS = [
     'apps.vision.tests_rivet_rows', 'apps.vision.tests_rivet_annular',
     'apps.workflow.tests_dual_rack', 'apps.workflow.tests_async_position',
     'apps.devices.tests_four_layer_local',
+    'apps.devices.tests_trajectory_recipe', 'apps.mes.tests_binding_integrity',
+    'apps.devices.tests_process_snapshot',
 ]
 
 
@@ -41,6 +43,8 @@ def main(release=None):
                 'apps.vision.plc_defaults', 'apps.vision.foam_selection',
                 'apps.workflow.plc_inputs', 'apps.workflow.station_service',
                 'apps.vision.rack_dual_point_views', 'apps.vision.recipe_readiness',
+                'apps.vision.rack_absolute', 'apps.devices.trajectory_recipe',
+                'apps.mes.binding_service', 'apps.devices.process_snapshot',
             ):
                 exec(archive.extract(name), importlib.import_module(name).__dict__)
         from django.test.runner import DiscoverRunner

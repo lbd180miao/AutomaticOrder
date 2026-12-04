@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const isNg = state => state === 'FALLEN' || state === 'NG';
+  const isNg = state => state !== 'NORMAL';
   const $ = id => document.getElementById(`fs-${id}`);
   const api = document.getElementById('foam-stream').dataset.api;
   const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
@@ -16,11 +16,11 @@
   function updateRecipeHint(){
     $('recipe').disabled=recipeBusy||opening;
     $('recipe-hint').textContent=mode==='live'&&!manual
-      ? '当前为自动触发模式（DB2.DBX210.4），检测使用默认配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
+      ? '当前为自动触发模式（DB2.DBX210.4），检测使用当前工作料框自动匹配的配方。选择调试配方后，点击“进入手动连续调试”使其生效。'
       : '此处选择仅用于调试；退出相机调试后，自动恢复使用默认视觉配方。';
   }
   const waitForFrame=async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,20));};
-  const labels={NORMAL:'正常展开',FALLEN:'泡棉 NG',UNKNOWN:'OK',NG:'泡棉 NG'};
+  const labels={NORMAL:'正常展开',FALLEN:'泡棉 NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'};
   const clock=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}`;
   function error(message='') { setText('error',message); $('error').hidden=!message; }
   async function request(path, body, method='POST') {
@@ -58,13 +58,13 @@
     if(!r)return;
     const verdictClass=`fs-verdict ${isNg(r.state)?'fallen':'normal'}`;
     if($('verdict').className!==verdictClass)$('verdict').className=verdictClass;
-    const missing=Object.values(r.sides||{}).some(s=>isNg(s.state)&&s.defect_type==='MISSING');
+    const missing=Object.values(r.sides||{}).some(s=>s.defect_type==='MISSING');
     setText('verdict-text',isNg(r.state)?(missing?'NG · 检出缺棉':'NG · 泡棉异常'):'OK');
-    setText('verdict-reason',isNg(r.state)?'当前检出泡棉异常 NG，后续检测结果自动更新。':r.state==='NORMAL'?'左右泡棉均通过多帧确认。':'本次结果按 OK 处理；自动检测完成后向 PLC 写入 True（1）。');
+    setText('verdict-reason',r.state==='NORMAL'?'左右泡棉均通过多帧确认。':r.state==='UNKNOWN'?'未确认左右两边均有泡棉，判为 NG。':'检测到缺棉或完全倒伏，判为 NG。');
     for(const side of ['left','right']) {
       const s=r.sides[side];if(!s)continue;
-      const visual=r.foam_algorithm==='rack_4'?s.observation:s.state;
-      setText(side,isNg(visual)&&s.defect_type==='MISSING'?'缺棉 NG':r.foam_algorithm==='rack_4'?`单帧 ${{NORMAL:'OK',FALLEN:'NG',UNKNOWN:'OK',NG:'泡棉 NG'}[visual]}`:labels[s.state]||'OK');
+      const visual=s.state;
+      setText(side,isNg(visual)&&s.defect_type==='MISSING'?'缺棉 NG':r.foam_algorithm==='rack_4'?`${{NORMAL:'OK',FALLEN:'NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'}[visual]}`:labels[s.state]||'未识别 NG');
       setText(`${side}-detail`,s.state==='UNKNOWN'&&s.observation!=='UNKNOWN'?`${labels[s.observation]}，确认 ${s.votes}/3 帧`:s.reason||'等待确认');
     }
     setText('view',r.registration.status==='REGISTERED'?`${r.registration.view==='far'?'远端':r.registration.view==='near'?'近端':r.registration.view} · 已定位`:'定位不足');
@@ -212,7 +212,7 @@
         pause();generation++;await waitForFrame();resetDisplay();
         $('image').hidden=true;$('empty').hidden=false;
         const chosen=(config.recipes||[]).find(r=>String(r.id)===selectedRecipe);
-        $('profile-name').textContent=chosen?recipeLabel(chosen):config.profile_name||'跟随默认配方';
+        $('profile-name').textContent=chosen?recipeLabel(chosen):config.profile_name||'跟随自动匹配配方';
         if(token)await nextFrame();
       }else if(manual){
         const data=await request('live/control/',{action:'select_recipe',recipe_id:recipeId()});
@@ -224,7 +224,7 @@
   async function loadRecipes(initial=false){
     const data=await request('config/',null,'GET');
     Object.assign(config,data);
-    $('recipe').replaceChildren(new Option('跟随自动默认配方',''));
+    $('recipe').replaceChildren(new Option('跟随自动匹配配方',''));
     for(const r of data.recipes||[])$('recipe').add(new Option(recipeLabel(r),String(r.id)));
     if(initial&&data.recipe_id)selectedRecipe=String(data.recipe_id);
     // Keep an invalid prior choice visible; never silently substitute a recipe.
@@ -232,8 +232,8 @@
       $('recipe').add(new Option('原调试配方已禁用或删除，请重新选择',selectedRecipe));
     }
     $('recipe').value=selectedRecipe;
-    $('default-recipe').textContent=`自动运行默认配方：${data.default_error||data.profile_name||'未选择有效默认配方'}${data.foam_color?' · '+(data.foam_color==='white'?'白色':'灰色')+'泡棉':''}${durationLabel(data)}`;
-    if(initial)$('profile-name').textContent=data.profile_name||'未选择有效默认配方';
+    $('default-recipe').textContent=`自动匹配配方：${data.default_error||data.profile_name||'尚未自动匹配有效配方'}${data.foam_color?' · '+(data.foam_color==='white'?'白色':'灰色')+'泡棉':''}${durationLabel(data)}`;
+    if(initial)$('profile-name').textContent=data.profile_name||'尚未自动匹配有效配方';
     $('profile-scope').textContent=data.scope;
     updateRecipeHint();
     if(!data.ready)error('检测配置未就绪，请检查服务配置。');

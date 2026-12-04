@@ -52,6 +52,8 @@ class LocalBinding(TimeStampedModel):
     rack_round = models.CharField(max_length=128, blank=True, default='', db_index=True)
     product_codes = models.JSONField(default=list, blank=True)
     bound_product_codes = models.JSONField(default=list, blank=True)
+    manual_product_codes = models.JSONField(default=list, blank=True)
+    failed_product_codes = models.JSONField(default=list, blank=True)
     bin_code = models.CharField(max_length=128, blank=True)
     expected_quantity = models.PositiveIntegerField(default=0)
     mes_hu_qty = models.PositiveIntegerField(null=True, blank=True)
@@ -82,7 +84,22 @@ class LocalBinding(TimeStampedModel):
     @property
     def product_items(self) -> list:
         bound = self.bound_set
-        return [{'code': code, 'bound': code in bound} for code in (self.product_codes or [])]
+        manual = set(self.manual_product_codes or [])
+        failed = set(self.failed_product_codes or [])
+        items = []
+        for code in self.product_codes or []:
+            state = ('bound' if code in bound else 'manual-failed' if code in manual and code in failed
+                     else 'manual' if code in manual else 'failed')
+            label = {'bound': '已绑', 'manual-failed': '新增绑定失败', 'manual': '新增待绑', 'failed': '未绑定·人工处理'}[state]
+            items.append({'code': code, 'bound': code in bound, 'state': state, 'label': label,
+                          'queued': code in self.manual_pending_codes})
+        return items
+
+    @property
+    def manual_pending_codes(self) -> list:
+        failed = set(self.failed_product_codes or [])
+        manual = set(self.manual_product_codes or [])
+        return [code for code in self.pending_product_codes if code in manual and code not in failed]
 
     @property
     def effective_bound_count(self) -> int:
@@ -93,7 +110,7 @@ class LocalBinding(TimeStampedModel):
     @property
     def quantity_summary(self) -> str:
         bound_count = self.effective_bound_count
-        pending_count = len(self.pending_product_codes)
+        pending_count = len(self.manual_pending_codes)
         total_listed = len(self.product_codes or [])
         if self.expected_quantity > 0:
             text = f'已绑 {bound_count} / {self.expected_quantity}'
@@ -105,6 +122,9 @@ class LocalBinding(TimeStampedModel):
             text = '0 件'
         if pending_count > 0 and (bound_count > 0 or self.expected_quantity > 0):
             text += f'（待绑 {pending_count}）'
+        failed_count = len(self.pending_product_codes) - pending_count
+        if failed_count:
+            text += f'（异常 {failed_count}，待人工处理）'
         return text
 
     @property

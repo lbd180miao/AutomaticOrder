@@ -81,6 +81,7 @@ test/
 tests.py
 test_*.py
 tests_*.py
+!apps/devices/tests_trajectory_recipe.py
 !apps/devices/tests_process_snapshot.py
 !apps/vision/tests_foam_quality.py
 !apps/vision/tests_foam_geometry.py

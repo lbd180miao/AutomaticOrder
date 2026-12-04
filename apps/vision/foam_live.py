@@ -453,7 +453,7 @@ class LiveFoamRuntime:
                     last_index = index
                     self.halt.wait(.2)
                     continue
-                if result['state'] == 'FALLEN':
+                if result['state'] != 'NORMAL':
                     from .foam_ng_log import record
                     # Never publish or discard a confirmed NG before its audit is durable.
                     while not self.halt.is_set():
@@ -480,9 +480,9 @@ class LiveFoamRuntime:
                     self._audit('decision', decision, '新帧判定与上一状态不同或首次判定',
                                 f"检测帧 {index}，状态 {previous.get('state', '无结果')} → {result['state']}",
                                 '依据：' + json.dumps({'sides': evidence, 'registration': result.get('registration')}, ensure_ascii=False) + '；自动模式由结果线程回写 DB2.DBX96.0 / DB2.DBX96.1',
-                                'ERROR' if result['state'] == 'FALLEN' else 'INFO',
-                                raw_state=result['state'], effective_result='NG' if result['state'] == 'FALLEN' else 'OK')
-                    if result['state'] == 'FALLEN' and previous.get('state') != 'FALLEN':
+                                'ERROR' if result['state'] != 'NORMAL' else 'INFO',
+                                raw_state=result['state'], effective_result='NG' if result['state'] != 'NORMAL' else 'OK')
+                    if result['state'] != 'NORMAL' and (not previous or previous.get('state') == 'NORMAL'):
                         self.ng_event += 1
                     self.result, self.image = result, preview
                     self.processing_error = ''
@@ -525,10 +525,9 @@ class LiveFoamRuntime:
                          and selection is not None and selection == self.selection
                          and not self.error and not self.processing_error
                          and self.result_at and self.trigger_phase == 'complete')
-                # Only an explicit NG verdict fails a completed inspection.
-                # FALLEN is the detector's internal NG state.
+                # Only confirmed bilateral foam evidence may pass.
                 return bool(fresh and self.result is not None
-                            and self.result.get('state') not in ('FALLEN', 'NG'))
+                            and self.result.get('state') == 'NORMAL')
 
         if not force and not stopping:
             passed_preview = compute_passed()

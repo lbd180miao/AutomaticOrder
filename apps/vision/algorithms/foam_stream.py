@@ -121,7 +121,9 @@ class FoamStreamInspector:
             if foam_algorithm == 'rack_4' and (set(side_labels) != set(rois) or
                     any(label not in ('PRESENT', 'MISSING') for label in side_labels.values())):
                 raise ValueError('四层模板必须逐侧标注 PRESENT 或 MISSING')
-            if not rois or any(min(x2-x1, y2-y1) < 20 for x1,y1,x2,y2 in rois.values()):
+            if set(rois) != {'left', 'right'}:
+                raise ValueError('泡棉检测必须同时配置左侧和右侧识别区域')
+            if any(min(x2-x1, y2-y1) < 20 for x1,y1,x2,y2 in rois.values()):
                 raise ValueError('泡棉检测区域过小或未配置')
             for x1, y1, x2, y2 in rois.values():
                 mask[y1:y2, x1:x2] = 0
@@ -502,25 +504,21 @@ def annotate(image, result):
     if frame.ndim == 2:
         frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
     h, w = frame.shape[:2]
-    colors = {NORMAL:(80,210,70), FALLEN:(40,40,240), UNKNOWN:(80,210,70)}
-    four_layer = result.get('foam_algorithm') == 'rack_4'
-    display_state = result.get('frame_state', frame_observation(result)) if four_layer else result['state']
+    colors = {NORMAL:(80,210,70), FALLEN:(40,40,240), UNKNOWN:(40,40,240)}
+    display_state = result['state']
+    labels = {NORMAL: 'OK', FALLEN: 'NG', UNKNOWN: 'NG - UNRECOGNIZED'}
     for side, data in result.get('sides', {}).items():
-        side_state = data.get('observation', UNKNOWN) if four_layer else data['state']
+        side_state = data.get('state', UNKNOWN)
         color = colors[side_state]
         if 'polygon' in data:
             points = np.int32(np.array(data['polygon'])*[w,h])
             cv2.polylines(frame, [points], True, color, 2)
             x, y = points[0]
-            label = 'MISSING NG' if side_state == FALLEN and data.get('defect_type') == 'MISSING' else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'OK'}[side_state] if four_layer else ('OK' if side_state == UNKNOWN else side_state))
+            label = 'MISSING NG' if data.get('defect_type') == 'MISSING' else labels[side_state]
             cv2.putText(frame, f"{side}: {label}", (max(5,x), max(60,y-8)),
                         cv2.FONT_HERSHEY_SIMPLEX, .65, color, 2)
     cv2.rectangle(frame,(0,0),(w,38),(20,25,30),-1)
-    label = 'MISSING NG' if display_state == FALLEN and any(
-        side.get('defect_type') == 'MISSING' and side.get('observation' if four_layer else 'state') == FALLEN
-        for side in result.get('sides', {}).values()) else ({NORMAL:'OK', FALLEN:'NG', UNKNOWN:'OK'}[display_state] if four_layer else ('OK' if result['state'] == UNKNOWN else result['state']))
-    if four_layer:
-        label = f"FRAME {label} | CONFIRM { {NORMAL:'OK', FALLEN:'NG', UNKNOWN:'OK'}[result['state']]}"
+    label = labels[display_state]
     cv2.putText(frame, f"{label} | {result['timestamp']:.2f}s | {result['elapsed_ms']:.0f}ms",
                 (12,26), cv2.FONT_HERSHEY_SIMPLEX, .7, colors[display_state], 2)
     return frame

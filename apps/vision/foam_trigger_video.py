@@ -234,7 +234,7 @@ def record_and_analyze(runtime, adapter, generation):
             raise RuntimeError('本次 2D 录像没有有效帧')
         result, evidence_frame = window.finish()
         preview = encode_preview(evidence_frame, result)
-        fallen = result['state'] == 'FALLEN'
+        fallen = result['state'] != 'NORMAL'
         # A confirmed fall anywhere in this recording must not be hidden by recovery.
         if fallen:
             from .foam_ng_log import record
@@ -266,8 +266,8 @@ def record_and_analyze(runtime, adapter, generation):
                 f'本次检测判定：{state_name}',
                 '依据：' + json.dumps({'sides': evidence, 'registration': result.get('registration')}, ensure_ascii=False)
                 + '；自动模式由结果线程回写 DB2.DBX96.0 / DB2.DBX96.1',
-                'ERROR' if state_name == 'FALLEN' else 'INFO',
-                raw_state=state_name, effective_result='NG' if state_name == 'FALLEN' else 'OK',
+                'ERROR' if state_name != 'NORMAL' else 'INFO',
+                raw_state=state_name, effective_result='NG' if state_name != 'NORMAL' else 'OK',
             )
     except Exception as exc:
         metadata.update(status='failed', error=str(exc))

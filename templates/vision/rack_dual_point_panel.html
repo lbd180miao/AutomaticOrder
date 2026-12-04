@@ -6,6 +6,9 @@
   <p id="dp-mode-help" style="white-space:pre-wrap;"></p>
   <!-- 自动识别模式 -->
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+    <label for="dp-debug-rack-slot">本次调试料架：</label>
+    <select id="dp-debug-rack-slot"><option value="1">左料架 · 姿态1</option><option value="2">右料架 · 姿态2</option></select>
+    <span>仅用于本次调试，不保存到配方；均取下排铆钉。</span>
     <label for="dp-rack-layers">识别模式：</label>
     <select id="dp-rack-layers" aria-label="识别模式">
       <option value="4">四层料架 · 所选排左中右三个铆钉</option>
@@ -13,7 +16,6 @@
       <option value="2">两层料架 · 所选排第一个铆钉</option>
     </select>
     <button type="button" id="dp-save-recipe" class="btn btn-success" disabled>保存配方</button>
-    <button type="button" id="dp-write-plc" class="btn btn-secondary" disabled>发送差值到 PLC</button>
     <span id="dp-draft-status" role="status"></span>
   </div>
 
@@ -45,7 +47,7 @@
       <div class="dp-image-scroll">
         <div id="dp-empty">
           先采集点云，再点击「开始计算」
-          <small>自动识别上下两排铆钉，确认标准位置后保存模板</small>
+          <small>自动识别上下两排铆钉，直接计算本次机器人坐标</small>
         </div>
         <canvas id="dp-canvas" hidden style="display:none;width:100%;max-width:none;touch-action:none;cursor:default;"></canvas>
       </div>
@@ -53,7 +55,7 @@
 
     <!-- 结果列 -->
     <aside class="dp-results" aria-label="铆钉中心结果">
-      <div id="dp-template-results">{% include "vision/rack_result_summary.html" with show_save_standard=True %}</div>
+      <div id="dp-template-results">{% include "vision/rack_result_summary.html" %}</div>
 
       <div class="dp-depth-result">
         <p id="dp-depth-source">采集或导入后显示对应点云</p>

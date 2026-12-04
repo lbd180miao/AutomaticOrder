@@ -18,7 +18,7 @@ class RivetTests(TestCase):
                        'rois': []}
         self.metadata = {'source': 'rvc_camera', 'camera': {'pointcloud_unit': 'mm', 'sn': 'test'}}
         self.xyz = np.array([[20., 10., 1000.], [20., 50., 1000.]])
-        self.context = {'T_flange_camera': np.eye(4).tolist(),
+        self.context = {'capture_pose_slot': 1, 'T_flange_camera': np.eye(4).tolist(),
                         'T_base_flange': [[0,-1,0,100], [1,0,0,200], [0,0,1,300], [0,0,0,1]]}
 
     def measurement(self, xyz):
@@ -130,28 +130,20 @@ class RivetTests(TestCase):
         self.assertIn(head, hits)
         self.assertIn(other, hits)
 
-    def test_template_detection_service_and_both_plc_groups(self):
-        with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
-                rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'} for p in self.xyz]):
-            reference = rack_rivet.build_template(self.cloud, self.config, self.metadata, self.image)
-        self.assertNotIn('relative_vectors', reference)
-        recipe = SimpleNamespace(pk=1, capture_pose_slot=1, roi_config={'cloud_center_config': self.config,
-            'cloud_center_reference': reference}, max_offset_x=10, max_offset_y=10, max_offset_z=10, layer_count=3)
-        moved = self.xyz.copy(); moved[0] += [1,2,3]; moved[1] += [-4,5,-6]
+    def test_current_coordinates_include_rotation_translation_and_block_plc(self):
+        from apps.devices.plc_position_debug import dual_group_position
+        recipe = SimpleNamespace(pk=1, enabled=True, capture_pose_slot=1, layer_count=3,
+            roi_config={'cloud_center_config': self.config})
+        moved = self.xyz + [[1, 2, 3], [-4, 5, -6]]
         with patch.object(rack_rivet, 'detect_rows', side_effect=self.detector), patch.object(
                 rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'} for p in moved]), patch(
                 'apps.vision.rack_robot_points.workspace_context', return_value=self.context):
             result = evaluate_cloud(recipe, self.cloud, self.metadata, camera_image=self.image)
-        self.assertTrue(result['plc_publish_allowed'], result['error_message'])
-        from apps.devices.plc_position_debug import dual_group_position
-        plc = dual_group_position(result, recipe)
-        self.assertEqual([plc['compensation_'+a] for a in ('x','y','z','x2','y2','z2')], [-2,1,3,-5,-4,-6])
-        recipe.max_offset_z = 2
+        self.assertTrue(result['is_success'], result['error_message'])
+        np.testing.assert_allclose(result['robot_result']['current'], [[88, 221, 1303], [45, 216, 1294]])
+        self.assertIsNone(result['reference'])
+        self.assertFalse(result['plc_publish_allowed'])
         self.assertFalse(dual_group_position(result, recipe)['is_success'])
-        with patch.object(rack_rivet, 'detect_rows', return_value=dict(success=False, rows={}, counts={}, error='未找到上下排')):
-            failed = evaluate_cloud(recipe, self.cloud, self.metadata, camera_image=self.image)
-        self.assertFalse(failed['plc_publish_allowed'])
-        self.assertEqual(failed['robot_groups'], {})
 
     def test_legacy_reference_template_is_rejected_and_preserved(self):
         legacy = {'version': 'rivet_relative_v1', 'reference_point': 'P3'}
@@ -218,7 +210,7 @@ class RivetEndpointTests(TestCase):
             np.save(root/'frame.npy', fixture.cloud)
             cv2.imwrite(str(root/'frame_image2d.png'), fixture.image)
             (root/'frame.units.json').write_text(json.dumps({'unit':'mm', 'capture_metadata':fixture.metadata}))
-            recipe = RackLocationRecipe.objects.create(recipe_name='rivet-test')
+            recipe = RackLocationRecipe.objects.create(recipe_name='rivet-test', roi_config={'cloud_center_config': fixture.config})
             base = {'recipe_id':recipe.pk, 'pointcloud_token':'frame.npy', 'algorithm':'rivet'}
             def post(name, body):
                 return self.client.post(reverse('vision:rack_dual_point_'+name), json.dumps(body), content_type='application/json')
@@ -226,16 +218,17 @@ class RivetEndpointTests(TestCase):
             self.assertEqual(prepared.status_code, 200, prepared.content)
             body = {**base, **{key:prepared.json()[key] for key in ('image_token','cloud_token')}, 'config':fixture.config}
             saved = post('cloud_match', {**body,'action':'save_template'})
-            self.assertEqual(saved.status_code, 200, saved.content)
+            self.assertEqual(saved.status_code, 400, saved.content)
             self.assertEqual(post('prepare', base).status_code, 200)
             evaluated = post('cloud_match', body)
             self.assertEqual(evaluated.status_code, 200, evaluated.content)
             self.assertTrue(evaluated.json()['is_success'], evaluated.content)
             record = RackLocationResult.objects.get(pk=evaluated.json()['result_id'])
-            self.assertEqual(PlcVisionResultWriter()._revalidate_offsets(record), '')
+            self.assertFalse(PlcVisionResultWriter().write(record)['success'])
             history = result_payload(record)
-            self.assertIsNone(history['compensation_matrix'])
-            self.assertEqual(history['plc_payload']['compensation_z2'], 0)
+            self.assertEqual(history['output_mode'], 'robot_absolute_xyz')
+            self.assertFalse(history['plc_payload']['plc_publish_allowed'])
+            np.testing.assert_allclose(history['robot_result']['current'], [[90, 220, 1300], [50, 220, 1300]])
             # A layer-three recipe cannot silently become a two-layer recipe
             # while retaining detection layer three, via either save entry point.
             recipe.layer_no = 3
@@ -253,46 +246,32 @@ class RivetEndpointTests(TestCase):
 
 
 class RivetRecipeContractTests(TestCase):
-    def test_layouts_save_summary_and_write_robot_differences(self):
+    def test_layouts_save_absolute_coordinates_and_reject_direct_plc_writes(self):
         from unittest.mock import Mock
-        from .models import RackLocationRecipe, RackLocationResult
+        from .models import RackLocationRecipe
         from .rack_cloud_service import save_result
         from .rack_location import PlcVisionResultWriter
-        from apps.devices.adapters.plc import PLCAdapter, MemoryPLCTransport
-        from apps.devices.plc_position_debug import dual_group_position
-        fixture=RivetTests(); fixture.setUp()
-        for layers,unloading in [(3,False),(2,False),(2,True)]:
-            with self.subTest(layers=layers,unloading=unloading):
-                config=copy.deepcopy(fixture.config); config['rack_layers']=layers
-                indexes=[0] if layers == 2 else [0,1]
+        fixture = RivetTests(); fixture.setUp()
+        for layers, unloading in [(3, False), (2, False), (2, True)]:
+            with self.subTest(layers=layers, unloading=unloading):
+                config = {**fixture.config, 'rack_layers': layers}
                 if unloading:
-                    config['rack_layout']='unloading'
-                def measures(points):
-                    return [dict(xyz_mm=p.tolist(),status='OK_ESTIMATE',valid_count=24,sample_count=30) for p in points]
-                with patch.object(rack_rivet,'detect_rows',side_effect=fixture.detector), patch.object(rack_rivet,'measure_with_fallback',side_effect=measures(fixture.xyz[indexes])):
-                    reference=rack_rivet.build_template(fixture.cloud,config,fixture.metadata,fixture.image)
-                recipe=RackLocationRecipe.objects.create(recipe_name=f'{layers}-{unloading}',layer_count=layers,
-                    roi_config={'cloud_center_config':config,'cloud_center_reference':reference},max_offset_x=10,max_offset_y=10,max_offset_z=10)
-                summary=rack_rivet.recipe_summary(recipe)
-                self.assertTrue(summary['ready'],summary)
-                self.assertEqual(summary['points'][0]['valid_count'],24)
-                moved=fixture.xyz.copy();moved[0]+=[1,2,3];moved[1]+=[-4,5,-6]
-                with patch.object(rack_rivet,'detect_rows',side_effect=fixture.detector), patch.object(rack_rivet,'measure_with_fallback',side_effect=measures(moved[indexes])), patch('apps.vision.rack_robot_points.workspace_context',return_value=fixture.context):
-                    payload=evaluate_cloud(recipe,fixture.cloud,fixture.metadata,camera_image=fixture.image)
-                self.assertTrue(payload['is_success'],payload['error_message'])
-                record=save_result(recipe,payload,layer_no=1)
-                adapter=PLCAdapter(MemoryPLCTransport())
-                device=Mock(adapter=adapter)
-                response=PlcVisionResultWriter(device_service=device).write(record)
-                self.assertTrue(response['success'])
-                expected_z=[0.0,3.0,0.0,0.0,0.0] if layers == 2 else [0.0,3.0,-6.0,0.0,0.0]
-                self.assertEqual([adapter.read_point(f'layer_delta_z1_{i}') for i in range(5)],expected_z)
-                self.assertEqual(record.result_data['robot_groups']['A']['translation_mm'],{'x':-2,'y':1,'z':3})
-                if layers == 3:
-                    self.assertEqual(record.result_data['robot_groups']['B']['translation_mm'],{'x':-5,'y':-4,'z':-6})
-                recipe.roi_config=copy.deepcopy(recipe.roi_config)
-                recipe.roi_config['cloud_center_config']['selected_row']='top'
-                self.assertFalse(dual_group_position(payload,recipe)['is_success'])
+                    config['rack_layout'] = 'unloading'
+                recipe = RackLocationRecipe.objects.create(recipe_name=f'{layers}-{unloading}',
+                    layer_count=layers, roi_config={'cloud_center_config': config})
+                with patch('apps.vision.rack_robot_points.workspace_context', return_value=fixture.context), patch.object(
+                        rack_rivet, 'detect_rows', side_effect=fixture.detector), patch.object(
+                        rack_rivet, 'measure_with_fallback', side_effect=[{'xyz_mm': p.tolist(), 'status': 'OK_ESTIMATE'} for p in fixture.xyz[:layers-1]]):
+                    summary = rack_rivet.recipe_summary(recipe)
+                    self.assertTrue(summary['ready'], summary)
+                    self.assertFalse(summary['template_required'])
+                    payload = evaluate_cloud(recipe, fixture.cloud, fixture.metadata, camera_image=fixture.image)
+                self.assertTrue(payload['is_success'], payload)
+                np.testing.assert_allclose(payload['robot_result']['current'], [[90,220,1300], [50,220,1300]][:layers-1])
+                record = save_result(recipe, payload, layer_no=1)
+                device = Mock()
+                self.assertFalse(PlcVisionResultWriter(device_service=device).write(record)['success'])
+                device.adapter.send_rack_offsets.assert_not_called()
 
     def test_2d_endpoints_retired_and_data_preserved(self):
         from .models import VisionRecipe
@@ -305,7 +284,7 @@ class RivetRecipeContractTests(TestCase):
         self.assertNotContains(page,'泡棉检测配方')
         self.assertNotContains(self.client.get('/vision/foam-inspector/?legacy=1'),'单图 / 原配方示教')
 
-    def test_layer_changes_invalidate_template_without_erasing_coordinates(self):
+    def test_layer_changes_sync_configuration_and_preserve_historical_template(self):
         import json
         from .models import RackLocationRecipe
         fixture=RivetTests();fixture.setUp()
@@ -315,10 +294,12 @@ class RivetRecipeContractTests(TestCase):
         response=self.client.patch('/vision/api/vision/3d/recipes/',json.dumps({'id':recipe.pk,'layer_count':2}),content_type='application/json')
         self.assertEqual(response.status_code,200,response.content)
         recipe.refresh_from_db()
-        self.assertFalse(rack_rivet.recipe_summary(recipe)['template_ready'])
+        self.assertFalse(rack_rivet.recipe_summary(recipe)['template_required'])
+        self.assertEqual(recipe.roi_config['cloud_center_config']['rack_layers'], 2)
         self.assertEqual(recipe.roi_config['cloud_center_reference'],ref)
         detail=self.client.get(f'/vision/api/vision/3d/recipes/?id={recipe.pk}').json()['recipes'][0]
-        self.assertEqual(len(detail['rivet_template']['points']),2)
+        self.assertFalse(detail['rivet_template']['template_required'])
+        self.assertEqual(detail['rivet_template']['point_names'], ['P1'])
 
 
 class FourLayerRivetTests(TestCase):
@@ -346,49 +327,29 @@ class FourLayerRivetTests(TestCase):
                 'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
             return evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image, layer_no=4)
 
-    def test_three_crossbar_offsets_publish_all_three_groups(self):
+    def test_three_crossbars_preserve_absolute_coordinates_and_reject_plc(self):
         from unittest.mock import Mock
         from .rack_cloud_service import save_result
         from .rack_location import PlcVisionResultWriter
-        from apps.devices.plc_position_debug import dual_group_position
-        summary = rack_rivet.recipe_summary(self.recipe)
-        self.assertTrue(summary['ready'], summary)
+        with patch('apps.vision.rack_robot_points.workspace_context', return_value=self.fixture.context):
+            self.assertTrue(rack_rivet.recipe_summary(self.recipe)['ready'])
         payload = self.evaluate()
-        self.assertTrue(payload['is_success'], payload['error_message'])
-        self.assertEqual([p['name'] for p in payload['result']['points']], ['P1', 'P2', 'P3'])
-        np.testing.assert_allclose(payload['result']['delta_camera_mm'], [[1,2,3], [-4,5,-6], [7,-8,9]])
-        np.testing.assert_allclose(payload['robot_result']['offsets'], [[-2,1,3], [-5,-4,-6], [8,7,9]])
-        self.assertEqual(set(payload['robot_groups']), {'A', 'B', 'C'})
-        self.assertTrue(payload['plc_publish_allowed'])
-        self.assertFalse(payload['plc_partial_groups'])
-        self.assertEqual(payload['local_only_groups'], [])
-        self.assertEqual(payload['plc_written_groups'], ['A', 'B', 'C'])
-        self.assertTrue(payload['plc_payload']['compensation_valid'])
-        self.assertTrue(payload['robot_groups']['A']['plc_publish_allowed'])
-        self.assertTrue(payload['robot_groups']['B']['plc_publish_allowed'])
-        self.assertTrue(payload['robot_groups']['C']['plc_publish_allowed'])
-        self.assertEqual(payload['plc_payload']['z_compensations'], [0.0, 3.0, -6.0, 9.0, 0.0])
-        converted = dual_group_position(payload, self.recipe)
-        self.assertTrue(converted['is_success'])
-        self.assertEqual(converted['plc_omitted_groups'], [])
-        self.assertEqual(converted['z_compensations'], [0.0, 3.0, -6.0, 9.0, 0.0])
+        self.assertTrue(payload['is_success'], payload)
+        self.assertEqual([p['name'] for p in payload['robot_points']], ['P1', 'P2', 'P3'])
+        np.testing.assert_allclose(payload['robot_result']['current'], [[88,221,1303], [45,216,1294], [18,227,1309]])
+        self.assertNotIn('robot_groups', payload)
+        self.assertFalse(payload['plc_publish_allowed'])
         record = save_result(self.recipe, payload, layer_no=4)
         record.refresh_from_db()
-        self.assertEqual(record.result_data['robot_groups']['C']['translation_mm'], {'x':8, 'y':7, 'z':9})
+        self.assertEqual(record.result_data['robot_points'], payload['robot_points'])
         device = Mock()
-        device.adapter.send_rack_offsets.return_value = {'success': True}
-        response = PlcVisionResultWriter(device_service=device).write(record)
-        self.assertTrue(response['success'], response)
-        sent = device.adapter.send_rack_offsets.call_args.args[0]
-        self.assertEqual((sent['compensation_x'], sent['compensation_y'], sent['compensation_z']), (-2.0, 1.0, 3.0))
-        self.assertEqual((sent['compensation_x2'], sent['compensation_y2'], sent['compensation_z2']), (-5.0, -4.0, -6.0))
-        self.assertEqual((sent['compensation_x3'], sent['compensation_y3'], sent['compensation_z3']), (8.0, 7.0, 9.0))
-        self.assertEqual(sent['z_compensations'], [0.0, 3.0, -6.0, 9.0, 0.0])
+        self.assertFalse(PlcVisionResultWriter(device_service=device).write(record)['success'])
+        device.adapter.send_rack_offsets.assert_not_called()
 
-    def test_third_crossbar_limit_is_checked(self):
+    def test_absolute_position_is_not_compared_to_retired_offset_limit(self):
         payload = self.evaluate([[0,0,0], [0,0,0], [0,0,11]])
-        self.assertFalse(payload['is_success'])
-        self.assertIn('C组', payload['error_message'])
+        self.assertTrue(payload['is_success'], payload)
+        self.assertEqual(payload['robot_points'][2]['xyz'], [10., 220., 1311.])
         self.assertFalse(payload['plc_publish_allowed'])
 
     def test_any_two_rivets_continue_local_calculation_without_reindexing(self):
@@ -402,15 +363,12 @@ class FourLayerRivetTests(TestCase):
                         'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
                     payload = evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image)
                 self.assertTrue(payload['is_success'], payload['error_message'])
-                self.assertIsNone(payload['result']['delta_camera_mm'][missing])
-                self.assertIsNone(payload['robot_result']['offsets'][missing])
-                self.assertNotIn('ABC'[missing], payload['robot_groups'])
-                self.assertTrue(payload['plc_publish_allowed'])
-                expected_z = [0.0, 3.0, 3.0, 3.0, 0.0]
-                expected_z[missing + 1] = 0.0
-                self.assertEqual(payload['plc_payload']['z_compensations'], expected_z)
+                self.assertIsNone(payload['robot_result']['current'][missing])
+                self.assertFalse(payload['robot_points'][missing]['success'])
+                self.assertEqual(payload['robot_points'][missing]['name'], f'P{missing+1}')
+                self.assertFalse(payload['plc_publish_allowed'])
                 for i in set(range(3)) - {missing}:
-                    np.testing.assert_allclose(payload['robot_result']['offsets'][i], [-2, 1, 3])
+                    np.testing.assert_allclose(payload['robot_result']['current'][i], [88 - i*40, 221, 1303])
 
     def test_only_one_valid_rivet_is_ng_and_partial_template_is_saved(self):
         f = self.fixture
@@ -428,36 +386,24 @@ class FourLayerRivetTests(TestCase):
         self.assertFalse(payload['is_success'])
         self.assertFalse(payload['plc_publish_allowed'])
 
-    def test_partial_template_compares_only_matching_valid_points(self):
-        f = self.fixture
+    def test_retired_partial_template_does_not_limit_current_coordinates(self):
         for valid_indexes in ((0, 1), (0,), ()):
-            samples = [dict(xyz_mm=p.tolist(), status='OK_ESTIMATE') if i in valid_indexes
-                       else dict(xyz_mm=None, status='NO_DEPTH') for i, p in enumerate(f.xyz)]
-            with patch.object(rack_rivet, 'detect_rows', side_effect=f.detector), patch.object(
-                    rack_rivet, 'measure_with_fallback', side_effect=samples):
-                if not valid_indexes:
-                    with self.assertRaisesRegex(ValueError, '没有有效'):
-                        rack_rivet.build_template(f.cloud, f.config, f.metadata, f.image)
-                    continue
-                reference = rack_rivet.build_template(f.cloud, f.config, f.metadata, f.image)
-            self.recipe.roi_config['cloud_center_reference'] = reference
-            self.recipe.save(update_fields=['roi_config'])
-            self.recipe.refresh_from_db()
-            self.assertEqual(rack_rivet.recipe_summary(self.recipe)['ready'], len(valid_indexes) >= 2)
-            payload = self.evaluate([[1, 2, 3]] * 3)
-            self.assertEqual(payload['is_success'], len(valid_indexes) >= 2)
-            self.assertIsNone(payload['result']['delta_camera_mm'][2])
-            self.assertIn('P3', payload['local_calculation']['skipped_points'])
-            if len(valid_indexes) >= 2:
-                self.assertEqual(set(payload['robot_groups']), {'A', 'B'})
-                self.assertEqual(payload['robot_result']['offsets'], [[-2., 1., 3.], [-2., 1., 3.], None])
-                # Two current points alone are insufficient if only one matches the template.
-                current = f.measurement(f.xyz)
-                current['points'][0].update(success=False, xyz=None)
-                with self.assertRaisesRegex(ValueError, '同编号'):
-                    robot_point_difference(current, reference, f.context)
+            with self.subTest(valid_indexes=valid_indexes):
+                reference = copy.deepcopy(self.reference)
+                for i, point in enumerate(reference['measurement']['points']):
+                    if i not in valid_indexes:
+                        point.update(success=False, xyz=None)
+                self.recipe.roi_config['cloud_center_reference'] = reference
+                self.recipe.save(update_fields=['roi_config'])
+                with patch('apps.vision.rack_robot_points.workspace_context', return_value=self.fixture.context):
+                    self.assertTrue(rack_rivet.recipe_summary(self.recipe)['ready'])
+                payload = self.evaluate([[1,2,3]] * 3)
+                self.assertTrue(payload['is_success'], payload)
+                np.testing.assert_allclose(payload['robot_result']['current'], [[88,221,1303], [48,221,1303], [8,221,1303]])
+                self.recipe.refresh_from_db()
+                self.assertEqual(self.recipe.roi_config['cloud_center_reference'], reference)
 
-    def test_canvas_loads_partial_template_without_converting_missing_coordinates(self):
+    def test_canvas_ignores_partial_reference_without_erasing_it(self):
         import json
         import tempfile
         from pathlib import Path
@@ -478,12 +424,10 @@ class FourLayerRivetTests(TestCase):
                     response = self.client.post(reverse('vision:rack_dual_point_prepare'),
                         json.dumps({'recipe_id': self.recipe.pk}), content_type='application/json')
                 self.assertEqual(response.status_code, 200, response.content)
-                measurement = response.json()['reference']['measurement']
-                self.assertEqual(measurement['points'], points)
-                if count:
-                    np.testing.assert_allclose(measurement['center_xyz'], self.fixture.xyz[:count].mean(axis=0))
-                else:
-                    self.assertIsNone(measurement['center_xyz'])
+                self.assertIsNone(response.json()['reference'])
+                self.assertEqual(response.json()['config']['rack_layers'], 4)
+                self.recipe.refresh_from_db()
+                self.assertEqual(self.recipe.roi_config['cloud_center_reference']['measurement']['points'], points)
 
     def test_local_partial_calculation_persists_data_and_linked_log(self):
         from apps.devices.models import PLCListenerLog
@@ -505,16 +449,15 @@ class FourLayerRivetTests(TestCase):
                 calculation = record.result_data['local_calculation']
                 self.assertEqual(record.is_success, len(missing) == 1)
                 self.assertEqual(calculation['valid_roi_count'], 3 - len(missing))
-                self.assertEqual(calculation['skipped_points'], [f'P{i+1}' for i in missing])
-                self.assertIsNone(calculation['points'][2]['robot_offset_mm'])
+                self.assertEqual([p['name'] for p in calculation['points'] if not p['success']], [f'P{i+1}' for i in missing])
+                self.assertIsNone(calculation['points'][2]['robot_xyz_mm'])
                 self.assertEqual(calculation['points'][2]['status'], '三维取点未通过：NO_DEPTH')
                 if len(missing) == 1:
-                    self.assertEqual(calculation['points'][0]['robot_offset_mm'], {'x': -2., 'y': 1., 'z': 3.})
-                log = PLCListenerLog.objects.filter(event_code='vision.local_calculation_completed').latest('pk')
-                self.assertEqual(log.context['result_id'], record.pk)
-                self.assertEqual(log.context['task_id'], record.vision_task_id)
-                self.assertEqual(log.context['local_calculation'], calculation)
-                self.assertIn('本步骤未写 PLC', log.message)
+                    self.assertEqual(calculation['points'][0]['robot_xyz_mm'], [88., 221., 1303.])
+                log = PLCListenerLog.objects.filter(event_code='vision.result').latest('pk')
+                self.assertEqual(log.context['recipe_id'], self.recipe.pk)
+                self.assertEqual(log.context['robot_points'], payload['robot_points'])
+                self.assertEqual(log.level, 'INFO' if len(missing) == 1 else 'ERROR')
 
     def test_automatic_rows_do_not_require_legacy_rois(self):
         from .rack_cloud_roi import config_status
@@ -536,7 +479,7 @@ class FourLayerRivetTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
 
 
-    def test_workbench_response_marks_four_layer_partial_plc_output(self):
+    def test_workbench_returns_four_layer_absolute_coordinates_without_plc_output(self):
         import json
         import tempfile
         from pathlib import Path
@@ -560,14 +503,12 @@ class FourLayerRivetTests(TestCase):
             self.assertEqual(response.status_code,200,response.content)
             result=response.json()
             self.assertTrue(result['is_success'],result)
-            self.assertFalse(result['detection_only'])
-            self.assertFalse(result['plc_partial_groups'])
-            self.assertEqual(result['local_only_groups'], [])
-            self.assertTrue(result['plc_publish_allowed'])
-            self.assertIn('层高 Z 补偿', result['plc_note'])
-            self.assertEqual(len(result['robot_result']['offsets']),3)
+            self.assertTrue(result['detection_only'])
+            self.assertFalse(result['plc_publish_allowed'])
+            self.assertIn('不写入 PLC', result['plc_note'])
+            self.assertEqual(len(result['robot_points']), 3)
 
-    def test_legacy_template_with_candidate_xyz_computes_all_three_groups(self):
+    def test_legacy_candidate_coordinates_do_not_replace_current_measurements(self):
         f = self.fixture
         legacy_ref = copy.deepcopy(self.reference)
         legacy_ref['measurement']['points'][1].update(success=False, xyz=None, status='UNSTABLE_DEPTH')
@@ -580,7 +521,6 @@ class FourLayerRivetTests(TestCase):
         self.recipe.save(update_fields=['roi_config'])
         payload = self.evaluate([[1, 2, 3], [-4, 5, -6], [7, -8, 9]])
         self.assertTrue(payload['is_success'], payload['error_message'])
-        self.assertTrue(payload['plc_publish_allowed'], payload['plc_block_reason'])
-        self.assertEqual(set(payload['robot_groups']), {'A', 'B', 'C'})
-        self.assertEqual(payload['local_calculation']['skipped_points'], [])
-        np.testing.assert_allclose(payload['robot_result']['offsets'], [[-2, 1, 3], [-5, -4, -6], [8, 7, 9]])
+        self.assertFalse(payload['plc_publish_allowed'])
+        self.assertTrue(all(p['success'] for p in payload['robot_points']))
+        np.testing.assert_allclose(payload['robot_result']['current'], [[88,221,1303], [45,216,1294], [18,227,1309]])

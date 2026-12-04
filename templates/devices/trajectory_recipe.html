@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}机器人轨迹配方 - AutomaticBoxing{% endblock %}
+{% block page_class %}page-full-width{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'devices/status.css' %}">
+<style>
+.rack-toolbar,.rack-actions{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:22px 0}.rack-toolbar input{width:180px}.rack-toolbar select{min-width:110px}.rack-scroll{overflow:auto}.rack-table{width:100%;min-width:1000px;border-collapse:collapse}.rack-table th,.rack-table td{border:2px solid #cbd5e1;padding:10px}.rack-table th{background:#e2e8f0;text-align:center}.rack-table td{height:78px}.rack-table td:first-child{background:white;text-align:center;min-width:160px}.rack-table td:nth-child(2){background:#d9f3fa}.rack-table td:nth-child(3){background:#fff7b3}.rack-table td:nth-child(4){background:#e2f0d9}.rack-table td:last-child{background:#eff6ff;min-width:130px}.rack-table td.endpoint{background:#e2e8f0}.rack-table small{display:block;color:#64748b;font-size:13px}.rack-table input{display:block;width:100%;box-sizing:border-box;background:transparent;border:0;text-align:right;font-size:19px;padding:8px}.rack-table input:focus{outline:2px solid #2563eb}.rack-table output{float:right;color:#1d4ed8;font-size:21px;font-weight:700}.rack-table .z-label{color:#64748b}#rack-status{color:#155e75}#rack-status.error{color:#b91c1c}
+.rack-detail-table{width:100%;border-collapse:collapse;margin:12px 0}.rack-detail-table th,.rack-detail-table td{border:1px solid #cbd5e1;padding:10px;text-align:left}.rack-detail-table th{background:#e2e8f0}
+</style>{% endblock %}
+{% block content %}
+<p><a href="{% url 'devices:settings' %}">← 返回设备设置</a></p>
+<section class="mapping-library">
+<h1>机器人轨迹配方</h1>
+{% csrf_token %}
+<div class="rack-toolbar"><label>料架层数 <select id="rack-layers" aria-label="选择料架层数"></select></label><label><span id="rack-shift-label-1">料架1换算差值</span>（mm） <input id="rack-shift-1" placeholder="3D触发1使用" inputmode="decimal"></label><label><span id="rack-shift-label-2">料架2换算差值</span>（mm） <input id="rack-shift-2" placeholder="3D触发2使用" inputmode="decimal"></label><button data-action="save" type="button">保存当前层数配方</button></div>
+<div class="rack-scroll"><table class="rack-table"><thead><tr><th>横杆（上 → 下）</th><th>杆位置计算的高度（直尺测量）</th><th>杆位置理论的高度（标准位置）</th><th>拍照实际坐标</th><th>给机器人偏差</th></tr></thead><tbody id="rack-rows"></tbody></table></div>
+<div class="rack-actions"><label>验证料架 <select id="rack-preview-slot"><option value="1">料架1</option><option value="2">料架2</option></select></label><button id="rack-preview" type="button">手动验证计算</button></div>
+
+
+<p>顶部输出取铆钉1所在杆的标准位置减同杆直尺高度：2／3／4／5 层分别用 1／2／3／4 号杆计算 Z1／Z2／Z3／Z4。例如 1700 − 1612 = 88 mm，不再叠加顶部差值。</p>
+<p id="rack-preview-status" role="status" aria-live="polite"></p>
+<div id="rack-calculation-details" class="rack-scroll"></div>
+<h2>NG重写PLC配置</h2>
+
+<div id="rack-ng" class="rack-toolbar"></div>
+<p id="rack-status" role="status" aria-live="polite"></p>
+</section>
+{{ initial|json_script:"rack-initial" }}
+{{ recipes_by_layers|json_script:"rack-recipes" }}
+<script src="{% static 'devices/trajectory_recipe.js' %}?v=20261204-p1-ruler-11"></script>
+{% endblock %}

@@ -1,11 +1,13 @@
 from django.urls import path
 
-from . import views, mapping_views
+from . import views, mapping_views, trajectory_recipe
 
 app_name = 'devices'
 
 urlpatterns = [
-    path('robot-trajectory/', views.robot_trajectory_page, name='robot_trajectory'),
+    path('log-records/', views.log_records, name='log_records'),
+    path('api/plc-monitor/', views.api_plc_monitor, name='api_plc_monitor'),
+    path('robot-trajectory-recipe/', trajectory_recipe.page, name='robot_trajectory_recipe'),
     path('api/manual-debug/', views.api_manual_debug, name='api_manual_debug'),
     path('api/plc-listener-debug/', views.api_plc_listener_debug, name='api_plc_listener_debug'),
     path('api/plc-logs/', views.api_plc_logs, name='api_plc_logs'),

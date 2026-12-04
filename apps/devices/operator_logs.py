@@ -178,8 +178,14 @@ def local_message(row):
             message = f'PLC 写入失败：{label} = {_plc_value_text(context.get("value"))}{suffix}；{outcome}'
         else:
             message = f'PLC 写入：{label} = {_plc_value_text(context.get("value"))}{suffix}'
-    elif code == 'plc.write_verified':
+    elif code in ('plc.write_verified', 'plc.batch_write_failed'):
         message = outcome or '补偿值已写入 PLC，并已读取核对。'
+        if code == 'plc.batch_write_failed':
+            message = f'PLC 回写未确认成功：{cause}；{message}'
+        if context.get('address_range'):
+            message += f" [{context['address_range']}]"
+        if context.get('fallback_used'):
+            message += '；使用配方备用 Z 计算'
         z_values = context.get('z_values')
         values = context.get('values')
         parts = []
@@ -188,7 +194,7 @@ def local_message(row):
             if slot not in (1, 2):
                 slot = 2 if any(k.startswith('layer_delta_z2_') for k in z_values) else 1
             z_items = [
-                f'Z_{slot}[{idx}]={float(z_values[f"layer_delta_z{slot}_{idx}"]):+.2f}'
+                f'Z_{slot}[{idx}]={float(z_values[f"layer_delta_z{slot}_{idx}"]):+.9g}'
                 for idx in range(5)
                 if isinstance(z_values.get(f'layer_delta_z{slot}_{idx}'), (int, float))
             ]
@@ -207,6 +213,12 @@ def local_message(row):
             message = f'{message}（{"；".join(parts)}）'
     elif code == 'plc.write_retry':
         message = f'写入 PLC 后核对未通过：{cause} 系统会重试写入，不会重复拍照。'
+    elif code == 'vision.result':
+        message = '；'.join(part for part in (cause, action, outcome) if part)
+        if context.get('fallback_used'):
+            message += f"；备用机器人 Z：{context.get('fallback_source', {}).get('robot_z', [])}"
+        if context.get('z_compensations') is not None:
+            message += f"；计算偏差：{context['z_compensations']}（实际写入值见 PLC 回读日志）"
     elif row.cause or row.action or row.outcome:
         message = '；'.join(part for part in (cause, action, outcome) if part)
     else:
@@ -267,9 +279,9 @@ def compact_repeated_errors(entries):
             result.append(entry)
             continue
         if code == 'plc.heartbeat_failed':
-            key = (source, code, trace)
+            key = (source, code, trace, message)
         elif code == 'mes.transport_error' or is_connection_error:
-            key = (source, code, message)
+            key = (source, code, trace, message)
         else:
             key = (source, family, trace)
         if key not in groups:

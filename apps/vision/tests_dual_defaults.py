@@ -64,7 +64,7 @@ class DualDefaultsTests(TestCase):
         poll(False,False)
         self.assertEqual(get_default_recipe('rack'),self.first)
         poll(True,True)
-        with self.assertRaisesRegex(ValueError,'冲突'): current_selection()
+        with self.assertRaisesRegex(ValueError,'工作料框不唯一'): current_selection()
         poll(False,True)
         self.assertEqual(get_default_recipe('rack'),self.second)
 
@@ -96,12 +96,14 @@ class DualDefaultsTests(TestCase):
                 gateway._capture_position_job({'rack_slot':2}, task, recipe)
         acquire.assert_called_once_with(recipe_id=self.second.pk)
 
-    def test_page_contains_two_independent_selects(self):
+    def test_page_explains_automatic_selection_without_manual_defaults(self):
         response=self.client.get('/vision/recipes/')
-        self.assertContains(response,'料框1默认配方')
-        self.assertContains(response,'料框2默认配方')
-        self.assertContains(response,'id="rp-default-1"')
-        self.assertContains(response,'id="rp-default-2"')
+        self.assertContains(response,'自动选用对应的 2／3／4 层启用配方')
+        self.assertContains(response,'id="rp-auto-selection"')
+        self.assertNotContains(response,'id="rp-default-1"')
+        self.assertNotContains(response,'id="rp-default-2"')
+        self.assertNotContains(response,'name="capture_pose_slot"')
+
 
 
     def test_same_recipe_on_both_slots_invalidates_old_foam_ok(self):

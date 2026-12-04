@@ -69,3 +69,8 @@ html.comm-detail-open,html.comm-detail-open body{overflow:hidden!important;overs
 @media(max-width:540px){#mes-communication > .mes-manual-debug{padding:0 14px}.mes-debug-hint{display:block;margin:8px 0 0}}
 
 .mes-binding-table{min-width:1350px;table-layout:auto}.mes-binding-table th{white-space:nowrap}.mes-binding-table [data-mes-field]{min-width:70px}.mes-binding-table [data-mes-field="mes_pkg_type_code"]{min-width:140px}
+
+.binding-code-row{padding:4px 8px;border-radius:4px;margin:3px 0;overflow-wrap:anywhere}
+.binding-code-row.is-failed{background:#fecaca;color:#7f1d1d}
+.binding-code-row.is-manual{background:#fef08a;color:#713f12}
+.binding-code-row.is-manual-failed{background:linear-gradient(90deg,#fef08a 0%,#fef08a 50%,#fecaca 50%,#fecaca 100%);color:#713f12}

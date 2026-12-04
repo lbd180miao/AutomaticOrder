@@ -48,14 +48,18 @@ function readRowCodes(row) {
   const all = [];
   const bound = [];
   const pending = [];
+  const queued = [];
+  const failed = [];
   rows.forEach(item => {
     const code = (item.dataset.code || item.querySelector('.binding-code-text')?.textContent || '').trim();
     if (!code) return;
     all.push(code);
+    if (item.dataset.queued === '1') queued.push(code);
     if (item.dataset.bound === '1') bound.push(code);
-    else pending.push(code);
+    else if (item.dataset.queued === '1') pending.push(code);
+    else failed.push(code);
   });
-  return {all, bound, pending};
+  return {all, bound, pending, queued, failed};
 }
 
 document.querySelectorAll('.binding-rack, .binding-products, .binding-bin').forEach(cell => {
@@ -156,8 +160,21 @@ function openEditor(button) {
       productsInput.value = codes.pending.join('\n');
       productsHint.textContent = '每行一个；此处仅维护新增或尚未绑定 MES 的条码，保存后再点击「手动封箱」依次绑定并封箱。';
     } else {
-      productsInput.value = codes.all.join('\n');
+      productsInput.value = codes.pending.join('\n');
     }
+    if (codes.failed.length) {
+      boundSection.hidden = false;
+      codes.failed.forEach(code => {
+        const chip = document.createElement('span');
+        chip.className = Array.from(row.querySelectorAll('.binding-code-row'))
+          .find(item => item.dataset.code === code)?.className || 'binding-code-row is-failed';
+        chip.textContent = code + '（异常保留，人工处理）';
+        boundList.appendChild(chip);
+      });
+    }
+    productsInput.name = 'pending_product_codes';
+    productsLabel.textContent = '新增 / 待绑产品条码';
+    productsHint.textContent = '每行一个；异常条码保留供人工处理，不重复提交。新增条码保存后显示黄色，点击手动封箱提交 MES。';
   }
   editor.showModal();
   if (bindingForm.elements.rack_code.readOnly) productsInput.focus();
@@ -225,9 +242,9 @@ if (sealDialog && sealForm) {
     rackEl.textContent = button.dataset.rack || button.dataset.rackLabel || '未扫料框码';
     statusEl.textContent = button.dataset.statusLabel || button.dataset.status;
     const qtyParts = [expected > 0 ? `已绑 ${boundCount} / 期望 ${expected}` : `已绑 ${boundCount} 件（期望容量由 MES 返回）`];
-    if (codes.pending.length > 0) qtyParts.push(`本次待绑 ${codes.pending.length} 件`);
+    if (codes.queued.length > 0) qtyParts.push(`本次待绑 ${codes.queued.length} 件`);
     qtyEl.textContent = qtyParts.join(' · ');
-    pendingEl.textContent = codes.pending.length > 0 ? codes.pending.join('、') : '无新增待绑条码（将直接校验数量并尝试封箱）';
+    pendingEl.textContent = codes.queued.length > 0 ? codes.queued.join('、') : '无新增待绑条码（将直接校验数量并尝试封箱）';
     forceBox.hidden = true;
     forceCheck.checked = false;
     partialReason.value = '';

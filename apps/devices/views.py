@@ -36,7 +36,45 @@ from .plc_db100 import (
 
 
 PLC_POINT_DEFINITIONS = DB100_POINTS
+INSPECTION_PRIMARY_POINTS = frozenset((
+    'product_barcode', 'scan_complete', 'rack_barcode', 'rack_barcode_2',
+    'rack_working', 'rack_working_2', 'heartbeat',
+))
 logger = logging.getLogger(__name__)
+
+
+@require_http_methods(['GET'])
+def api_plc_monitor(request):
+    """Read-only live values for the expanded inspection panels."""
+    from .services import get_plc_adapter
+    direction = request.GET.get('direction', 'IN')
+    if direction not in ('IN', 'OUT'):
+        return JsonResponse({'error': '无效的点位方向'}, status=400)
+    profile = get_active_profile()
+    rows = [{
+        'name': point.name, 'description': point.description,
+        'address': format_db_address(point.data_type, point.offset, point.bit, db_number=profile.db_number),
+        'data_type': point.data_type, 'value': None, 'error': '',
+        'shown_in_primary': point.name in INSPECTION_PRIMARY_POINTS,
+    } for point in profile.points if point.direction == direction]
+    adapter = None
+    error = ''
+    try:
+        adapter = get_plc_adapter()
+        for row in rows:
+            try:
+                row['value'] = adapter.read_point(row['name'])
+            except ValueError as exc:
+                row['error'] = str(exc)
+    except Exception as exc:
+        error = str(exc)
+        for row in rows:
+            row.update(value=None, error=error)
+    finally:
+        _close_debug_plc(adapter)
+    response = JsonResponse({'points': rows, 'error': error, 'checked_at': timezone.now().isoformat()})
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 def api_device_health(request):
@@ -153,6 +191,8 @@ PLC_SCENES = (
             ('料框码 2', 'rack_barcode_2', 'DBB188', 'IN', 'text'),
             ('料架种类 1', 'rack_type_code', 'DBW98', 'OUT', 'text'),
             ('料架种类 2', 'rack_type_code_2', 'DBW100', 'OUT', 'text'),
+            ('料框处理完成确认', 'rack_done', 'DBX70.5', 'OUT', 'trigger'),
+            ('料框处理结果', 'rack_result', 'DBX70.6', 'OUT', 'result'),
         ),
     },
     {
@@ -162,16 +202,16 @@ PLC_SCENES = (
         'points': (
             ('3D 定位触发 1', 'position_trigger', 'DBX210.3', 'IN', 'trigger'),
             ('3D 定位触发 2', 'position_trigger_2', 'DBX211.1', 'IN', 'trigger'),
-            ('料架1 Z_1[0]', 'layer_delta_z1_0', 'DBD212', 'OUT', 'real'),
-            ('料架1 Z_1[1]', 'layer_delta_z1_1', 'DBD216', 'OUT', 'real'),
-            ('料架1 Z_1[2]', 'layer_delta_z1_2', 'DBD220', 'OUT', 'real'),
-            ('料架1 Z_1[3]', 'layer_delta_z1_3', 'DBD224', 'OUT', 'real'),
-            ('料架1 Z_1[4]', 'layer_delta_z1_4', 'DBD228', 'OUT', 'real'),
-            ('料架2 Z_2[0]', 'layer_delta_z2_0', 'DBD232', 'OUT', 'real'),
-            ('料架2 Z_2[1]', 'layer_delta_z2_1', 'DBD236', 'OUT', 'real'),
-            ('料架2 Z_2[2]', 'layer_delta_z2_2', 'DBD240', 'OUT', 'real'),
-            ('料架2 Z_2[3]', 'layer_delta_z2_3', 'DBD244', 'OUT', 'real'),
-            ('料架2 Z_2[4]', 'layer_delta_z2_4', 'DBD248', 'OUT', 'real'),
+            ('料架1 Z_1[0]', 'layer_delta_z1_0', 'DBD102', 'OUT', 'real'),
+            ('料架1 Z_1[1]', 'layer_delta_z1_1', 'DBD106', 'OUT', 'real'),
+            ('料架1 Z_1[2]', 'layer_delta_z1_2', 'DBD110', 'OUT', 'real'),
+            ('料架1 Z_1[3]', 'layer_delta_z1_3', 'DBD114', 'OUT', 'real'),
+            ('料架1 Z_1[4]', 'layer_delta_z1_4', 'DBD118', 'OUT', 'real'),
+            ('料架2 Z_2[0]', 'layer_delta_z2_0', 'DBD122', 'OUT', 'real'),
+            ('料架2 Z_2[1]', 'layer_delta_z2_1', 'DBD126', 'OUT', 'real'),
+            ('料架2 Z_2[2]', 'layer_delta_z2_2', 'DBD130', 'OUT', 'real'),
+            ('料架2 Z_2[3]', 'layer_delta_z2_3', 'DBD134', 'OUT', 'real'),
+            ('料架2 Z_2[4]', 'layer_delta_z2_4', 'DBD138', 'OUT', 'real'),
         ),
     },
     {
@@ -187,6 +227,8 @@ PLC_SCENES = (
         'points': (
             ('MES 封箱上传触发 1', 'boxing_trigger', 'DBX210.5', 'IN', 'trigger'),
             ('MES 封箱上传触发 2', 'boxing_trigger_2', 'DBX210.6', 'IN', 'trigger'),
+            ('MES 封箱上传完成', 'mes_upload_done', 'DBX96.2', 'OUT', 'trigger'),
+            ('MES 封箱上传结果', 'mes_upload_success', 'DBX96.3', 'OUT', 'result'),
         ),
     },
 )
@@ -371,6 +413,24 @@ def _rack_overlay(record, image):
                     center_label='匹配中心' if result.get('success') else '候选中心')
 
 
+def _rack_recovery_slot(task, result):
+    """Use this capture's saved slot, never the currently active rack."""
+    data = result.result_data if result else {}
+    slot = (data.get('recipe_config') or {}).get('rack_slot')
+    if str(slot) in ('1', '2'):
+        return int(slot)
+    if task:
+        from .models import PLCListenerLog
+        match = Q(context__task_id=task.pk)
+        if task.job_id:
+            match |= Q(context__job_id=task.job_id)
+        context = (PLCListenerLog.objects.filter(match, context__rack_slot__in=[1, 2, '1', '2'])
+                   .order_by('-pk').values_list('context', flat=True).first())
+        if context:
+            return int(context['rack_slot'])
+    return None
+
+
 def status(request):
     from datetime import datetime, time, timedelta
 
@@ -410,12 +470,19 @@ def status(request):
         rack_error = rack.error_message or rack.error_code
     if not rack_error and rack_task and rack_task.status == 'FAILED':
         rack_error = '本次定位失败，任务未记录具体原因，请检查检测日志。'
+    rack_ng = bool(rack_task and rack_task.status == 'FAILED') or bool(
+        rack and not rack.is_success and (not rack_task or rack_task.status != 'RUNNING'))
+    rack_recovery_slot = _rack_recovery_slot(rack_task, rack) if rack_ng else None
     template = 'devices/status.html'
     if section in ('inspections', 'rack', 'foam'):
         template = 'devices/latest_inspections.html'
     active_profile = get_active_profile()
     plc_point_meta = {
         pt.name: {
+            'description': pt.description,
+            'shown_in_primary': pt.name in INSPECTION_PRIMARY_POINTS,
+            'direction': pt.direction,
+            'data_type': pt.data_type,
             'address': format_db_address(pt.data_type, pt.offset, pt.bit, db_number=active_profile.db_number),
             'offset_text': format_offset_text(pt.data_type, pt.offset, pt.bit),
         }
@@ -425,6 +492,7 @@ def status(request):
         'show_process': show_process,
         'section': section, 'rack': rack, 'rack_task': rack_task, 'rack_image': rack_image, 'rack_overlay': rack_overlay,
         'rack_error': rack_error,
+        'rack_recovery_slot': rack_recovery_slot,
         'plc_db_number': active_profile.db_number,
         'plc_point_meta': plc_point_meta,
         'entries': [],
@@ -441,6 +509,19 @@ def status(request):
 
 def alarm_records(request):
     return render(request, 'devices/alarm_records.html')
+
+
+def log_records(request):
+    from django.http import HttpResponseBadRequest
+    from .inspection_events import log_context
+    try:
+        context = log_context(request)
+    except ValueError as exc:
+        return HttpResponseBadRequest(str(exc))
+    template = 'devices/inspection_log.html' if request.GET.get('section') == 'log' else 'devices/log_records.html'
+    response = render(request, template, context)
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 def signals(request):
@@ -764,7 +845,7 @@ def api_plc_position_debug(request, mode="position"):
                 if not foam and not 1 <= layer <= recipe.layer_count:
                     raise ValueError(f'层号必须在 1 到 {recipe.layer_count} 之间')
                 from .plc_db100 import normalize_rack_slot
-                rack_slot = 1 if foam else normalize_rack_slot(data.get('rack_slot') or getattr(recipe, 'capture_pose_slot', 1) or 1)
+                rack_slot = 1 if foam else normalize_rack_slot(data.get('rack_slot') or 1)
                 trigger_point = "foam_trigger" if foam else ("position_trigger_2" if rack_slot == 2 else "position_trigger")
                 trigger_pt = get_point(trigger_point)
                 trigger_address = format_db_address(trigger_pt.data_type, trigger_pt.offset, trigger_pt.bit)
@@ -1009,20 +1090,3 @@ def api_plc_listener_debug(request):
     from .listener_logs import record
     record('connection', '已恢复正常 PLC 上升沿触发逻辑')
     return JsonResponse(state)
-
-
-@require_http_methods(["GET", "POST"])
-def robot_trajectory_page(request):
-    from .trajectory import rows, save_values
-    trajectory_error = ''
-    trajectory_saved = False
-    if request.method == 'POST' and request.POST.get('action') == 'save_trajectory':
-        try:
-            save_values(request.POST)
-            trajectory_saved = True
-        except (ValueError, KeyError, TypeError) as exc:
-            trajectory_error = '保存失败：请完整填写 40 个有效数值。' + str(exc)
-    return render(request, 'devices/robot_trajectory.html', {
-        'trajectory_rows': rows(), 'trajectory_error': trajectory_error,
-        'trajectory_saved': trajectory_saved,
-    })

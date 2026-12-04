@@ -3,7 +3,7 @@
 The guardian never imports Django or camera SDKs and never retries production
 work. A native crash cannot be caught with Python's try/except in the worker.
 """
-from log_storage import log_path, LogOutput, cleanup
+from log_storage import log_path, LogOutput, cleanup, ConfiguredLogDirectory
 import logging
 import faulthandler
 import os
@@ -32,7 +32,8 @@ def run_logged(main, argv):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='backslashreplace', line_buffering=True)
-    log_dir = data_directory(argv) / 'logs'
+    log_directory = ConfiguredLogDirectory(data_directory(argv))
+    log_dir = log_directory()
     log_dir.mkdir(parents=True, exist_ok=True)
     # Retain the descriptor for the entire process lifetime (including atexit).
     global _fault_log
@@ -46,16 +47,19 @@ def run_logged(main, argv):
     def maintain_logs():
         global _fault_log
         day = datetime.now().date()
-        while not stopped.wait(60):
+        current_dir = log_dir
+        while not stopped.wait(1):
             try:
                 today = datetime.now().date()
-                if today != day:
-                    replacement = log_path(log_dir, filename, logging.ERROR).open('a', encoding='utf-8')
+                target_dir = log_directory()
+                if today != day or target_dir != current_dir:
+                    replacement = log_path(target_dir, filename, logging.ERROR).open('a', encoding='utf-8')
                     faulthandler.enable(file=replacement, all_threads=True)
                     old, _fault_log = _fault_log, replacement
                     old.close()
                     day = today
-                cleanup(log_dir, today)
+                    current_dir = target_dir
+                    cleanup(current_dir, today)
             except OSError:
                 pass
     threading.Thread(target=maintain_logs, daemon=True, name='log-retention').start()
@@ -63,7 +67,7 @@ def run_logged(main, argv):
         return main(argv)
     except Exception:
         traceback.print_exc()
-        with log_path(log_dir, 'startup-error.log', logging.ERROR).open('a', encoding='utf-8') as log:
+        with log_path(log_directory(), 'startup-error.log', logging.ERROR).open('a', encoding='utf-8') as log:
             log.write(f'\n[{datetime.now().isoformat()}]\n')
             traceback.print_exc(file=log)
         return 1
@@ -90,11 +94,12 @@ def supervise(argv):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(errors='backslashreplace', line_buffering=True)
-    log_dir = data_directory(argv) / 'logs'
+    log_directory = ConfiguredLogDirectory(data_directory(argv))
+    log_dir = log_directory()
     log_dir.mkdir(parents=True, exist_ok=True)
     output_path = log_dir / '日期' / '级别' / 'server.log'
     env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
-    with LogOutput(log_dir, 'server.log') as log:
+    with LogOutput(log_directory, 'server.log') as log:
         def report(message):
             log.write(message + '\n')
             try:
@@ -124,7 +129,7 @@ def supervise(argv):
             process.stdout.close()
         report(f'[{datetime.now().isoformat()}] {"ERROR" if code else "INFO"} Application exited: {code} (0x{code & 0xffffffff:08X})')
         if code:
-            report('程序异常退出，错误已保存到 logs。请保留日志用于排查。')
+            report('程序异常退出，错误已保存到配方配置的日志目录。请保留日志用于排查。')
             # Batch checks must terminate; a user double-clicking the EXE gets
             # a persistent error window, even for an access violation.
             if '--no-browser' not in argv and sys.stdin and sys.stdin.isatty():

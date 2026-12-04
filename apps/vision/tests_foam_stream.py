@@ -36,6 +36,23 @@ class TemporalTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             detector.update(2,{'left':FALLEN})
 
+    def test_both_sides_required_for_pass(self):
+        from .algorithms.foam_stream import annotate
+        for left, right in ((NORMAL, NORMAL), (NORMAL, UNKNOWN),
+                            (UNKNOWN, NORMAL), (UNKNOWN, UNKNOWN),
+                            (NORMAL, FALLEN), (FALLEN, NORMAL)):
+            detector = TemporalDecision(['left', 'right'])
+            for t in (0, .2, .4):
+                result = detector.update(t, {'left': left, 'right': right})
+            self.assertEqual(result['state'] == NORMAL, left == right == NORMAL)
+            result.update(timestamp=.4, elapsed_ms=1)
+            result['sides']['left']['polygon'] = [[.1,.3],[.4,.3],[.4,.8],[.1,.8]]
+            result['sides']['right']['polygon'] = [[.6,.3],[.9,.3],[.9,.8],[.6,.8]]
+            frame = annotate(np.zeros((200,400,3), np.uint8), result)
+            for side, x in (('left',40), ('right',240)):
+                expected = (80,210,70) if result['sides'][side]['state'] == NORMAL else (40,40,240)
+                self.assertEqual(tuple(frame[100,x]), expected)
+
     def test_right_side_alone_causes_ng(self):
         detector = TemporalDecision(['left','right'])
         for t in [0,.2,.4]:

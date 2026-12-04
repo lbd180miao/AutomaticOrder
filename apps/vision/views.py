@@ -1,4 +1,3 @@
-from .rack_robot_points import validate_capture_pose_slot
 import json
 import logging
 import shutil
@@ -465,13 +464,15 @@ def foam_inspector_interactive(request):
 
 def recipe_management(request):
     """视觉配方管理页面（独立页面）"""
-    from .recipe_paths import DEFAULT_HISTORY_3D_DIR, DEFAULT_VIDEO_2D_DIR, get_global_storage_paths
+    from .recipe_paths import DEFAULT_HISTORY_3D_DIR, DEFAULT_VIDEO_2D_DIR, DEFAULT_LOG_DIR, get_global_storage_paths
     storage = get_global_storage_paths()
     return render(request, 'vision/recipe_management.html', {
         'default_history_3d_dir': DEFAULT_HISTORY_3D_DIR,
         'default_video_2d_dir': DEFAULT_VIDEO_2D_DIR,
+        'default_log_dir': DEFAULT_LOG_DIR,
         'global_history_3d_dir': storage['history_3d_dir'],
         'global_video_2d_dir': storage['video_2d_dir'],
+        'global_log_dir': storage['log_dir'],
         'resolved_global_history_3d_dir': storage['resolved_history_3d_dir'],
         'resolved_global_video_2d_dir': storage['resolved_video_2d_dir'],
         'data_dir': str(getattr(settings, 'DATA_DIR', settings.BASE_DIR)),
@@ -1662,7 +1663,7 @@ def _merge_rack_roi_config(existing, incoming, *, stamp_measurement=False):
 
 def _serialize_rack_location_recipe(recipe):
     from .rack_cloud_roi import cloud_config
-    from .recipe_paths import effective_history_3d_dir_raw, effective_video_2d_dir_raw
+    from .recipe_paths import effective_history_3d_dir_raw, effective_video_2d_dir_raw, get_global_log_dir_raw
     return {
         'id': recipe.id,
         'recipe_name': recipe.recipe_name,
@@ -1674,7 +1675,6 @@ def _serialize_rack_location_recipe(recipe):
         'camera_device_id': recipe.camera_device_id,
         'camera_config_id': recipe.camera_config_id,
         'capture_pose_name': recipe.capture_pose_name,
-        'capture_pose_slot': recipe.capture_pose_slot,
         'standard_x': float(recipe.standard_x),
         'standard_y': float(recipe.standard_y),
         'standard_z': float(recipe.standard_z),
@@ -1689,6 +1689,7 @@ def _serialize_rack_location_recipe(recipe):
         'confidence_threshold': float(recipe.confidence_threshold),
         'history_3d_dir': effective_history_3d_dir_raw(recipe),
         'video_2d_dir': effective_video_2d_dir_raw(recipe),
+        'log_dir': get_global_log_dir_raw(),
         'enabled': recipe.enabled,
     }
 
@@ -1871,7 +1872,6 @@ def _save_rack_location_recipe_from_request(request, recipe=None):
     recipe.position_no = _as_int(data.get('position_no'), 1)
     recipe.layer_count = _as_int(data.get('layer_count'), 3)
     recipe.layer_no = _as_int(data.get('layer_no'), 1)
-    recipe.capture_pose_slot = validate_capture_pose_slot(data.get('capture_pose_slot', recipe.capture_pose_slot))
     recipe.capture_pose_name = data.get('capture_pose_name') or ''
     recipe.standard_x = _as_float(data.get('standard_x'), 0)
     recipe.standard_y = _as_float(data.get('standard_y'), 0)
@@ -2002,20 +2002,23 @@ def api_vision_3d_recipes(request):
         get_global_history_3d_dir_raw,
         get_global_storage_paths,
         get_global_video_2d_dir_raw,
+        get_global_log_dir_raw,
         update_global_storage_paths,
         validate_history_3d_dir,
         validate_video_2d_dir,
+        validate_log_dir,
     )
     if request.method == 'GET':
         qs = RackLocationRecipe.objects.all().order_by('rack_type', 'recipe_name', '-updated_at')
         storage = get_global_storage_paths()
         if request.GET.get('summary') == '1':
             rows = list(qs.values(
-                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled', 'capture_pose_slot',
+                'id', 'recipe_name', 'rack_type', 'layer_no', 'enabled',
                 'foam_algorithm', 'foam_color', 'foam_duration_seconds', 'history_3d_dir', 'video_2d_dir'))
             for row in rows:
                 row['history_3d_dir'] = effective_history_3d_dir_raw(row)
                 row['video_2d_dir'] = effective_video_2d_dir_raw(row)
+                row['log_dir'] = get_global_log_dir_raw()
             return _api3d_success({'recipes': rows, 'global_storage_paths': storage})
         recipe_id = request.GET.get('id')
         layer_no = request.GET.get('layer_no')
@@ -2048,8 +2051,7 @@ def api_vision_3d_recipes(request):
                 recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
                 new_history_3d_dir = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
                 new_video_2d_dir = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
-                if 'capture_pose_slot' in data:
-                    recipe.capture_pose_slot = validate_capture_pose_slot(data['capture_pose_slot'])
+                new_log_dir = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
                 if 'foam_algorithm' in data:
                     recipe.foam_algorithm = validate_algorithm(data['foam_algorithm'])
                 if 'foam_color' in data:
@@ -2060,6 +2062,8 @@ def api_vision_3d_recipes(request):
                     recipe.history_3d_dir = new_history_3d_dir
                 if new_video_2d_dir is not None:
                     recipe.video_2d_dir = new_video_2d_dir
+                if new_log_dir is not None:
+                    recipe.log_dir = new_log_dir
                 # 更新字段
                 if 'recipe_name' in data:
                     recipe.recipe_name = data['recipe_name']
@@ -2108,10 +2112,11 @@ def api_vision_3d_recipes(request):
                 from .rack_rivet import sync_recipe_layers
                 sync_recipe_layers(recipe)
                 recipe.save()
-                if new_history_3d_dir is not None or new_video_2d_dir is not None:
+                if new_history_3d_dir is not None or new_video_2d_dir is not None or new_log_dir is not None:
                     update_global_storage_paths(
                         history_3d_dir=new_history_3d_dir,
                         video_2d_dir=new_video_2d_dir,
+                        log_dir=new_log_dir,
                         sync_recipes=True,
                     )
                 if any(k in data for k in ('foam_algorithm', 'foam_color', 'foam_duration_seconds', 'video_2d_dir')):
@@ -2161,7 +2166,6 @@ def api_vision_3d_recipes(request):
                 default_foam_algo = (
                     'rack_4' if layer_count == 4 and source.layer_count != 4 else source.foam_algorithm
                 )
-                recipe.capture_pose_slot = validate_capture_pose_slot(data.get('capture_pose_slot', source.capture_pose_slot))
                 recipe.foam_algorithm = validate_algorithm(data.get('foam_algorithm', default_foam_algo))
                 recipe.foam_color = validate_color(data.get('foam_color', source.foam_color))
                 recipe.foam_duration_seconds = validate_duration_seconds(
@@ -2169,8 +2173,10 @@ def api_vision_3d_recipes(request):
                 )
                 explicit_history_3d = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
                 explicit_video_2d = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
+                explicit_log = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
                 recipe.history_3d_dir = explicit_history_3d if explicit_history_3d is not None else effective_history_3d_dir_raw(source)
                 recipe.video_2d_dir = explicit_video_2d if explicit_video_2d is not None else effective_video_2d_dir_raw(source)
+                recipe.log_dir = explicit_log if explicit_log is not None else get_global_log_dir_raw()
                 recipe.recipe_name = recipe_name
                 recipe.rack_type = rack_no
                 recipe.layer_count = layer_count
@@ -2186,10 +2192,11 @@ def api_vision_3d_recipes(request):
                 from .rack_rivet import sync_recipe_layers
                 sync_recipe_layers(recipe)
                 recipe.save(force_insert=True)
-                if explicit_history_3d is not None or explicit_video_2d is not None:
+                if explicit_history_3d is not None or explicit_video_2d is not None or explicit_log is not None:
                     update_global_storage_paths(
                         history_3d_dir=explicit_history_3d,
                         video_2d_dir=explicit_video_2d,
+                        log_dir=explicit_log,
                         sync_recipes=True,
                     )
 
@@ -2221,9 +2228,9 @@ def api_vision_3d_recipes(request):
         reference = None
         explicit_history_3d = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
         explicit_video_2d = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
+        explicit_log = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
         with transaction.atomic():
             recipe = RackLocationRecipe.objects.create(
-                capture_pose_slot=validate_capture_pose_slot(data.get('capture_pose_slot', 1)),
                 **_validated_3d_limits(data),
                 foam_algorithm=validate_algorithm(
                     data.get('foam_algorithm', 'rack_4' if layer_count == 4 else 'rack_2_3')
@@ -2234,6 +2241,7 @@ def api_vision_3d_recipes(request):
                 ),
                 history_3d_dir=explicit_history_3d if explicit_history_3d is not None else get_global_history_3d_dir_raw(),
                 video_2d_dir=explicit_video_2d if explicit_video_2d is not None else get_global_video_2d_dir_raw(),
+                log_dir=explicit_log if explicit_log is not None else get_global_log_dir_raw(),
                 recipe_name=data.get('recipe_name') or f"3D-L{data.get('layer_no', 1)}",
                 rack_side=str(data.get('rack_side') or RackSide.BOTH).upper(),
                 rack_type=data.get('rack_type') or '',
@@ -2254,10 +2262,11 @@ def api_vision_3d_recipes(request):
                 },
                 enabled=_as_bool(data.get('enabled'), True),
             )
-            if explicit_history_3d is not None or explicit_video_2d is not None:
+            if explicit_history_3d is not None or explicit_video_2d is not None or explicit_log is not None:
                 update_global_storage_paths(
                     history_3d_dir=explicit_history_3d,
                     video_2d_dir=explicit_video_2d,
+                    log_dir=explicit_log,
                     sync_recipes=True,
                 )
         return _api3d_success({
@@ -2395,6 +2404,7 @@ def api_vision_3d_recipe_detail(request, recipe_id):
         update_global_storage_paths,
         validate_history_3d_dir,
         validate_video_2d_dir,
+        validate_log_dir,
     )
     recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
     if request.method == 'GET':
@@ -2404,8 +2414,7 @@ def api_vision_3d_recipe_detail(request, recipe_id):
         with transaction.atomic():
             new_history_3d_dir = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
             new_video_2d_dir = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
-            if 'capture_pose_slot' in data:
-                recipe.capture_pose_slot = validate_capture_pose_slot(data['capture_pose_slot'])
+            new_log_dir = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
             if 'foam_algorithm' in data:
                 recipe.foam_algorithm = validate_algorithm(data['foam_algorithm'])
             if 'foam_color' in data:
@@ -2416,6 +2425,8 @@ def api_vision_3d_recipe_detail(request, recipe_id):
                 recipe.history_3d_dir = new_history_3d_dir
             if new_video_2d_dir is not None:
                 recipe.video_2d_dir = new_video_2d_dir
+            if new_log_dir is not None:
+                recipe.log_dir = new_log_dir
             for field in (
                 'recipe_name', 'rack_side', 'rack_type', 'capture_pose_name',
                 'standard_x', 'standard_y', 'standard_z', 'standard_rz',
@@ -2448,10 +2459,11 @@ def api_vision_3d_recipe_detail(request, recipe_id):
             from .rack_rivet import sync_recipe_layers
             sync_recipe_layers(recipe)
             recipe.save()
-            if new_history_3d_dir is not None or new_video_2d_dir is not None:
+            if new_history_3d_dir is not None or new_video_2d_dir is not None or new_log_dir is not None:
                 update_global_storage_paths(
                     history_3d_dir=new_history_3d_dir,
                     video_2d_dir=new_video_2d_dir,
+                    log_dir=new_log_dir,
                     sync_recipes=True,
                 )
             if any(k in data for k in ('foam_algorithm', 'foam_color', 'foam_duration_seconds', 'video_2d_dir')):
@@ -2733,18 +2745,22 @@ def api_rack_location_recipes(request):
         from .recipe_paths import (
             get_global_history_3d_dir_raw,
             get_global_video_2d_dir_raw,
+            get_global_log_dir_raw,
             update_global_storage_paths,
             validate_history_3d_dir,
             validate_video_2d_dir,
+            validate_log_dir,
         )
         reference = None
         explicit_history_3d = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
         explicit_video_2d = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
+        explicit_log = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
         with transaction.atomic():
             recipe = RackLocationRecipe.objects.create(
                 recipe_name=data.get('recipe_name') or f"3D-L{layer_no}",
                 history_3d_dir=explicit_history_3d if explicit_history_3d is not None else get_global_history_3d_dir_raw(),
                 video_2d_dir=explicit_video_2d if explicit_video_2d is not None else get_global_video_2d_dir_raw(),
+                log_dir=explicit_log if explicit_log is not None else get_global_log_dir_raw(),
                 rack_type=data.get('rack_type') or '',
                 rack_side='BOTH',
                 position_no=1,
@@ -2765,10 +2781,11 @@ def api_rack_location_recipes(request):
                 confidence_threshold=data.get('confidence_threshold') or 0.7,
                 enabled=_as_bool(data.get('enabled'), True),
             )
-            if explicit_history_3d is not None or explicit_video_2d is not None:
+            if explicit_history_3d is not None or explicit_video_2d is not None or explicit_log is not None:
                 update_global_storage_paths(
                     history_3d_dir=explicit_history_3d,
                     video_2d_dir=explicit_video_2d,
+                    log_dir=explicit_log,
                     sync_recipes=True,
                 )
         return JsonResponse({'success': True, 'recipe': _serialize_rack_location_recipe(recipe)})
@@ -2781,14 +2798,17 @@ def api_rack_location_recipe_update(request, recipe_id):
     try:
         recipe = get_object_or_404(RackLocationRecipe, pk=recipe_id)
         data = _request_data(request)
-        from .recipe_paths import update_global_storage_paths, validate_history_3d_dir, validate_video_2d_dir
+        from .recipe_paths import update_global_storage_paths, validate_history_3d_dir, validate_video_2d_dir, validate_log_dir
         with transaction.atomic():
             new_history_3d = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
             new_video_2d = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
+            new_log = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
             if new_history_3d is not None:
                 recipe.history_3d_dir = new_history_3d
             if new_video_2d is not None:
                 recipe.video_2d_dir = new_video_2d
+            if new_log is not None:
+                recipe.log_dir = new_log
             updatable = [
                 'recipe_name', 'rack_type', 'capture_pose_name',
                 'standard_x', 'standard_y', 'standard_z', 'standard_rz',
@@ -2817,10 +2837,11 @@ def api_rack_location_recipe_update(request, recipe_id):
                 recipe.layer_count = _as_int(data.get('layer_count'), recipe.layer_count)
             recipe.rack_side = 'BOTH'
             recipe.save()
-            if new_history_3d is not None or new_video_2d is not None:
+            if new_history_3d is not None or new_video_2d is not None or new_log is not None:
                 update_global_storage_paths(
                     history_3d_dir=new_history_3d,
                     video_2d_dir=new_video_2d,
+                    log_dir=new_log,
                     sync_recipes=True,
                 )
         return JsonResponse({'success': True, 'recipe': _serialize_rack_location_recipe(recipe)})

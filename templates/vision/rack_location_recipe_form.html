@@ -60,13 +60,13 @@
         <input type="hidden" name="layer_count" value="3">
         <input type="hidden" name="camera_device" value="">
         <input type="hidden" name="capture_pose_name" value="">
-        
-        <label>机器人拍照位姿<select name="capture_pose_slot"><option value="1">料框1（左边料架）</option><option value="2" {% if recipe.capture_pose_slot == 2 %}selected{% endif %}>料框2（右边料架）</option></select></label>
+
+
         <!-- 核心参数 -->
         <label class="rack-location-wide">配方名称 <span style="color:red;">*</span>
           <input name="recipe_name" id="recipe-name" value="{{ recipe_defaults.recipe_name }}" required>
         </label>
-        
+
         <label>适用层号 <span style="color:red;">*</span>
           <input name="layer_no" id="layer-no" type="number" min="1" max="3" value="{{ recipe_defaults.layer_no }}" required>
           <small style="color:#64748b;font-size:calc(11px + var(--ui-font-increase, 0px));">坐标模块支持第 1/2/3 层</small>

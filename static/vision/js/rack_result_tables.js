@@ -12,6 +12,7 @@
   }
   const validXYZ = values => Array.isArray(values) && values.length === 3 && values.every(Number.isFinite);
   const isRivet = (result, reference) => [result, reference].some(item => item?.algorithm_version?.startsWith('rivet_') || item?.points?.some(p => p.name === 'P3'));
+  const absolute = result => result?.output_mode === 'robot_absolute_xyz';
   const isLegacy = (result, reference) => [result, reference].some(item => item?.algorithm_version === 'rivet_relative_v1');
   const pointLabel = (name, names) => `${name.slice(1)} 号 · ${names.length === 3 ? {P1:'上', P2:'中', P3:'下'}[name] : names.length === 2 ? {P1:'上', P2:'下'}[name] : ''}横杆`;
   const statuses = {DIRECT_LOOKUP: '二维直取坐标', ESTIMATED: '邻域估算坐标',
@@ -30,6 +31,16 @@
   function camera(body, result, reference, names) {
     body.replaceChildren();
     const rivet = isRivet(result, reference) || names.includes('P3');
+    if (!result || absolute(result)) {
+      headers(body, ['铆钉', '本次相机 XYZ（mm）', '状态']);
+      for (const name of names) {
+        const point = result?.points?.find(p => p.name === name);
+        const row = document.createElement('tr'); cell(row, name, true);
+        cell(row, point?.success ? xyz(point.xyz) : '—'); cell(row, point?.status || '未检测');
+        body.appendChild(row);
+      }
+      return;
+    }
     headers(body, rivet ? ['铆钉', '标准 XYZ（mm）', '当前 XYZ（mm）', '三维取点状态', '检测分（非概率）', '有效点 / 采样点', '当前减标准 ΔXYZ（mm）'] : ['模板区域', '标准 XYZ', '当前 XYZ', '匹配后点云中心 XYZ', '匹配分数', '差值 ΔXYZ']);
     // Compare successful camera measurements from the template and current frame.
     const compatible = result?.coordinateSystem === 'camera' && reference?.coordinateSystem === 'camera'
@@ -61,6 +72,16 @@
   function robotOffsets(robotBody, result, robot, names) {
     robotBody.replaceChildren();
     const rivet = isRivet(result) || names.includes('P3');
+    if (!result || absolute(result)) {
+      headers(robotBody, ['铆钉', 'X（mm）', 'Y（mm）', 'Z（mm）']);
+      for (const name of names) {
+        const point = robot?.points?.find(p => p.name === name);
+        const row = document.createElement('tr'); cell(row, name, true);
+        for (let i=0; i<3; i++) cell(row, point?.success ? fmt(point.xyz?.[i]) : '—');
+        robotBody.appendChild(row);
+      }
+      return;
+    }
     headers(robotBody, ['补偿位置', 'ΔX（mm）', 'ΔY（mm）', 'ΔZ（mm）']);
     const legacy = isLegacy(result);
     names.filter(name => !legacy || name !== 'P3').forEach((name, index) => {
@@ -72,14 +93,16 @@
   function robotCoordinates(body, result, reference, robot, names) {
     if (!body) return;
     body.replaceChildren();
-    const sourceNames = (reference?.points || []).map(point => point.name);
+    const isAbsolute = !result || absolute(result);
+    headers(body, isAbsolute ? ['铆钉', '本次机器人 XYZ（mm）'] : ['铆钉', '标准 XYZ（mm）', '当前 XYZ（mm）', 'ΔXYZ（mm）']);
+    const sourceNames = ((isAbsolute ? result : reference)?.points || []).map(point => point.name);
     const converted = robot?.coordinateSystem === 'robot_base' && robot?.unit === 'mm';
     const rivet = isRivet(result, reference) || names.includes('P3');
     for (const name of names) {
       const index = sourceNames.indexOf(name);
       const row = document.createElement('tr');
       cell(row, rivet ? pointLabel(name, names) : `模板区域 ${names.indexOf(name) + 1}`, true);
-      for (const field of ['standard', 'current', 'offsets']) {
+      for (const field of (isAbsolute ? ['current'] : ['standard', 'current', 'offsets'])) {
         const values = converted && index >= 0 ? robot[field]?.[index] : null;
         cell(row, validXYZ(values) ? xyz(values) : '—');
       }
@@ -87,7 +110,7 @@
     }
     const status = body.closest('section')?.querySelector('[data-robot-coordinate-status]');
     if (status) status.textContent = !converted
-      ? (robot?.errorMessage || '完成标准模板与当前帧计算且标定有效后显示机器人坐标。')
+      ? (robot?.errorMessage || '完成当前帧检测且标定有效后显示机器人坐标。')
       : (robot.success === false ? '本次转换结果仅供诊断。' : '由相机坐标通过手眼标定及拍照姿态转换至机器人基坐标系。')
         + (robot.same_pose_assumed ? '标准模板未保存拍照姿态，按与当前帧相同的拍照姿态转换。' : '');
   }
@@ -101,6 +124,12 @@
     robotOffsets(document.getElementById('dpRobotBody'), result, robot, names);
     robotCoordinates(document.getElementById('dpRobotCoordinatesBody'), result, reference, robot, names);
     const help = document.getElementById('dpHistoryMeaning');
+    if (absolute(result)) {
+      const heading = document.getElementById('dpHistoryRobotHeading');
+      if (heading) heading.textContent = '本次机器人基坐标系坐标（mm）';
+      if (help) help.textContent = data.fallback_used ? `铆钉识别 NG，使用料架${data.fallback_source.rack_slot}备用 Z：${data.fallback_source.robot_z.join('，')}；计算偏差：${data.z_compensations.join('，')}` : '本次拍照的绝对 XYZ；无模板、无偏差、不写 PLC。';
+      return;
+    }
     if (help) help.textContent = (data.is_success === false || data.locate_ok === false ? '本次补偿无效，数值仅供诊断。' : '') + '相机差值为当前坐标减本配方标准坐标；机器人偏差按保存的检测记录显示。' + (data.plc_partial_groups ? '四层料架前两组（A/B）写入 PLC，第三组（C）仅本机保留。' : data.detection_only ? '四层仅显示三组偏差，暂不发送 PLC。' : '');
   }
   function render(root, evaluation, reference, names) {
@@ -119,7 +148,7 @@
     const robot = teaching ? null : evaluation?.robot_result;
     window.rackResultTables.robotOffsets($('dp-robot-results'), result, robot, names);
     robotCoordinates($('dp-robot-coordinates'), result, reference, robot, names);
-    $('dp-robot-status').textContent = !quality ? '铆钉检测通过且标定有效后，显示横杆当前坐标与本配方标准坐标在机器人基坐标系中的差值。'
+    $('dp-robot-status').textContent = !result || absolute(result) ? (robot?.errorMessage || '本次机器人绝对坐标；使用所选料架保存的拍照位姿，不写 PLC。') : !quality ? '铆钉检测通过且标定有效后，显示横杆当前坐标与本配方标准坐标在机器人基坐标系中的差值。'
         : !quality.quality_passed ? '当前定位未通过筛选，不输出机器人坐标系偏差。'
           : teaching ? [evaluation.teaching_reason, '铆钉坐标已计算，等待保存标准模板；本阶段尚未进行机器人坐标转换。请确认当前帧为标准位置，保存模板后再点击「开始计算」。'].filter(Boolean).join('；')
           : robot?.success === false ? (robot.errorMessage || '机器人坐标转换失败，接口未提供具体原因，请查看设备日志。')
@@ -167,7 +196,7 @@
     if (failed) $('dp-result-state').textContent = 'NG · 检测未通过';
     else if (teaching && result?.success) $('dp-result-state').textContent = '铆钉检测通过 · 待保存标准模板';
     if (!failed && !quality && !evaluation?.result?.errorMessage) {
-      $('dp-result-state').textContent = reference ? '基准已就绪 · 待检测' : '待建立基准模板';
+      $('dp-result-state').textContent = '待检测 · 无需标准模板';
     }
   }
   window.rackResultTables = {camera, robotOffsets, robotCoordinates, history, render};

@@ -23,13 +23,13 @@ def get_default_recipe(kind, rack_slot=None):
 def resolve_default_recipe(defaults, rack_slot=None):
     slot = rack_slot if rack_slot is not None else (defaults.active_rack_slot if defaults else 1)
     if slot is None or slot == 0:
-        raise ValueError('两个料框工作信号冲突，无法确定默认视觉配方，请恢复唯一工作信号')
+        raise ValueError('当前工作料框不唯一，无法确定自动匹配配方，请确认料框工作信号')
     slot = validate_slot(slot)
     recipe = getattr(defaults, 'rack_recipe' if slot == 1 else 'rack_recipe_2', None)
     if recipe is not None and not recipe.enabled:
-        raise ValueError(f'料框{slot}默认视觉配方已禁用，请选择已启用的配方')
+        raise ValueError(f'料框{slot}自动匹配配方已禁用，请整理对应层数的启用配方后重新读取料框码')
     if recipe is None:
-        raise ValueError(f'请在视觉配方管理页面选择料框{slot}已启用的默认视觉配方')
+        raise ValueError(f'料框{slot}尚未匹配有效配方，请检查对应层数的启用配方并重新读取料框码')
     return recipe
 
 
@@ -56,11 +56,12 @@ def api_plc_defaults(request):
             data = json.loads(request.body or '{}')
             kind = data.get('kind')
             if kind == 'storage_paths':
-                if 'history_3d_dir' not in data and 'video_2d_dir' not in data:
-                    raise ValueError('请至少提供 3D 历史记录路径或 2D 视频保存路径')
+                if 'history_3d_dir' not in data and 'video_2d_dir' not in data and 'log_dir' not in data:
+                    raise ValueError('请至少提供 3D、2D 或日志保存路径')
                 update_global_storage_paths(
                     history_3d_dir=data.get('history_3d_dir') if 'history_3d_dir' in data else None,
                     video_2d_dir=data.get('video_2d_dir') if 'video_2d_dir' in data else None,
+                    log_dir=data.get('log_dir') if 'log_dir' in data else None,
                     sync_recipes=True,
                 )
             elif kind == 'rack':
@@ -92,3 +93,21 @@ def api_plc_defaults(request):
                          'rack_recipe_2_id': defaults.rack_recipe_2_id if defaults else None,
                          'active_rack_slot': defaults.active_rack_slot if defaults else 1,
                          **storage})
+
+
+def select_recipe_for_rack_type(rack_type, rack_slot):
+    """Select the unique enabled layer recipe for the rack whose barcode was read."""
+    from apps.mes.rack_types import layer_count
+    slot = validate_slot(rack_slot)
+    layers = layer_count(rack_type)
+    field = 'rack_recipe' if slot == 1 else 'rack_recipe_2'
+    candidates = list(RackLocationRecipe.objects.filter(enabled=True, layer_count=layers)[:2]) if layers in (2, 3, 4) else []
+    if len(candidates) != 1:
+        # Never leave a stale recipe selected after a different rack was scanned.
+        PlcVisionDefaults.objects.update_or_create(pk=1, defaults={field: None})
+        if len(candidates) > 1:
+            raise ValueError(f'{layers}层存在多个已启用的3D配方，请只保留一个启用配方')
+        raise ValueError(f'料框类型「{rack_type}」没有对应的已启用2/3/4层3D配方')
+    recipe = candidates[0]
+    PlcVisionDefaults.objects.update_or_create(pk=1, defaults={field: recipe})
+    return recipe

@@ -1,0 +1,332 @@
+{
+  "algorithm": "rivet",
+  "algorithm_version": "rivet_absolute_v2",
+  "source": "cloud_match",
+  "output_mode": "robot_absolute_xyz",
+  "coordinate_system": "robot_base",
+  "unit": "mm",
+  "result": {
+    "success": true,
+    "coordinateSystem": "camera",
+    "unit": "mm",
+    "algorithm_version": "rivet_absolute_v2",
+    "points": [
+      {
+        "name": "P1",
+        "success": true,
+        "xyz": [
+          1,
+          2,
+          1400
+        ],
+        "pixel": [
+          300.5,
+          500.5
+        ],
+        "score": 100.0,
+        "valid_count": null,
+        "sample_count": null,
+        "status": "DIRECT_LOOKUP"
+      },
+      {
+        "name": "P2",
+        "success": true,
+        "xyz": [
+          1,
+          2,
+          1400
+        ],
+        "pixel": [
+          800.5,
+          500.5
+        ],
+        "score": 100.0,
+        "valid_count": null,
+        "sample_count": null,
+        "status": "DIRECT_LOOKUP"
+      },
+      {
+        "name": "P3",
+        "success": true,
+        "xyz": [
+          1,
+          2,
+          1400
+        ],
+        "pixel": [
+          1300.5,
+          500.5
+        ],
+        "score": 100.0,
+        "valid_count": null,
+        "sample_count": null,
+        "status": "DIRECT_LOOKUP"
+      }
+    ],
+    "pixels": [
+      [
+        300.5,
+        500.5
+      ],
+      [
+        800.5,
+        500.5
+      ],
+      [
+        1300.5,
+        500.5
+      ]
+    ],
+    "detections": [
+      {
+        "name": "P1",
+        "candidates": [
+          {
+            "u": 300.5,
+            "v": 500.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          }
+        ],
+        "counts": {
+          "circle_candidates": 6,
+          "row_pairs": 1
+        },
+        "measurement": {
+          "xyz_mm": [
+            1,
+            2,
+            1400
+          ],
+          "status": "DIRECT_LOOKUP"
+        },
+        "error": ""
+      },
+      {
+        "name": "P2",
+        "candidates": [
+          {
+            "u": 800.5,
+            "v": 500.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          }
+        ],
+        "counts": {
+          "circle_candidates": 6,
+          "row_pairs": 1
+        },
+        "measurement": {
+          "xyz_mm": [
+            1,
+            2,
+            1400
+          ],
+          "status": "DIRECT_LOOKUP"
+        },
+        "error": ""
+      },
+      {
+        "name": "P3",
+        "candidates": [
+          {
+            "u": 1300.5,
+            "v": 500.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          }
+        ],
+        "counts": {
+          "circle_candidates": 6,
+          "row_pairs": 1
+        },
+        "measurement": {
+          "xyz_mm": [
+            1,
+            2,
+            1400
+          ],
+          "status": "DIRECT_LOOKUP"
+        },
+        "error": ""
+      }
+    ],
+    "two_d_detection": {
+      "success": true,
+      "rows": {
+        "top": [
+          {
+            "u": 300.5,
+            "v": 300.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          },
+          {
+            "u": 800.5,
+            "v": 300.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          },
+          {
+            "u": 1300.5,
+            "v": 300.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          }
+        ],
+        "bottom": [
+          {
+            "u": 300.5,
+            "v": 500.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          },
+          {
+            "u": 800.5,
+            "v": 500.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          },
+          {
+            "u": 1300.5,
+            "v": 500.5,
+            "radius_px": 14.699999809265137,
+            "score": 100.0,
+            "ranking_score": 2.0,
+            "center_method": "two_row_circle",
+            "angular_support": 1.0
+          }
+        ]
+      },
+      "counts": {
+        "circle_candidates": 6,
+        "row_pairs": 1
+      },
+      "line_error_px": {
+        "top": 0.0,
+        "bottom": 0.0
+      },
+      "error": ""
+    },
+    "selected_row": "bottom",
+    "errorCode": "",
+    "errorMessage": "",
+    "warnings": [],
+    "registration": {
+      "quality_passed": true,
+      "failure_reasons": []
+    },
+    "output_mode": "robot_absolute_xyz"
+  },
+  "reference": null,
+  "robot_result": {
+    "success": false,
+    "output_mode": "robot_absolute_xyz",
+    "errorMessage": "no calibration",
+    "points": [],
+    "plc_publish_allowed": false
+  },
+  "robot_points": [],
+  "recipe_config": {
+    "algorithm": "rivet",
+    "selection_mode": "two_rows_v1",
+    "rack_slot": 1,
+    "selected_row": "bottom",
+    "rois": [],
+    "rack_layers": 4,
+    "imageSize": [
+      1440,
+      1080
+    ]
+  },
+  "locate_ok": false,
+  "is_success": false,
+  "verdict": "NG",
+  "error_code": "ROBOT_CALIBRATION",
+  "error_message": "no calibration",
+  "confidence": 0.0,
+  "layer_no": 1,
+  "pointcloud_token": "",
+  "raw_data_path": "",
+  "trace_id": "3975d895f4ba4a549526868c711664bb",
+  "detection_only": true,
+  "plc_publish_allowed": false,
+  "compensation_valid": false,
+  "plc_payload": {
+    "plc_publish_allowed": false,
+    "compensation_valid": false
+  },
+  "plc_block_reason": "当前输出机器人绝对坐标，暂不写入 PLC",
+  "plc_note": "仅保存和显示本次铆钉机器人 XYZ，不计算偏差，不写入 PLC",
+  "timings_ms": {
+    "measurement_ms": 32.1
+  },
+  "local_calculation": {
+    "is_success": false,
+    "verdict": "NG",
+    "error_message": "no calibration",
+    "valid_roi_count": 3,
+    "total_roi_count": 3,
+    "points": [
+      {
+        "name": "P1",
+        "success": false,
+        "current_camera_xyz_mm": [
+          1,
+          2,
+          1400
+        ],
+        "robot_xyz_mm": null,
+        "status": "DIRECT_LOOKUP"
+      },
+      {
+        "name": "P2",
+        "success": false,
+        "current_camera_xyz_mm": [
+          1,
+          2,
+          1400
+        ],
+        "robot_xyz_mm": null,
+        "status": "DIRECT_LOOKUP"
+      },
+      {
+        "name": "P3",
+        "success": false,
+        "current_camera_xyz_mm": [
+          1,
+          2,
+          1400
+        ],
+        "robot_xyz_mm": null,
+        "status": "DIRECT_LOOKUP"
+      }
+    ]
+  },
+  "result_id": 1,
+  "task_id": 1
+}

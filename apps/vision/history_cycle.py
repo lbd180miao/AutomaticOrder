@@ -44,7 +44,7 @@ def clean_if_due(now=None):
             return row[0] + INTERVAL - now
         if row:
             for sdk, path in (('2d_SDK', settings.FOAM_HISTORY_PACKAGE_DIR),
-                              ('3d_SDK', settings.VISION_HISTORY_PACKAGE_DIR)):
+                              ('3d_SDK', Path(settings.DATA_DIR) / '3d_SDK' / 'pic1')):
                 root = Path(path)
                 if root.resolve() != Path(settings.DATA_DIR).resolve() / sdk / 'pic1':
                     raise ValueError(f'无效历史目录：{root}')
@@ -63,8 +63,8 @@ def clean_if_due(now=None):
                             entry.unlink()
                     except OSError:
                         pass
-            from .recipe_paths import HISTORY_PACKAGE_NAME_RE, configured_custom_history_3d_dirs
-            for custom_root in configured_custom_history_3d_dirs():
+            from .recipe_paths import HISTORY_PACKAGE_NAME_RE, configured_history_3d_dirs
+            for custom_root in configured_history_3d_dirs():
                 try:
                     if not custom_root.is_dir():
                         continue

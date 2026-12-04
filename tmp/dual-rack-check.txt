@@ -1,0 +1,91 @@
+Creating test database for alias 'default'...
+
+......[2026-12-04 11:30:09,173] INFO plc_listener: 2026-12-04 11:30:09.167 �յ�3D��λ����1��DB2.DBX68.3=True�����ϼ�1����3D����
+F........F..[2026-12-04 11:30:09,807] INFO plc_listener: 2026-12-04 11:30:09.807 �յ�3D��λ����1��DB2.DBX68.3=True�����ϼ�1����3D����
+[2026-12-04 11:30:09,826] INFO plc_listener: 2026-12-04 11:30:09.826 �յ�3D��λ����2��DB2.DBX69.1=True�����ϼ�2����3D����
+......[2026-12-04 11:30:10,081] INFO plc_listener: 2026-12-04 11:30:10.080 �յ�3D��λ����1��DB2.DBX68.3=True�����ϼ�1����3D����
+.........E.....F..........F.......F....F
+======================================================================
+ERROR: test_failed_post_edge_read_is_retried (apps.workflow.tests_dual_rack.RoutingTests.test_failed_post_edge_read_is_retried)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 223, in test_failed_post_edge_read_is_retried
+    plc.read_listener_snapshot()
+  File "D:\workspace2\AutomaticOrder\apps\devices\adapters\plc.py", line 328, in read_listener_snapshot
+    raise ConnectionError(
+ConnectionError: PLC �����ȡ���Ȳ�������DB2.DBB0��69
+
+======================================================================
+FAIL: test_dual_3d_triggers_route_to_z1_and_z2_and_log_timestamps (apps.workflow.tests_dual_rack.WorkflowTests.test_dual_3d_triggers_route_to_z1_and_z2_and_log_timestamps)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 684, in test_dual_3d_triggers_route_to_z1_and_z2_and_log_timestamps
+    self.assertTrue(PLCListenerLog.objects.filter(
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_outer_plc_sustained_rack_working_calls_mes_bind_on_each_scan (apps.workflow.tests_dual_rack.WorkflowTests.test_outer_plc_sustained_rack_working_calls_mes_bind_on_each_scan)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 795, in test_outer_plc_sustained_rack_working_calls_mes_bind_on_each_scan
+    self.assertTrue(
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_initial_nine_inputs_read_in_one_block (apps.workflow.tests_dual_rack.RoutingTests.test_initial_nine_inputs_read_in_one_block)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 181, in test_initial_nine_inputs_read_in_one_block
+    read.assert_called_once_with(2, 142, 70)
+  File "D:\software\Python\Python312\Lib\unittest\mock.py", line 956, in assert_called_once_with
+    return self.assert_called_with(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\software\Python\Python312\Lib\unittest\mock.py", line 944, in assert_called_with
+    raise AssertionError(_error_message()) from cause
+AssertionError: expected call not found.
+Expected: read(2, 142, 70)
+  Actual: read(2, 0, 70)
+
+======================================================================
+FAIL: test_scan_address_and_post_edge_read_get_actual_barcode (apps.workflow.tests_dual_rack.RoutingTests.test_scan_address_and_post_edge_read_get_actual_barcode)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 193, in test_scan_address_and_post_edge_read_get_actual_barcode
+    self.assertEqual((scan.offset, scan.bit, scan.data_type), (164, 0, 'BOOL'))
+AssertionError: Tuples differ: (22, 0, 'BOOL') != (164, 0, 'BOOL')
+
+First differing element 0:
+22
+164
+
+- (22, 0, 'BOOL')
+?  ^^
+
++ (164, 0, 'BOOL')
+?  ^^^
+
+
+======================================================================
+FAIL: test_sustained_rack_working_binds_on_each_scan_complete_rising_edge (apps.workflow.tests_dual_rack.RoutingTests.test_sustained_rack_working_binds_on_each_scan_complete_rising_edge)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 329, in test_sustained_rack_working_binds_on_each_scan_complete_rising_edge
+    self.assertTrue(any('ɨ����� 164.0 0��1' in m for _, m in msgs))
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_updated_xyz_addresses_and_db_capacity (apps.workflow.tests_dual_rack.RoutingTests.test_updated_xyz_addresses_and_db_capacity)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\workspace2\AutomaticOrder\apps\workflow\tests_dual_rack.py", line 295, in test_updated_xyz_addresses_and_db_capacity
+    self.assertEqual(DB_SIZE, 252)
+AssertionError: 142 != 252
+
+----------------------------------------------------------------------
+Ran 64 tests in 2.472s
+
+FAILED (failures=6, errors=1)
+Destroying test database for alias 'default'...
+
+Found 64 test(s).
+System check identified no issues (0 silenced).

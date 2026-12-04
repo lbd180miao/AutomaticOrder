@@ -80,16 +80,18 @@ class RackLocationRecipe(TimeStampedModel):
         default=5,
         choices=tuple((second, f'{second} 秒') for second in range(1, 11)),
     )
+    log_dir = models.CharField('日志保存路径', max_length=512, default='D:/上位机视觉记录/logs',
+                               help_text='全局日志保存目录；修改后同步所有配方并全局生效。')
     history_3d_dir = models.CharField(
         '3D 历史记录路径',
         max_length=512,
-        default='3d_SDK/pic1',
+        default='D:/上位机视觉记录/3D',
         help_text='3D 定位历史数据包保存目录；支持绝对路径或相对数据目录的路径。',
     )
     video_2d_dir = models.CharField(
         '2D 视频保存路径',
         max_length=512,
-        default='2d_SDK/pic',
+        default='D:/上位机视觉记录/2D',
         help_text='2D 泡棉触发录像保存目录；支持绝对路径或相对数据目录的路径。',
     )
     rack_type = models.CharField(max_length=64, blank=True)
@@ -522,7 +524,8 @@ class VisionRecipe(TimeStampedModel):
 
 class FactoryRecipe(TimeStampedModel):
     name = models.CharField('工厂配方名称', max_length=128, unique=True)
-    rack_recipe = models.ForeignKey(RackLocationRecipe, verbose_name='3D 配方', on_delete=models.PROTECT)
+    rack_recipe = models.ForeignKey(RackLocationRecipe, verbose_name='3D 配方',
+                                    null=True, blank=True, on_delete=models.SET_NULL)
     foam_recipe = models.ForeignKey(VisionRecipe, verbose_name='2D 配方', on_delete=models.PROTECT,
                                    limit_choices_to={'recipe_type': 'FOAM_2D'})
     plc_mapping = models.ForeignKey('mes.PkgTypeMapping', verbose_name='PLC 映射', on_delete=models.PROTECT)
@@ -541,16 +544,18 @@ class PlcVisionDefaults(TimeStampedModel):
     rack_recipe_2 = models.ForeignKey(RackLocationRecipe, null=True, blank=True,
                                       on_delete=models.SET_NULL, related_name='plc_defaults_slot_2')
     active_rack_slot = models.PositiveSmallIntegerField(default=1, null=True, blank=True)
+    log_dir = models.CharField('日志保存路径', max_length=512, default='D:/上位机视觉记录/logs',
+                               help_text='全局日志保存目录；修改后同步所有配方并全局生效。')
     history_3d_dir = models.CharField(
         '全局 3D 历史记录路径',
         max_length=512,
-        default='3d_SDK/pic1',
+        default='D:/上位机视觉记录/3D',
         help_text='全局 3D 定位历史数据包保存目录；修改后同步所有配方并全局生效。',
     )
     video_2d_dir = models.CharField(
         '全局 2D 视频保存路径',
         max_length=512,
-        default='2d_SDK/pic',
+        default='D:/上位机视觉记录/2D',
         help_text='全局 2D 泡棉触发录像保存目录；修改后同步所有配方并全局生效。',
     )
     known_history_3d_dirs = models.JSONField('曾用 3D 历史记录路径', default=list, blank=True)

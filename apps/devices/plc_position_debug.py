@@ -155,121 +155,35 @@ def _extract_local_xyz(result):
 
 
 def step(state, plc, capture, save=lambda: None):
-    """Compute once per input high and overwrite only the target rack's Z[0..4] REAL results."""
-    rack_slot = normalize_rack_slot(state.get('rack_slot') or 1)
-    trigger_point = 'position_trigger_2' if rack_slot == 2 else 'position_trigger'
-    z_names = rack_z_point_names(rack_slot)
-    trigger = plc.read_point(trigger_point)
-    state['rack_slot'] = rack_slot
-    state['trigger'] = trigger
-    phase = state['phase']
-    if phase == 'ARMING':
+    """Consume one 3D trigger, calculate locally, and wait for reset without PLC writes."""
+    slot = normalize_rack_slot(state.get('rack_slot') or 1)
+    trigger = plc.read_point('position_trigger_2' if slot == 2 else 'position_trigger')
+    state.update(rack_slot=slot, trigger=trigger)
+    if state['phase'] in ('ARMING', 'WAIT_ACK', 'WAIT_RESET'):
         if not trigger:
-            state.update(phase='WAIT_TRIGGER', message=f'等待 PLC 料架{rack_slot} 3D 触发')
-        return
-    if phase in ('WAIT_ACK', 'WAIT_RESET'):
-        if not trigger:
-            state.pop('trace_id', None)
-            state.update(phase='WAIT_TRIGGER', message='等待下一次触发')
+            state.update(phase='WAIT_TRIGGER', message=f'等待下一次3D定位触发{slot}')
             save()
         return
-    if phase not in ('CAPTURING', 'WRITE_PENDING') and not trigger:
+    if not trigger:
         return
-    from .log_context import trace_scope, ensure_trace
-    with trace_scope(ensure_trace(state)):
-        if phase == 'CAPTURING':
-            # A previous request died after consuming the trigger. Never capture it twice.
-            state['pending_result'] = {
-                'ok': False, 'error': '上次采集被中断，回写失败结果',
-                'z_values': dict.fromkeys(z_names, POSITION_FAILURE_OFFSET),
-                'local_values': None,
-            }
-        elif phase != 'WRITE_PENDING':
-            state.update(phase='CAPTURING', message=f'正在采集点云并计算料架{rack_slot}层高视觉补偿',
-                         error='', values=None, z_values=None, result_id=None, done=False, ok=False, capture_done=False)
+    interrupted = state['phase'] in ('CAPTURING', 'WRITE_PENDING')
+    state.update(phase='CAPTURING', values=None, z_values=None, done=False, ok=False)
+    state.pop('pending_result', None)
+    save()
+    try:
+        if interrupted:
+            raise ValueError('上次3D任务被中断，请复位后重新触发；未写 PLC')
+        def captured():
+            state['capture_done'] = True
             save()
-            try:
-
-                def captured():
-                    state['capture_done'] = True
-                    save()
-
-                result = capture(state['recipe_id'], state['layer_no'], on_captured=captured, rack_slot=rack_slot)
-                state['result_id'] = result.get('result_id')
-                if result.get('detection_only'):
-                    state.update(phase='WAIT_ACK', ok=bool(result.get('is_success')), done=True,
-                                 error=result.get('error_message', ''), values=None, z_values=None,
-                                 count=state.get('count', 0) + 1,
-                                 message='本机检测完成：' + ('OK' if result.get('is_success') else 'NG') + '；未写入 PLC')
-                    save()
-                    return
-                if not result.get('is_success'):
-                    raise ValueError(result.get('error_message') or '3D 定位失败')
-                from .trajectory import compose
-                z_values = compose(result, rack_slot=rack_slot)
-                pending = {
-                    'ok': True,
-                    'error': '',
-                    'z_values': z_values,
-                    'local_values': _extract_local_xyz(result),
-                }
-            except Exception as exc:
-                pending = {
-                    'ok': False,
-                    'error': str(exc),
-                    'z_values': dict.fromkeys(z_names, POSITION_FAILURE_OFFSET),
-                    'local_values': None,
-                }
-            state['pending_result'] = pending
-        state['phase'] = 'WRITE_PENDING'
-        save()
-        pending = state['pending_result']
-        from .listener_logs import event
-        audit = dict(
-            result_id=state.get('result_id'),
-            recipe_id=state.get('recipe_id'),
-            rack_slot=rack_slot,
-            z_values=pending['z_values'],
-            values=pending.get('local_values'),
-        )
-        if not state.get('write_audit_started'):
-            event('plc', '调试定位计算完成' if pending['ok'] else pending['error'],
-                  f'写入料架{rack_slot}层高补偿 Z_{rack_slot}[0..4]' if pending['ok'] else f'写入料架{rack_slot}失败值 0',
-                  '开始写入并回读校验', level='INFO' if pending['ok'] else 'ERROR',
-                  reason=pending['error'], event_code='plc.write_started', **audit)
-            state['write_audit_started'] = True
-
-        def verified(name, value):
-            plc.write_point(name, value)
-            actual = plc.read_point(name)
-            if actual != value:
-                raise ValueError(f'{name} 写后回读不一致：期望值={value}，实际值={actual}')
-
-        try:
-            for name, value in pending['z_values'].items():
-                verified(name, value)
-        except Exception as exc:
-            if state.get('write_audit_error') != str(exc):
-                event('plc', str(exc), '处理定位调试回写', '未完整回写；保留结果，下一轮只重试回写，不重复拍照', level='ERROR', event_code='plc.write_retry', **audit)
-                state['write_audit_error'] = str(exc)
-            state.update(done=False, ok=False, error=f"{pending['error']}；PLC回写失败：{exc}".lstrip('；'),
-                         message='结果尚未完整回写，将重试回写，不重复拍照')
-            save()
-            return
-        event('plc', f'料架{rack_slot} Z_{rack_slot}[0..4] 写后回读一致', '完成定位调试回写',
-              f'料架{rack_slot} Z 补偿已写入，等待触发复位' if pending['ok'] else f'定位失败，料架{rack_slot} Z_{rack_slot}[0..4] 已清零并回读确认',
-              level='INFO' if pending['ok'] else 'ERROR', reason=pending['error'],
-              event_code='plc.write_verified', **audit)
-        state.pop('write_audit_started', None)
-        state.pop('write_audit_error', None)
-        state.update(phase='WAIT_ACK', values=pending.get('local_values'), z_values=pending['z_values'],
-                     ok=pending['ok'], done=True,
-                     error=pending['error'], count=state.get('count', 0) + 1,
-                     completed_at=time.strftime('%Y-%m-%d %H:%M:%S'),
-                     message=(f'料架{rack_slot} Z 补偿已覆盖写入，等待触发复位' if pending['ok'] else
-                              f'定位失败，料架{rack_slot} Z_{rack_slot}[0..4] 已覆盖写入 0'))
-        state.pop('pending_result', None)
-        save()
+        result = capture(state['recipe_id'], state['layer_no'], on_captured=captured, rack_slot=slot)
+        state.update(ok=bool(result.get('is_success')), error=result.get('error_message', ''),
+                     result_id=result.get('result_id'), robot_points=result.get('robot_points', []))
+    except Exception as exc:
+        state.update(ok=False, error=str(exc), robot_points=[], result_id=None)
+    state.update(phase='WAIT_ACK', done=True, count=state.get('count', 0) + 1,
+                 message=f'3D定位触发{slot}：机器人坐标计算完成；未写 PLC，等待触发复位')
+    save()
 
 
 @traced
@@ -281,6 +195,9 @@ def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=
     try:
         result = _capture_position(recipe_id, layer_no, on_captured=on_captured, task=task,
                                    captured_payload=captured_payload, recipe_error=recipe_error, rack_slot=rack_slot)
+        if is_production:
+            from .trajectory_recipe import production_rack_values
+            result = production_rack_values(result, rack_slot or 1)
         if not result.get('is_success'):
             task.status = 'FAILED'
             task.error_message = result.get('error_message') or '3D 定位失败'
@@ -368,31 +285,20 @@ def _capture_position(recipe_id, layer_no, *, on_captured=None, task=None, captu
         return {'is_success': False, 'error_message': message}
 
     try:
-        has_ref = isinstance(recipe.roi_config, dict) and bool(recipe.roi_config.get('cloud_center_reference'))
         if task is not None:
-            _attach_capture_images(task, captured, recipe=None if has_ref else recipe, mark_ng=not has_ref)
+            _attach_capture_images(task, captured)
         if on_captured is not None:
             on_captured()
-        if has_ref:
-            record('3d', '自动采集：开始定位计算')
-            result = service.calculate_workbench(
-                token=token, recipe_id=recipe_id, layer_no=layer_no, save_record=True, task=task,
-                acquired=captured.get("_acquired"), rack_slot=rack_slot,
-            )
-            converted = dual_group_position(result, recipe)
-            if result.get('detection_only'):
-                converted.update(detection_only=True, plc_publish_allowed=False)
-            else:
-                converted['plc_publish_allowed'] = bool(converted.get('is_success'))
-            return converted
+        record('3d', '自动采集：计算当前铆钉机器人 XYZ，无需模板，不写 PLC')
+        return service.calculate_workbench(
+            token=token, recipe_id=recipe_id, layer_no=layer_no, save_record=True, task=task,
+            acquired=captured.get('_acquired'), rack_slot=rack_slot,
+        )
     except Exception as exc:
         from apps.vision.models import RackLocationResult
         if task and not RackLocationResult.objects.filter(vision_task=task).exists():
             archive_failure(str(exc))
         raise
-    message = '相机已采集，但配方未保存点云标准模板，无法定位计算'
-    archive_failure(message)
-    return {'is_success': False, 'error_message': message}
 
 
 def _attach_capture_images(task, captured, *, recipe=None, mark_ng=False):
@@ -447,6 +353,8 @@ def _attach_capture_images(task, captured, *, recipe=None, mark_ng=False):
 def dual_group_position(result, recipe, *, detection_only=False):
     """Map robot-base translations to local XYZ groups and PLC Z[0..4] (mm)."""
     try:
+        if result.get('output_mode') == 'robot_absolute_xyz':
+            raise ValueError('机器人绝对坐标不能作为偏差写入 PLC')
         if not result.get('locate_ok'):
             raise ValueError(result.get('error_message') or '3D 定位失败')
         # Legacy publication flags describe experimental measurements, not PLC

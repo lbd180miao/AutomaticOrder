@@ -1,7 +1,7 @@
 """Siemens S7 DB communication contract and value codecs.
 
 Production auto mode uses the standard DB2 contract
-(outputs DB2.DBB70..101 & DB2.DBD212..248, inputs DB2.DBB142..211).
+(outputs DB2.DBB70..101 & DB2.DBD102..138, inputs DB2.DBB142..211).
 """
 from __future__ import annotations
 
@@ -63,31 +63,35 @@ DEFAULT_DB100_POINTS: tuple[DB100Point, ...] = (
     _point('rack_barcode', 166, 'STRING[20]', 'IN', '料框码 1', 22),
     _point('rack_barcode_2', 188, 'STRING[20]', 'IN', '料框码 2', 22),
     _point('position_trigger', 210, 'BOOL', 'IN', '3D 定位触发 1', 1, 3),
-    _point('foam_trigger', 210, 'BOOL', 'IN', '2D 泡棉视觉检测触发（按配方时间录制）', 1, 4),
+    _point('foam_trigger', 210, 'BOOL', 'IN', '2D 泡棉视觉检测触发', 1, 4),
     _point('boxing_trigger', 210, 'BOOL', 'IN', 'MES 封箱上传触发 1', 1, 5),
     _point('boxing_trigger_2', 210, 'BOOL', 'IN', 'MES 封箱上传触发 2', 1, 6),
     _point('rack_working', 210, 'BOOL', 'IN', '料箱 1 工作中', 1, 7),
     _point('rack_working_2', 211, 'BOOL', 'IN', '料箱 2 工作中', 1, 0),
     _point('position_trigger_2', 211, 'BOOL', 'IN', '3D 定位触发 2', 1, 1),
     _point('heartbeat', 70, 'BOOL', 'OUT', 'AGV 在线心跳（每 0.5 秒翻转）', 1, 0),
-    _point('product_mes_upload_done', 70, 'BOOL', 'OUT', '单件 MES 上传完成确认（产品条码与料框绑定）', 1, 3),
-    _point('product_mes_upload_success', 70, 'BOOL', 'OUT', '单件 MES 上传结果（产品条码与料框绑定）', 1, 4),
+    _point('product_mes_upload_done', 70, 'BOOL', 'OUT', '单件 MES 上传完成确认', 1, 3),
+    _point('product_mes_upload_success', 70, 'BOOL', 'OUT', '单件 MES 上传结果', 1, 4),
+    _point('rack_done', 70, 'BOOL', 'OUT', '料框处理完成确认', 1, 5),
+    _point('rack_result', 70, 'BOOL', 'OUT', '料框处理结果', 1, 6),
     _point('position_done', 71, 'BOOL', 'OUT', '3D 定位完成确认', 1, 1),
     _point('position_success', 71, 'BOOL', 'OUT', '3D 定位结果', 1, 2),
     _point('foam_done', 96, 'BOOL', 'OUT', '泡棉检测完成确认', 1, 0),
-    _point('foam_ok', 96, 'BOOL', 'OUT', '泡棉检测结果（合格=1，不合格=0）', 1, 1),
+    _point('foam_ok', 96, 'BOOL', 'OUT', '泡棉检测结果', 1, 1),
+    _point('mes_upload_done', 96, 'BOOL', 'OUT', 'MES 封箱上传完成', 1, 2),
+    _point('mes_upload_success', 96, 'BOOL', 'OUT', 'MES 封箱上传结果', 1, 3),
     _point('rack_type_code', 98, 'INT', 'OUT', '料架种类 1', 2),
     _point('rack_type_code_2', 100, 'INT', 'OUT', '料架种类 2', 2),
-    _point('layer_delta_z1_0', 212, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[0]', 4, 0),
-    _point('layer_delta_z1_1', 216, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[1]', 4, 0),
-    _point('layer_delta_z1_2', 220, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[2]', 4, 0),
-    _point('layer_delta_z1_3', 224, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[3]', 4, 0),
-    _point('layer_delta_z1_4', 228, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[4]', 4, 0),
-    _point('layer_delta_z2_0', 232, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[0]', 4, 0),
-    _point('layer_delta_z2_1', 236, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[1]', 4, 0),
-    _point('layer_delta_z2_2', 240, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[2]', 4, 0),
-    _point('layer_delta_z2_3', 244, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[3]', 4, 0),
-    _point('layer_delta_z2_4', 248, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[4]', 4, 0),
+    _point('layer_delta_z1_0', 102, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[0]', 4, 0),
+    _point('layer_delta_z1_1', 106, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[1]', 4, 0),
+    _point('layer_delta_z1_2', 110, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[2]', 4, 0),
+    _point('layer_delta_z1_3', 114, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[3]', 4, 0),
+    _point('layer_delta_z1_4', 118, 'REAL', 'OUT', '料架层高视觉补偿 Z_1[4]', 4, 0),
+    _point('layer_delta_z2_0', 122, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[0]', 4, 0),
+    _point('layer_delta_z2_1', 126, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[1]', 4, 0),
+    _point('layer_delta_z2_2', 130, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[2]', 4, 0),
+    _point('layer_delta_z2_3', 134, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[3]', 4, 0),
+    _point('layer_delta_z2_4', 138, 'REAL', 'OUT', '料架层高视觉补偿 Z_2[4]', 4, 0),
 )
 
 DEFAULT_POINTS_BY_NAME: dict[str, DB100Point] = {

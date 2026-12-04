@@ -101,6 +101,8 @@ def export_recipe(request, kind, recipe_id):
             for name in ('camera_device', 'camera_config', 'hand_eye_calibration'):
                 obj = getattr(recipe, name)
                 payload['relations'][name] = snapshot(obj) if obj else None
+        if kind == 'rack3d':
+            payload['recipe'] = current_coordinate_recipe(payload['recipe'])
         content = json.dumps(payload, cls=DjangoJSONEncoder, ensure_ascii=False, indent=2, allow_nan=False)
         if len(content.encode('utf-8')) > MAX_BYTES:
             raise ValueError('配方超过 32 MB 导出限制')
@@ -173,6 +175,8 @@ def import_recipe(request, kind):
                     DEFAULT_VIDEO_2D_DIR,
                     get_global_history_3d_dir_raw,
                     get_global_video_2d_dir_raw,
+                    get_global_log_dir_raw,
+                    validate_log_dir,
                     validate_history_3d_dir,
                     validate_video_2d_dir,
                 )
@@ -180,6 +184,9 @@ def import_recipe(request, kind):
                     validate_history_3d_dir(data['history_3d_dir'])
                 if 'video_2d_dir' in data:
                     validate_video_2d_dir(data['video_2d_dir'])
+                if 'log_dir' in data:
+                    validate_log_dir(data['log_dir'])
+                data['log_dir'] = get_global_log_dir_raw()
                 global_3d = get_global_history_3d_dir_raw()
                 global_2d = get_global_video_2d_dir_raw()
                 if 'history_3d_dir' not in data or global_3d != DEFAULT_HISTORY_3D_DIR:
@@ -198,6 +205,8 @@ def import_recipe(request, kind):
                         bindings[name] = matches[0] if len(matches) == 1 else None
                         if bindings[name] is None:
                             warnings.append(f'{name} 未找到唯一匹配，请在工作台重新选择')
+            if kind == 'rack3d':
+                data = current_coordinate_recipe(data)
             recipe = validate(model, data, **bindings)
             recipe.save()
             if kind == 'rack3d':
@@ -210,3 +219,16 @@ def import_recipe(request, kind):
         return JsonResponse({'success': True, 'id': recipe.pk, 'name': getattr(recipe, name_field), 'warnings': warnings})
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, ValidationError, IntegrityError, OSError, RecursionError) as exc:
         return JsonResponse({'success': False, 'error': str(exc)}, status=400)
+
+
+def current_coordinate_recipe(data):
+    """Drop retired 3D comparison fields from imports/exports, preserving shared 2D settings."""
+    data = dict(data)
+    roi = dict(data.get('roi_config') or {})
+    roi.pop('cloud_center_reference', None)
+    data['roi_config'] = roi
+    for key in ('standard_x', 'standard_y', 'standard_z', 'standard_rz',
+                'local_template_std', 'local_template_built_at', 'local_template_version',
+                'max_offset_x', 'max_offset_y', 'max_offset_z', 'max_offset_rz'):
+        data.pop(key, None)
+    return data

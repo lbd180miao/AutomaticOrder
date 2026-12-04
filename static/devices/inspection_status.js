@@ -1,6 +1,62 @@
 (() => {
   const panel = document.getElementById('inspection-status');
   if (!panel) return;
+  const monitor = panel.querySelector('.plc-monitor');
+  monitor?.querySelectorAll('details').forEach(details => {
+    let timer;
+    let busy = false;
+    const list = details.querySelector('[data-plc-monitor-values]');
+    const rackCells = details.dataset.plcDirection === 'OUT'
+      ? [...panel.querySelectorAll('[data-rack-compensation]')] : [];
+    async function refresh() {
+      if ((!details.open && !rackCells.length) || busy) return;
+      busy = true;
+      try {
+        const response = await fetch(`${monitor.dataset.url}?direction=${details.dataset.plcDirection}`, {
+          cache: 'no-store', signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        rackCells.forEach(cell => {
+          const point = data.points.find(item => item.name === cell.dataset.rackCompensation);
+          const error = point?.error || (!point ? '点位数据不可用' : '');
+          cell.textContent = error ? '● 读取不可用' : point.value == null ? '—' : String(point.value);
+          cell.title = error;
+          cell.classList.toggle('plc-monitor-error', Boolean(error));
+        });
+        list.replaceChildren(...data.points.filter(point => !point.shown_in_primary &&
+          !rackCells.some(cell => cell.dataset.rackCompensation === point.name)).map(point => {
+          const row = document.createElement('tr');
+          const label = document.createElement('td');
+          label.textContent = point.description;
+          const value = document.createElement('td');
+          value.dataset.plcValue = '';
+          value.textContent = point.error ? '● 读取不可用' : point.value == null ? '—'
+            : point.value === '' ? '空' : typeof point.value === 'boolean'
+            ? (point.value ? 'TRUE · 1' : 'FALSE · 0') : String(point.value);
+          value.title = point.error || '';
+          value.classList.toggle('plc-monitor-error', Boolean(point.error));
+          value.classList.toggle('is-working', point.value === true && !point.error);
+          row.append(label, value);
+          return row;
+        }));
+      } catch (error) {
+        [...list.querySelectorAll('[data-plc-value]'), ...rackCells].forEach(cell => {
+          cell.textContent = '● 读取不可用';
+          cell.classList.add('plc-monitor-error');
+          cell.classList.remove('is-working');
+        });
+      } finally {
+        busy = false;
+        if (details.open || rackCells.length) timer = setTimeout(refresh, 2000);
+      }
+    }
+    details.addEventListener('toggle', () => {
+      clearTimeout(timer);
+      if (details.open || rackCells.length) refresh();
+    });
+    if (rackCells.length) refresh();
+  });
   const labels = {online: '在线', offline: '离线', degraded: '离线', checking: '检测中', unknown: '状态未知', disabled: '已禁用', unconfigured: '未配置', simulated: '模拟模式'};
   function render(data) {
     const plcDevice = (data.devices || []).find(item => item.kind === 'plc');
@@ -58,11 +114,10 @@
     const inputs = data.inputs || {};
     panel.querySelectorAll('[data-point]').forEach(cell => {
       const isBarcode = ['product_barcode', 'rack_barcode', 'rack_barcode_2'].includes(cell.dataset.point);
-      if (isBarcode && !data.inputs) return;
-      const value = isBarcode && data.process
+      const value = isBarcode && inputs.fresh && data.process
         ? data.process.barcodes?.[cell.dataset.point]
         : inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
-      cell.title = isBarcode && !inputs.fresh ? '最近一次条码记录；PLC 数据未实时更新' : '';
+      cell.title = isBarcode && !inputs.fresh ? 'PLC 数据未实时更新' : '';
       const isWorking = cell.dataset.point.startsWith('rack_working');
       const isTrigger = ['scan_complete', 'position_trigger', 'position_trigger_2', 'boxing_trigger', 'boxing_trigger_2'].includes(cell.dataset.point);
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';

@@ -15,12 +15,12 @@ def recipe_config(recipe, config=None, *, rack_slot=None, image_size=None):
         defaults = PlcVisionDefaults.objects.filter(pk=1).first()
         slots = [s for s, field in ((1, 'rack_recipe_id'), (2, 'rack_recipe_2_id'))
                  if defaults and getattr(defaults, field) == recipe.pk]
-        if len(slots) > 1:
-            raise ValueError('当前配方同时绑定两个3D触发，请分别设置料架1和料架2配方后再示教')
-        rack_slot = slots[0] if slots else getattr(recipe, 'capture_pose_slot', None)
+        # A layer recipe may serve both racks; automatic calls always pass their trigger slot.
+        rack_slot = slots[0] if len(slots) == 1 else (
+            defaults.active_rack_slot if defaults and defaults.active_rack_slot in (1, 2) else 1)
     slot = validate_slot(rack_slot)
     result.update(algorithm='rivet', selection_mode=MODE, rack_slot=slot,
-                  selected_row='bottom' if slot == 1 else 'top', rois=[],
+                  selected_row='bottom', rois=[],
                   rack_layers=result.get('rack_layers', recipe.layer_count))
     if image_size is not None:
         result['imageSize'] = list(image_size)

@@ -1,9 +1,11 @@
 (() => {
   'use strict';
   const $=id=>document.getElementById('rp-'+id), root=document.getElementById('rivet-recipes');
-  const api='/vision/api/vision/3d/recipes/', defaults='/vision/api/recipes/plc-defaults/';
-  const defaultHistory3d=root.dataset.defaultHistory3d||'3d_SDK/pic1';
-  const defaultVideo2d=root.dataset.defaultVideo2d||'2d_SDK/pic';
+  const api='/vision/api/vision/3d/recipes/';
+  const defaultHistory3d=root.dataset.defaultHistory3d||'D:/上位机视觉记录/3D';
+  const defaultVideo2d=root.dataset.defaultVideo2d||'D:/上位机视觉记录/2D';
+  const defaultLog=root.dataset.defaultLog||'D:/上位机视觉记录/logs';
+  let globalLog=root.dataset.globalLog||defaultLog;
   let globalHistory3d=root.dataset.globalHistory3d||defaultHistory3d;
   let globalVideo2d=root.dataset.globalVideo2d||defaultVideo2d;
   const csrf=document.querySelector('[name=csrfmiddlewaretoken]').value;
@@ -22,55 +24,45 @@
   }
   function table(headers,rows){return `<div class="rp-table"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;}
   function details(recipe){
-    const summary=recipe.rivet_template||{},config=recipe.roi_config?.cloud_center_config||{},ref=recipe.roi_config?.cloud_center_reference||{};
-    const names=Number(recipe.layer_count ?? config.rack_layers)===2?['P1']:Number(recipe.layer_count ?? config.rack_layers)===4?['P1','P2','P3']:['P1','P2'];
-    const rows=names.map(name=>{
-      const roi=summary.rois?.find(r=>r.target===name+'_rivet'),point=summary.points?.find(p=>p.name===name);
-      const detection=ref.measurement?.detections?.find(d=>d.name===name),m=detection?.measurement;
-      return [`铆钉 ${name.slice(1)} · ${names.length===3?['上','中','下'][names.indexOf(name)]:names.length===2?['上','下'][names.indexOf(name)]:''}横杆`,roi?`${roi.x} / ${roi.y} / ${roi.width??roi.w} / ${roi.height??roi.h}`:'未框选',xyz(point?.xyz),
-        num(point?.score??detection?.candidates?.[0]?.score),`${point?.valid_count??m?.valid_count??'—'} / ${point?.sample_count??m?.sample_count??'—'}`,
-        point?.status||m?.status||'未示教'];
-    });
+    const summary=recipe.rivet_template||{};
     const duration=Number(recipe.foam_duration_seconds)||5;
     const historyDir=recipe.history_3d_dir||globalHistory3d;
     const videoDir=recipe.video_2d_dir||globalVideo2d;
     const resolvedHistory=recipe.resolved_history_3d_dir&&recipe.resolved_history_3d_dir!==historyDir?` <span class="rp-note">（实际目录：${esc(recipe.resolved_history_3d_dir)}）</span>`:'';
     const resolvedVideo=recipe.resolved_video_2d_dir&&recipe.resolved_video_2d_dir!==videoDir?` <span class="rp-note">（实际目录：${esc(recipe.resolved_video_2d_dir)}）</span>`:'';
-    return `<h3>系统参数（全局生效）</h3><dl class="rp-sys-params"><div><dt>3D 历史记录路径</dt><dd><code>${esc(historyDir)}</code>${resolvedHistory}</dd></div><div><dt>2D 视频保存路径</dt><dd><code>${esc(videoDir)}</code>${resolvedVideo}</dd></div></dl><h3>2D 泡棉倒伏检测</h3><p>算法：${recipe.foam_algorithm==='rack_4'?'四层料架（半倾倒正常）':'二/三层料架'} · 泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 检测时间：${duration} 秒 · 触发录像检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'标准模板已就绪':esc((summary.issues||['待示教']).join('；'))}</p>
-      <h3>铆钉标准模板 · 相机坐标系</h3>${table(['铆钉','ROI x / y / 宽 / 高（px）','标准 X / Y / Z（mm）','检测分（非概率）','有效点 / 采样点','状态'],rows)}
-      <p class="rp-note">算法：${esc(summary.version||'待建立铆钉模板')} · 图像尺寸：${esc(summary.image_size?.join(' × ')||'—')} · 保存时间：${esc(summary.taught_at||'—')}<br>模板拍照姿态：${summary.robot_transform_context?'已保存':'未保存，发送 PLC 前需有效手眼标定与拍照姿态'}<br>补偿限值：X ±${num(recipe.max_offset_x)} / Y ±${num(recipe.max_offset_y)} / Z ±${num(recipe.max_offset_z)} mm</p>`;
+    return `<h3>系统参数（全局生效）</h3><dl class="rp-sys-params"><div><dt>3D 历史记录路径</dt><dd><code>${esc(historyDir)}</code>${resolvedHistory}</dd></div><div><dt>2D 视频保存路径</dt><dd><code>${esc(videoDir)}</code>${resolvedVideo}</dd></div><div><dt>日志保存路径</dt><dd><code>${esc(recipe.log_dir||globalLog)}</code></dd></div></dl><h3>2D 泡棉倒伏检测</h3><p>算法：${recipe.foam_algorithm==='rack_4'?'四层料架（半倾倒正常）':'二/三层料架'} · 泡棉颜色：${recipe.foam_color==='white'?'白色':'灰色'} · 检测时间：${duration} 秒 · 触发录像检测</p><h3>3D 铆钉定位</h3><p class="${summary.ready?'rp-ready':'rp-missing'}">${summary.ready?'坐标计算配置就绪':esc((summary.issues||['请配置手眼标定与拍照位姿']).join('；'))}</p>
+      <p>输出：本次机器人基坐标系 X / Y / Z，单位 mm；无需标准模板，不计算偏差，暂不写 PLC。</p>
+      <p>左右料架共用 · 两路均取下排 · 铆钉 ${esc((summary.point_names||[]).join(' / '))}</p>
+      <p class="rp-note">按触发编号使用手眼页面的有效标定及对应拍照姿态（触发1用姿态1，触发2用姿态2）；实际拍照位置须与该位姿一致。</p>`;
   }
   function render(){
     const query=$('search').value.trim().toLowerCase(),open=new Set([...$('list').querySelectorAll('details[open]')].map(e=>e.dataset.id));
-    const shown=recipes.filter(r=>`${r.recipe_name} ${r.rack_type}`.toLowerCase().includes(query));
+    const shown=recipes.filter(r=>`${r.recipe_name}`.toLowerCase().includes(query));
     $('list').innerHTML=shown.map(r=>`<details class="rp-card ${r.enabled?'':'rp-disabled'}" data-id="${r.id}" ${open.has(String(r.id))?'open':''}>
-      <summary><strong class="rp-name">${esc(r.recipe_name)}</strong><span class="rp-badge">拍照位姿：${Number(r.capture_pose_slot)===2?'料框2（右）':'料框1（左）'}</span><span class="rp-layer">${r.layer_count} 层料架配方</span><span class="rp-badge">算法：${r.foam_algorithm==='rack_4'?'四层':'二/三层'}</span>${Number(r.layer_count)===4&&r.foam_algorithm!=='rack_4'?'<span class="rp-badge rp-missing">⚠ 4层建议切为四层算法</span>':''}<span class="rp-badge">泡棉：${r.foam_color==='white'?'白色':'灰色'}</span><span class="rp-badge">检测时间：${Number(r.foam_duration_seconds)||5} 秒</span><span class="rp-badge">料架号：${esc(r.rack_type||'未设置')}</span>
-      <span class="rp-status ${r.enabled?'enabled':''}">${r.enabled?'✔ 已启用':'✕ 已禁用'}</span><span class="rp-template ${r.rivet_template?.ready?'rp-ready':'rp-missing'}">${r.rivet_template?.ready?'模板就绪':'需示教'}</span>
-      <div class="rp-actions rp-row-actions"><button type="button" data-action="edit" data-id="${r.id}">编辑配方 / 限值</button><button type="button" data-action="copy" data-id="${r.id}">增加（复制）</button><button type="button" data-action="export" data-id="${r.id}">导出 JSON</button><button type="button" data-action="delete" data-id="${r.id}">删除</button></div></summary>
-      <div class="rp-body">${details(r)}<div class="rp-actions"><a class="btn btn-primary" href="${root.dataset.workbench}?recipe_id=${r.id}">进入 3D 工作台 · 示教 / 检测</a></div></div></details>`).join('')||'<div class="rp-empty">暂无匹配配方，请新增配方。</div>';
+      <summary><strong class="rp-name">${esc(r.recipe_name)}</strong><span class="rp-layer">${r.layer_count} 层料架配方</span><span class="rp-badge">算法：${r.foam_algorithm==='rack_4'?'四层':'二/三层'}</span>${Number(r.layer_count)===4&&r.foam_algorithm!=='rack_4'?'<span class="rp-badge rp-missing">⚠ 4层建议切为四层算法</span>':''}<span class="rp-badge">泡棉：${r.foam_color==='white'?'白色':'灰色'}</span><span class="rp-badge">检测时间：${Number(r.foam_duration_seconds)||5} 秒</span>
+      <span class="rp-status ${r.enabled?'enabled':''}">${r.enabled?'✔ 已启用':'✕ 已禁用'}</span><span class="rp-template ${r.rivet_template?.ready?'rp-ready':'rp-missing'}">${r.rivet_template?.ready?'配置就绪':'需配置'}</span>
+      <div class="rp-actions rp-row-actions"><button type="button" data-action="edit" data-id="${r.id}">编辑配方</button><button type="button" data-action="copy" data-id="${r.id}">增加（复制）</button><button type="button" data-action="export" data-id="${r.id}">导出 JSON</button><button type="button" data-action="delete" data-id="${r.id}">删除</button></div></summary>
+      <div class="rp-body">${details(r)}<div class="rp-actions"><a class="btn btn-primary" href="${root.dataset.workbench}?recipe_id=${r.id}">进入 3D 工作台 · 坐标检测</a></div></div></details>`).join('')||'<div class="rp-empty">暂无匹配配方，请新增配方。</div>';
 
   }
   async function load(){
-    const [data,selected]=await Promise.all([request(api),request(defaults)]);recipes=data.recipes||[];
-    const storage=data.global_storage_paths||selected;
+    const data=await request(api);recipes=data.recipes||[];
+    const storage=data.global_storage_paths;
     if(storage?.history_3d_dir)globalHistory3d=storage.history_3d_dir;
+    if(storage?.log_dir)globalLog=storage.log_dir;
     if(storage?.video_2d_dir)globalVideo2d=storage.video_2d_dir;
-    for(const slot of [1,2]) {
-      const select=$('default-'+slot);
-      select.replaceChildren(new Option('未选择',''));
-      recipes.filter(r=>r.enabled).forEach(r=>select.add(new Option(r.recipe_name,String(r.id))));
-      const selectedId=slot===1?selected.rack_recipe_id:selected.rack_recipe_2_id;
-      const disabled=recipes.find(r=>r.id===selectedId&&!r.enabled);
-      if(disabled)select.add(new Option(disabled.recipe_name+'（已禁用，请重新选择）',String(disabled.id)));
-      select.value=selectedId||'';
-    }
+    $('auto-selection').innerHTML=table(['料框类型','自动匹配配方'],[2,3,4].map(layers=>{
+      const matches=recipes.filter(r=>r.enabled&&Number(r.layer_count)===layers);
+      return [`${layers} 层`,matches.length===1?matches[0].recipe_name:matches.length?'存在多个启用配方，请只保留一个':'未配置启用配方'];
+    }));
     render();
   }
   function edit(recipe=null,copy=false){
     editId=copy?null:recipe?.id;copyId=copy?recipe.id:null;$('form').reset();
-    const values={capture_pose_slot:1,foam_algorithm:'rack_2_3',foam_color:'gray',foam_duration_seconds:5,recipe_name:'',rack_type:'',layer_count:3,layer_no:1,position_no:1,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,history_3d_dir:globalHistory3d,video_2d_dir:globalVideo2d,...recipe};
+    const values={foam_algorithm:'rack_2_3',foam_color:'gray',foam_duration_seconds:5,recipe_name:'',layer_count:3,enabled:true,max_offset_x:10,max_offset_y:10,max_offset_z:10,history_3d_dir:globalHistory3d,video_2d_dir:globalVideo2d,log_dir:globalLog,...recipe};
     if(!values.history_3d_dir)values.history_3d_dir=globalHistory3d;
     if(!values.video_2d_dir)values.video_2d_dir=globalVideo2d;
+    if(!values.log_dir)values.log_dir=globalLog;
     if(copy)values.recipe_name+=' - 副本';
     for(const el of $('form').elements)if(el.name&&values[el.name]!==undefined)el.value=String(values[el.name]);
     $('title').textContent=copy?'复制视觉配方':recipe?'编辑视觉配方':'新增视觉配方';$('dialog').showModal();
@@ -86,25 +78,20 @@
   if($('reset-paths'))$('reset-paths').onclick=()=>{
     $('form').elements.history_3d_dir.value=defaultHistory3d;
     $('form').elements.video_2d_dir.value=defaultVideo2d;
+    $('form').elements.log_dir.value=defaultLog;
   };
   $('form').onsubmit=async e=>{
     e.preventDefault();const body=Object.fromEntries(new FormData($('form')));
-    for(const key of ['capture_pose_slot','foam_duration_seconds','layer_count','layer_no','position_no','max_offset_x','max_offset_y','max_offset_z'])body[key]=Number(body[key]);
+    for(const key of ['foam_duration_seconds','layer_count'])body[key]=Number(body[key]);
     body.history_3d_dir=String(body.history_3d_dir||'').trim();
     body.video_2d_dir=String(body.video_2d_dir||'').trim();
-    if(!body.history_3d_dir||!body.video_2d_dir){note('请填写 3D 历史记录路径和 2D 视频保存路径',true);return;}
+    body.log_dir=String(body.log_dir||'').trim();
+    if(!body.history_3d_dir||!body.video_2d_dir||!body.log_dir){note('请填写 3D、2D 和日志保存路径',true);return;}
     if(!Number.isInteger(body.foam_duration_seconds)||body.foam_duration_seconds<1||body.foam_duration_seconds>10){note('检测时间只能为 1 至 10 秒的整数',true);return;}
-    if(body.layer_no>body.layer_count){note('检测层号不能超过料架层数',true);return;}
     body.enabled=body.enabled==='true';if(editId)body.id=editId;if(copyId)body.source_recipe_id=copyId;
     $('save').disabled=true;
-    try{await request(api,body,editId?'PATCH':'POST');$('dialog').close();await load();note('配方已保存，系统保存路径已全局同步生效。修改 3D 料架层数后请重新示教 3D 标准模板。');
+    try{await request(api,body,editId?'PATCH':'POST');$('dialog').close();await load();note('配方已保存，系统保存路径已全局同步生效。3D 无需模板，按触发编号选择拍照姿态，使用下排铆钉输出机器人 XYZ。');
     }catch(error){note(error.message,true);}finally{$('save').disabled=false;}
-  };
-  for(const slot of [1,2]) $('default-'+slot).onchange=async()=>{
-    const select=$('default-'+slot);
-    for(const n of [1,2])$('default-'+n).disabled=true;
-    try{await request(defaults,{kind:'rack',rack_slot:slot,recipe_id:select.value?Number(select.value):null},'POST');note(`料框${slot}默认配方已${select.value?'更新；PLC 工作信号切换时自动使用对应配方':'清空；该料框自动检测需先选择有效配方'}`);}
-    catch(e){note(e.message,true);await load();}finally{for(const n of [1,2])$('default-'+n).disabled=false;}
   };
   $('list').onclick=async event=>{
     const button=event.target.closest('[data-action]');if(!button)return;

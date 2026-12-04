@@ -110,6 +110,7 @@ def local_binding_save(request):
                         error = f'以下产品条码已成功绑定 MES，不可在本地修改或删除（MES 无解绑接口）：{preview}'
                     elif (
                         code
+                        and (not record.pk or code != record.rack_code)
                         and LocalBinding.objects.filter(rack_code=code)
                         .exclude(seal_status=LocalBinding.SealStatus.OK)
                         .exclude(pk=record.pk)
@@ -117,8 +118,19 @@ def local_binding_save(request):
                     ):
                         error = '该料框码已有未封箱或封箱异常记录，请直接编辑现有记录。'
                     else:
+                        old_codes = set(record.product_codes or [])
+                        # Failed barcodes remain in the local ledger for manual investigation.
+                        failed_codes = [item for item in record.product_codes or []
+                                        if item not in bound_codes and (item not in (record.manual_product_codes or [])
+                                        or item in (record.failed_product_codes or []))]
+                        record.manual_product_codes = list(dict.fromkeys(
+                            [item for item in record.manual_product_codes or [] if item in products or item in failed_codes]
+                            + [item for item in products if item not in old_codes]))
+                        record.failed_product_codes = list(dict.fromkeys(list(record.failed_product_codes or []) + failed_codes))
                         record.rack_code = code
-                        record.product_codes = products
+                        record.product_codes = list(dict.fromkeys(list(record.product_codes or []) + products)) if failed_codes else products
+                        if failed_codes:
+                            record.product_codes = [item for item in record.product_codes if item in products or item in failed_codes]
                         record.bin_code = bin_code
                         record.expected_quantity = expected_qty
                         record.save()

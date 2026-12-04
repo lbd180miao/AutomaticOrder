@@ -41,6 +41,7 @@
     raw_rgb_image_url: snapshot?.raw_rgb_image_url,
     recipe_id: snapshot?.recipe_id,
     layer_no: snapshot?.layer_no,
+    rack_slot: Number($('dp-debug-rack-slot').value),
   });
   const fmt = (value, digits = 3) => {
     if (!Number.isFinite(value)) return '—';
@@ -53,7 +54,6 @@
     const item = document.createElement(header ? 'th' : 'td'); item.textContent = text; row.appendChild(item); return item;
   }
   function renderResults() {
-    $('dp-write-plc').disabled = single() || $('dp-rack-layers').value === '4' || state.busy || state.capturing || !state.evaluation?.result_id || state.evaluation?.plc_publish_allowed !== true;
     $('dp-template-results').hidden = single();
     $('dp-single-results').hidden = false;
     {
@@ -113,13 +113,12 @@
     return data;
   }
   function refresh() {
-    for (const id of ['dp-save-standard', 'dp-save-recipe', 'dp-draft-status']) $(id).hidden = single();
-    $('dp-save-standard').disabled = single() || state.busy || state.capturing || (!state.prepared || !recipeId() || !state.teachToken || !!state.drag);
-    $('dp-save-standard').textContent = '保存当前帧为铆钉标准模板';
+    for (const id of ['dp-save-recipe', 'dp-draft-status']) $(id).hidden = single();
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
-    $('dp-empty').querySelector('small').textContent = '自动识别铆钉，确认标准位置后保存模板';
+    $('dp-empty').querySelector('small').textContent = '自动识别铆钉并输出本次机器人 XYZ，无需模板';
+    $('dp-debug-rack-slot').disabled = state.busy || state.capturing || state.dirty;
     $('dp-rack-layers').disabled = state.busy || state.capturing || !!state.drag;
-    $('dp-mode-help').textContent = '按料架层数自动识别上下两排：4层每排3个，3层每排2个，2层每排1个。料架1／3D触发1取下排，料架2／3D触发2取上排；所选排从左到右对应 P1 起的编号。';
+    $('dp-mode-help').textContent = '按料架层数自动识别上下两排：4层每排3个，3层每排2个，2层每排1个。料架1／3D触发1和料架2／3D触发2均取下排；所选排从左到右对应 P1 起的编号。';
     $('dp-save-recipe').disabled = state.busy || state.capturing;
     $('dp-save-recipe').textContent = saveFeedback === '正在保存…' ? '正在保存…' : '保存配方';
     $('dp-draft-status').textContent = saveFeedback || (state.dirty ? '配方修改未保存' : state.config ? `料架${state.config.rack_slot} · 取${state.config.selected_row === 'top' ? '上' : '下'}排铆钉` : '请先载入图像');
@@ -178,9 +177,12 @@
     const rows = state.result?.two_d_detection?.rows || {};
     [['top', 'A', '#facc15'], ['bottom', 'B', '#4ade80']].forEach(([row, prefix, color]) => {
       const points = rows[row] || [];
-      if (points.length !== 3) return;
-      ctx.strokeStyle = color; ctx.lineWidth = unit;
-      ctx.beginPath(); ctx.moveTo(points[0].u, points[0].v); ctx.lineTo(points[2].u, points[2].v); ctx.stroke();
+      if (!points.length) return;
+      if (points.length > 1) {
+        ctx.strokeStyle = color; ctx.lineWidth = unit;
+        ctx.beginPath(); ctx.moveTo(points[0].u, points[0].v);
+        ctx.lineTo(points[points.length - 1].u, points[points.length - 1].v); ctx.stroke();
+      }
       points.forEach((p, index) => {
         ctx.strokeStyle = color; ctx.lineWidth = 2*unit;
         ctx.beginPath(); ctx.arc(p.u, p.v, p.radius_px + 3*unit, 0, Math.PI*2); ctx.stroke();
@@ -258,7 +260,7 @@
       checkFrame();
       const selectedRecipe = recipeId(), revision = state.revision;
       saveFeedback = '正在保存…'; refresh();
-      const saved = await request(panel.dataset.saveUrl, {...state.prepared, recipe_id: selectedRecipe, config: state.config});
+      const saved = await request(panel.dataset.saveUrl, {...state.prepared, recipe_id: selectedRecipe, rack_slot: Number($('dp-debug-rack-slot').value), config: state.config});
       checkFrame();
       if (revision !== state.revision) throw new Error('保存期间草稿发生变化，请重新保存。');
       state.config = saved.config || state.config;
@@ -268,9 +270,7 @@
       state.dirty = false; state.redraw = false;
       const name = $('recipe-select')?.selectedOptions?.[0]?.textContent.trim() || selectedRecipe;
       saveFeedback = '已保存到配方';
-      status(state.reference
-        ? `自动识别配置已保存到配方「${name}」。点击「开始计算」即可按自动识别结果 计算当前铆钉坐标与标准模板的差值。`
-        : `自动识别配置已保存到配方「${name}」。请点击「开始计算」，确认标准位置中心点后保存标准模板。`);
+      status(`自动识别配置已保存到配方「${name}」。可直接计算本次铆钉机器人 XYZ。`);
     } catch (error) {
       saveFeedback = `保存失败：${error.message}`;
       status(saveFeedback);
@@ -293,40 +293,9 @@
     state.centerPreview = null;
     state.result = data.result; state.evaluation = data; state.teachToken = data.teach_token; state.reference = data.reference;
     draw();
-    if (data.teaching_only || !data.reference) {
-      status([data.teaching_reason, '已计算铆钉中心。请确认当前图像为料架标准位置，点击右侧「保存当前帧为铆钉标准模板」，然后再次开始计算偏差。'].filter(Boolean).join('；'));
-      return;
-    }
-    status(data.is_success === false ? [data.failure_reason, ...(data.result.registration?.failure_reasons || [])].filter(Boolean).join("；") : data.result.registration
-      ? data.result.success ? (data.plc_partial_groups ? '上中下横杆检测通过，三组偏差见右侧；前两组（A/B）可写入 PLC，第三组（C）仅本机保留。' : data.detection_only ? '上中下横杆检测通过，三组偏差见右侧；暂不发送 PLC。' : '所选铆钉检测通过，坐标偏差与 A/B 补偿见右侧。')
-        : `检测未通过：${(data.result.registration.failure_reasons || ['请查看铆钉检测详情']).join('；')}。当前仅显示候选位置。`
-      : data.result.success ? ['相机坐标已计算，右侧显示与标准模板的差值。', ...(data.result.warnings || [])].join('\n') : `${data.result.errorCode}：${data.result.errorMessage}`);
-
-  }));
-  $('dp-write-plc').addEventListener('click', () => action(async () => {
-    checkFrame();
-    const evaluation = state.evaluation;
-    if (!evaluation?.result_id || evaluation.plc_publish_allowed !== true) throw new Error('请先完成当前配方的有效检测。');
-    const data = await request('/vision/api/vision/3d/write-plc/', {result_id:evaluation.result_id});
-    const response = data.plc_response || data.data?.plc_response;
-    if (!response?.success) throw new Error(response?.error || 'PLC 回写未成功');
-    evaluation.plc_publish_allowed = false;
-    status('机器人坐标系差值已发送到 PLC，两组 XYZ 均已更新。');
-  }));
-  $('dp-save-standard').addEventListener('click', () => action(async () => {
-    checkFrame();
-    if (!state.teachToken) throw new Error('请先点击开始计算并检查中心点，再保存示教模板。');
-    const selectedRecipe = recipeId(), prepared = state.prepared;
-    const data = await request(panel.dataset.cloudMatchUrl, {...frameRequest(), ...prepared,
-      recipe_id: selectedRecipe, config: clone(savedConfig), action: 'save_template',
-      use_saved_config: true, teach_token: state.teachToken});
-    checkFrame();
-    if (state.prepared !== prepared || selectedRecipe !== recipeId()) return;
-    state.centerPreview = null; state.result = data.result; state.evaluation = data;
-    state.reference = data.reference; state.teachToken = null;
-    draw();
-    const name = $('recipe-select')?.selectedOptions?.[0]?.textContent.trim() || selectedRecipe;
-    status(`铆钉标准模板已保存到配方「${name}」。请加载待测帧后开始计算。`);
+    status(data.is_success
+      ? (data.fallback_used ? `铆钉识别 NG，已使用料架${data.fallback_source.rack_slot}备用 Z 计算偏差：${data.z_compensations.join('，')}；未写入 PLC。` : '本次铆钉机器人 XYZ 已计算并保存；未写入 PLC。')
+      : '计算未通过：' + (data.error_message || data.result?.errorMessage || '请查看检测详情'));
   }));
   function invalidateFrame() {
     state.centerPreview = null;
@@ -339,6 +308,11 @@
 
     status('采集点云后点击「开始计算」，自动载入原图与识别配方。'); refresh(); draw(); renderResults();
   }
+  $('dp-debug-rack-slot').addEventListener('change', () => {
+    invalidateFrame();
+    recipeReloadPending = !!currentFrame()?.pointcloud_token;
+    status('调试料架已切换，请确认当前图像来自该料架，再开始计算。');
+  });
   $('dp-rack-layers').addEventListener('change', () => {
     state.selected = 0; state.redraw = false;
     if (state.config) {
@@ -347,7 +321,7 @@
       if (!twoLayer()) delete state.config.rack_layout;
       state.config.rois = state.config.rois.filter(r => activeTargets().includes(r.target));
       edited();
-      status('料架层数已修改，请保存配方并重新保存铆钉标准模板。');
+      status('料架层数已修改，请保存配方后重新计算。');
     } else { refresh(); renderResults(); }
   });
   $('recipe-select')?.addEventListener('change', () => {

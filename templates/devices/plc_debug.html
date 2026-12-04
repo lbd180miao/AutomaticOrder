@@ -18,7 +18,7 @@
 <button id="position-start" type="submit" disabled>开始监听 PLC 3D 触发</button>
 <button id="position-stop" type="button" disabled>停止监听</button>
 </form>
-<p class="hint">料架 1 使用 DB2.DBX210.3 触发，回写层高视觉补偿 Z_1[0..4]（DBD212/216/220/224/228）；料架 2 使用 DB2.DBX211.1 触发，回写 Z_2[0..4]（DBD232/236/240/244/248）。Z[0] 固定写 0，未计算出的层默认写 0；本机完整保留并展示各组 XYZ 偏差。另写料架种类 DBW98/100；泡棉结果写 DBX96.1。</p>
+<p class="hint">料架 1 使用 DB2.DBX210.3 触发，回写层高视觉补偿 Z_1[0..4]（DBD102/106/110/114/118）；料架 2 使用 DB2.DBX211.1 触发，回写 Z_2[0..4]（DBD122/126/130/134/138）。Z[0] 固定写 0，未计算出的层默认写 0；本机完整保留并展示各组 XYZ 偏差。另写料架种类 DBW98/100；泡棉结果写 DBX96.1。</p>
 <output id="position-status" aria-live="polite">调试脚本加载中；若此提示持续存在，请检查静态文件部署并强制刷新。</output>
 <p id="position-progress" class="hint" role="status">开始监听前会先检查PLC通信；通信失败不会启动拍照。</p>
 <div class="history"><table><thead><tr><th>完成时间</th><th>次数</th><th>Z[0]</th><th>Z[1]</th><th>Z[2]</th><th>Z[3]</th><th>Z[4]</th><th>本机 XYZ（mm）</th><th>结果 / 错误</th></tr></thead><tbody id="position-history"><tr><td colspan="9">暂无定位结果</td></tr></tbody></table></div>

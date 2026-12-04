@@ -152,7 +152,7 @@ def log_context(request):
              'mes': 'MES 通信', 'connection': '设备连接', 'plc': 'PLC 读写'}
     limit = page * 100 + 1
     compact_default = not category and not trace and not query
-    fetch_limit = min(max(limit * 6, 600), 2000) if compact_default else limit
+    fetch_limit = max(limit * 6, 600) if compact_default else limit
     entries = []
     _, warning = remote_events()
     display_messages = {}

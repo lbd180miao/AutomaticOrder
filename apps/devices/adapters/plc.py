@@ -513,8 +513,7 @@ class PLCAdapter(BaseDeviceAdapter):
         slot = normalize_rack_slot(
             rack_slot if rack_slot is not None else (payload.get('rack_slot', 1) if isinstance(payload, dict) else 1)
         )
-        from apps.devices.trajectory import compose, with_recipe_type
-        values = compose(with_recipe_type(payload, slot), rack_slot=slot)
+        values = position_z_values(payload, rack_slot=slot)
         for name, value in values.items():
             self.write_point(name, value)
         for name, value in values.items():

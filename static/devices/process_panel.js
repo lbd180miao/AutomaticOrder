@@ -4,15 +4,26 @@
   let previous = '';
   document.addEventListener('inspection-process', event => {
       const data = event.detail;
-      const signature = JSON.stringify(data.racks);
+      const signature = JSON.stringify([data.racks, data.unassigned_products]);
       if (signature === previous) return;
+      const unassigned = panel.querySelector('[data-process-unassigned]');
+      const pending = data.unassigned_products || [];
+      unassigned.hidden = !pending.length;
+      unassigned.replaceChildren(...pending.map(product => {
+        const row = document.createElement('div');
+        row.className = 'process-unbound';
+        row.textContent = `${product.code} · 未绑定：${product.reason}`;
+        return row;
+      }));
       for (const rack of data.racks || []) {
         const card = panel.querySelector(`[data-process-slot="${rack.slot}"]`);
         if (!card) continue;
-        card.querySelector('[data-process-code]').textContent = rack.rack_code || '未扫料框码';
+        const rackType = card.querySelector('[data-process-rack-type]');
+        rackType.textContent = rack.rack_type_label || '—';
+        rackType.title = rack.mes_pkg_type_code || '';
+        card.querySelector('[data-process-quantity]').textContent = `${rack.mes_hu_qty ?? '—'} / ${rack.mes_hu_max_qty ?? '—'}`;
         card.querySelector('[data-process-state]').textContent = rack.seal_status === 'OK' ? '封箱成功' : rack.seal_status === 'NG' ? '封箱失败' : rack.working == null ? '状态未知' : rack.working ? '工作中' : '等待';
         const products = rack.products || [];
-        card.querySelector('[data-process-count]').textContent = `产品条码 · ${products.length} 件 / 已绑定 ${products.filter(p => p.bound).length} 件`;
         const list = card.querySelector('[data-process-products]');
         const scroll = card.dataset.round === rack.round ? list.scrollTop : 0;
         list.replaceChildren(...(products.length ? products : [{code: '暂无产品条码', empty: true}]).map(product => {
@@ -22,7 +33,14 @@
           li.append(code);
           if (!product.empty) {
             const state = document.createElement('small');
-            state.textContent = product.bound ? '已绑定' : '待绑定';
+            li.classList.toggle('process-unbound', !product.bound);
+            state.textContent = product.bound ? '已绑定' : '未绑定成功';
+            if (!product.bound) {
+              const reason = (rack.product_errors || {})[product.code] ||
+                (rack.error && rack.error.includes(product.code) ? rack.error : '') ||
+                (rack.rack_code ? '尚未收到 MES 绑定成功确认' : '无有效料框码，仅本机暂存');
+              state.textContent += `：${reason}`;
+            }
             li.append(state);
           }
           return li;

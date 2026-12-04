@@ -1,13 +1,15 @@
 """Global & recipe-synchronized storage path validation and resolution for 3D history and 2D recordings."""
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
 
-DEFAULT_HISTORY_3D_DIR = '3d_SDK/pic1'
-DEFAULT_VIDEO_2D_DIR = '2d_SDK/pic'
+DEFAULT_HISTORY_3D_DIR = 'D:/上位机视觉记录/3D'
+DEFAULT_VIDEO_2D_DIR = 'D:/上位机视觉记录/2D'
+DEFAULT_LOG_DIR = 'D:/上位机视觉记录/logs'
 MAX_PATH_LENGTH = 512
 MAX_KNOWN_DIRS = 50
 
@@ -28,11 +30,11 @@ def default_history_3d_dir() -> Path:
     configured = getattr(settings, 'VISION_HISTORY_PACKAGE_DIR', None)
     if configured:
         return Path(configured)
-    return _data_dir() / '3d_SDK' / 'pic1'
+    return Path(DEFAULT_HISTORY_3D_DIR)
 
 
 def default_video_2d_dir() -> Path:
-    return _data_dir() / '2d_SDK' / 'pic'
+    return Path(getattr(settings, 'VISION_VIDEO_2D_DIR', DEFAULT_VIDEO_2D_DIR))
 
 
 def _is_default_relative(raw: str, canonical_default: str) -> bool:
@@ -137,6 +139,19 @@ def validate_video_2d_dir(value) -> str:
     return validate_storage_path(value, label='2D 视频保存路径')
 
 
+def validate_log_dir(value) -> str:
+    return validate_storage_path(value, label='日志保存路径')
+
+
+def get_global_log_dir_raw() -> str:
+    return (_load_defaults_storage() or {}).get('log_dir') or DEFAULT_LOG_DIR
+
+
+def resolve_log_dir() -> Path:
+    return _resolve_raw_path(get_global_log_dir_raw(), canonical_default=DEFAULT_LOG_DIR,
+                             default_factory=lambda: Path(DEFAULT_LOG_DIR), validator=validate_log_dir)
+
+
 def _extract_field(recipe_or_path, attr: str) -> str:
     if recipe_or_path is None:
         return ''
@@ -170,7 +185,7 @@ def _load_defaults_storage():
         return (
             PlcVisionDefaults.objects
             .filter(pk=1)
-            .values('history_3d_dir', 'video_2d_dir', 'known_history_3d_dirs', 'known_video_2d_dirs')
+            .values('history_3d_dir', 'video_2d_dir', 'log_dir', 'known_history_3d_dirs', 'known_video_2d_dirs')
             .first()
         )
     except (OperationalError, ProgrammingError):
@@ -231,6 +246,8 @@ def get_global_storage_paths() -> dict[str, str]:
     return {
         'history_3d_dir': history_raw,
         'video_2d_dir': video_raw,
+        'log_dir': get_global_log_dir_raw(),
+        'resolved_log_dir': str(resolve_log_dir()),
         'resolved_history_3d_dir': str(
             _resolve_raw_path(
                 history_raw,
@@ -273,6 +290,7 @@ def update_global_storage_paths(
     *,
     history_3d_dir=None,
     video_2d_dir=None,
+    log_dir=None,
     sync_recipes: bool = True,
 ) -> dict[str, str]:
     """Validate and apply global 3D/2D storage directories across the whole system."""
@@ -281,8 +299,30 @@ def update_global_storage_paths(
     validated_history = validate_history_3d_dir(history_3d_dir) if history_3d_dir is not None else None
     validated_video = validate_video_2d_dir(video_2d_dir) if video_2d_dir is not None else None
 
-    if validated_history is None and validated_video is None:
+    validated_log = validate_log_dir(log_dir) if log_dir is not None else None
+
+    if validated_history is None and validated_video is None and validated_log is None:
         return get_global_storage_paths()
+
+    # Fail the save before committing if a requested destination cannot accept files.
+    for raw, label in ((validated_history, '3D'), (validated_video, '2D'), (validated_log, '日志')):
+        if raw is None:
+            continue
+        if label == '3D':
+            target = resolve_history_3d_dir(raw)
+        elif label == '2D':
+            target = resolve_video_2d_dir(raw)
+        else:
+            target = Path(raw)
+            if not target.is_absolute():
+                target = _data_dir() / target
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryFile(dir=target) as probe:
+                probe.write(b'path-check')
+                probe.flush()
+        except OSError as exc:
+            raise ValueError(f'{label}保存路径不可写：{target}（{exc}）') from exc
 
     with transaction.atomic():
         defaults, _ = PlcVisionDefaults.objects.get_or_create(pk=1)
@@ -316,6 +356,11 @@ def update_global_storage_paths(
             defaults.video_2d_dir = validated_video
             update_defaults_fields.extend(['video_2d_dir', 'known_video_2d_dirs'])
             recipe_updates['video_2d_dir'] = validated_video
+
+        if validated_log is not None:
+            defaults.log_dir = validated_log
+            update_defaults_fields.append('log_dir')
+            recipe_updates['log_dir'] = validated_log
 
         defaults.save(update_fields=update_defaults_fields)
         if sync_recipes and recipe_updates:
@@ -427,6 +472,7 @@ def configured_video_2d_dirs() -> list[Path]:
         except ValueError:
             continue
     dirs.append(default_video_2d_dir())
+    dirs.append(_data_dir() / '2d_SDK' / 'pic')
     return _dedupe_paths(dirs)
 
 
@@ -479,5 +525,6 @@ def configured_history_3d_dirs() -> list[Path]:
     except ValueError:
         pass
     dirs.append(default_history_3d_dir())
+    dirs.append(_data_dir() / '3d_SDK' / 'pic1')
     dirs.extend(configured_custom_history_3d_dirs())
     return _dedupe_paths(dirs)

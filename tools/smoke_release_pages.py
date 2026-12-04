@@ -71,17 +71,22 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             else:
                 raise RuntimeError(f'{role} startup failed: {data}')
             assert 'device-foam-live' in response.text
-            assert 'data-point="scan_complete"' in response.text
-            assert 'data-point="position_trigger"' in response.text
+            points_page = http.get(base + '/devices/plc-points/', timeout=5)
+            assert points_page.status_code == 200
+            assert 'data-point-address="scan_complete"' in points_page.text
+            assert 'data-point-address="position_trigger"' in points_page.text
             assert 'data-point="foam_trigger"' not in response.text
             settings_page = http.get(base + '/devices/settings/', timeout=5)
-            assert settings_page.status_code == 200 and 'DB2.DBX164.0' in settings_page.text
+            assert settings_page.status_code == 200
+            assert 'id="plc-points-section"' in settings_page.text
+            assert 'href="/devices/plc-points/"' in settings_page.text
             assert CAMERA_DEFAULTS['rvc_ip'] in settings_page.text and CAMERA_DEFAULTS['hik_ip'] in settings_page.text
-            trajectory_page = http.get(base + '/devices/robot-trajectory/', timeout=5)
+            trajectory_page = http.get(base + '/devices/robot-trajectory-recipe/', timeout=5)
             assert trajectory_page.status_code == 200
-            assert all(f'name="{code}_{slot}_{index}"' in trajectory_page.text
-                       for code in ('2LayerRack', '3LayerRack', '4LayerRack', '5LayerRack')
-                       for slot in (1, 2) for index in range(5))
+            assert all(f'id="{name}"' in trajectory_page.text
+                       for name in ('rack-layers', 'rack-rows', 'rack-recipes'))
+            trajectory_js = http.get(base + '/static/devices/trajectory_recipe.js', timeout=5)
+            assert trajectory_js.status_code == 200 and 'rows_bottom_up' in trajectory_js.text
             live = http.get(base + '/vision/api/foam/stream/live/', timeout=5).json()
             assert live['success'] and not live['running'], live
             foam_page = http.get(base + '/vision/foam-inspector/', timeout=5)
@@ -92,7 +97,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
             assert config['success'] and 'recipes' in config and not config['auto_start']
             recipe_page = http.get(base + '/vision/recipes/', timeout=5)
             assert recipe_page.status_code == 200
-            assert all(f'id="rp-default-{slot}"' in recipe_page.text for slot in (1,2))
+            assert 'id="rp-auto-selection"' in recipe_page.text
             defaults = http.get(base + '/vision/api/recipes/plc-defaults/', timeout=5).json()
             assert defaults['success'] and 'rack_recipe_2_id' in defaults and 'active_rack_slot' in defaults
             enabled = [r for r in recipes['recipes'] if r['enabled']]

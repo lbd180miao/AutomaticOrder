@@ -13,8 +13,6 @@
 .rp-toolbar { margin-bottom: 16px; gap: 12px; font-size: calc(13px + var(--ui-font-increase, 0px)); }
 #rivet-recipes input, #rivet-recipes select { border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); padding: 8px 12px; font: inherit; box-sizing: border-box; }
 #rp-search { width: min(100%, 340px); min-width: 0; }
-#rp-default-1, #rp-default-2 { max-width: 100%; min-width: 180px; }
-.rp-default-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 #rp-list { display: grid; gap: 10px; }
 .rp-card { border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); padding: 14px 16px; background: var(--surface-2); min-width: 0; }
 .rp-card:hover { box-shadow: var(--shadow-sm); }

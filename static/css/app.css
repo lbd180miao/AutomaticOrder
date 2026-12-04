@@ -118,6 +118,12 @@ body {
   margin: 0 auto;
 }
 
+.page.page-full-width {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+}
+
 .page-operation {
   max-width: 1720px;
   padding: 24px 28px 42px;

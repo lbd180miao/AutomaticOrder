@@ -257,7 +257,7 @@ class PlcVisionResultWriter:
                          'compensation_x2', 'compensation_y2', 'compensation_z2',
                          'compensation_x3', 'compensation_y3', 'compensation_z3',
                          'compensation_x4', 'compensation_y4', 'compensation_z4')
-        rack_slot = getattr(result.recipe, 'capture_pose_slot', 1) or 1
+        rack_slot = ((result.result_data or {}).get('recipe_config') or {}).get('rack_slot', 1)
         robot_groups = (result.result_data or {}).get('robot_groups') or {}
         first_group = robot_groups.get('A') or {}
         payload = {**payload, **{key: converted[key] for key in plc_comp_keys if key in converted},
@@ -595,6 +595,14 @@ def result_payload(result: RackLocationResult) -> dict:
     result_img = result.vision_task.images.filter(image_type=VisionImageType.RESULT).first()
     depth_img = result.vision_task.images.filter(image_type=VisionImageType.DEPTH).first()
     data = result.result_data or {}
+    if data.get('output_mode') == 'robot_absolute_xyz':
+        return {**data, 'id': result.pk, 'task_id': result.vision_task_id,
+                'task_kind': 'RACK_3D_LOCATION', 'recipe_id': result.recipe_id,
+                'recipe_name': result.recipe.recipe_name if result.recipe else '',
+                'result_data': data, 'plc_write_status': result.plc_write_status,
+                'result_image_url': result_img.file.url if result_img else '',
+                'depth_image_url': depth_img.file.url if depth_img else '',
+                'created_at': result.created_at.isoformat() if result.created_at else ''}
     locate_type = data.get('locate_type') or (
         LOCATE_TYPE_GLOBAL if int(result.layer_no or 0) == 0 else LOCATE_TYPE_LAYER
     )

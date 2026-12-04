@@ -1,4 +1,4 @@
-"""Independent rack recipes: crossbar displacement from taught coordinates."""
+"""Rivet measurement and recipe readiness for current-frame robot coordinates."""
 import copy
 import cv2
 import numpy as np
@@ -155,37 +155,28 @@ def build_template(cloud, config, metadata, image):
             'measurement': result}
 
 
-def _recipe_summary(recipe):
-    """One representation for the library, readiness checks and PLC snapshots."""
-    from .rack_cloud_roi import config_status
-    saved = recipe.roi_config or {}
-    config = recipe_config(recipe, saved.get('cloud_center_config') or {})
-    reference = saved.get('cloud_center_reference') or {}
-    measurement = reference.get('measurement') or {}
+def _recipe_summary(recipe, rack_slot=None):
+    """Configuration readiness for current-frame coordinates; no taught reference required."""
+    from .rack_absolute import OUTPUT_MODE
+    from .rack_robot_points import workspace_context
+    config = recipe_config(recipe, (recipe.roi_config or {}).get('cloud_center_config') or {}, rack_slot=rack_slot)
+    targets = required_targets(config)
     issues = []
-    targets = required_targets(config) if config.get('algorithm') == 'rivet' else ()
-    roi_ready = bool(targets) and config_status(config)['is_complete']
-    if not roi_ready:
-        issues.append('请在 3D 工作台保存自动识别配方')
-    expected = [target.split('_')[0] for target in targets]
-    points = measurement.get('points') or []
-    valid_points = (measurement.get('success') is True and measurement.get('coordinateSystem') == 'camera'
-                    and measurement.get('unit') == 'mm' and [p.get('name') for p in points] == expected
-                    and sum(resolve_point_xyz(p, measurement) is not None for p in points) >= (2 if config.get('rack_layers') == 4 else len(expected)))
-    compat_error = template_compatible(reference, config)
-    template_ready = bool(targets) and not compat_error and valid_points
-    if not template_ready:
-        issues.append(compat_error or '铆钉标准模板坐标无效，请重新示教')
-    if config.get('rack_layers', getattr(recipe, 'layer_count', config.get('rack_layers', 3))) != getattr(recipe, 'layer_count', config.get('rack_layers', 3)):
-        issues.append('配方层数与铆钉模板层数不一致')
-    return {'algorithm': 'rivet', 'version': reference.get('version'), 'roi_complete': roi_ready,
-            'template_ready': bool(template_ready), 'ready': not issues, 'issues': issues,
-            'rack_layers': config.get('rack_layers', getattr(recipe, 'layer_count', config.get('rack_layers', 3))),
-            'rack_layout': config.get('rack_layout', 'standard'),
-            'image_size': config.get('imageSize'), 'rois': config.get('rois') or [],
-            'points': points,
-            'taught_at': reference.get('taught_at'), 'sensor_id': reference.get('sensor_id'),
-            'robot_transform_context': measurement.get('robot_transform_context')}
+    if config['rack_layers'] != recipe.layer_count:
+        issues.append('识别配置层数与配方层数不一致，请保存配方')
+    context = None
+    try:
+        context = workspace_context(recipe, rack_slot=config['rack_slot'])
+        if context['capture_pose_slot'] != config['rack_slot']:
+            issues.append('拍照姿态与本次料架触发编号不一致')
+    except (ValueError, KeyError, TypeError) as exc:
+        issues.append(str(exc))
+    return {'algorithm': 'rivet', 'version': VERSION, 'output_mode': OUTPUT_MODE,
+            'template_required': False, 'roi_complete': bool(targets), 'ready': not issues,
+            'issues': issues, 'rack_layers': config['rack_layers'], 'rack_slot': config['rack_slot'],
+            'selected_row': config['selected_row'], 'image_size': config.get('imageSize'),
+            'point_names': [target.split('_')[0] for target in targets],
+            'points': [], 'rois': [], 'robot_transform_context': context}
 
 
 def _fallback_diagnostic_measurement(data, point, det, std_point, roi):
@@ -286,26 +277,27 @@ def match_template(cloud, metadata, reference, image, config=None):
     return result
 
 
-def recipe_summary(recipe):
+def recipe_summary(recipe, rack_slot=None):
     try:
-        return _recipe_summary(recipe)
+        return _recipe_summary(recipe, rack_slot=rack_slot)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return {'algorithm': 'rivet', 'roi_complete': False, 'template_ready': False,
-                'ready': False, 'issues': ['铆钉配方数据格式无效，请检查触发配方绑定并保存标准模板'],
+                'ready': False, 'issues': ['铆钉配方数据格式无效，请检查层数、触发绑定和拍照位姿'],
                 'points': [], 'rois': []}
 
 
 def sync_recipe_layers(recipe):
-    """Changing rack metadata must not leave a template silently usable."""
+    """Synchronize detection configuration while retaining existing recipe data."""
     if recipe.layer_count not in (2, 3, 4):
         raise ValueError('料架层数必须为 2、3 或 4')
     if not 1 <= recipe.layer_no <= recipe.layer_count:
         raise ValueError('检测层号必须在料架层数范围内')
     saved = copy.deepcopy(recipe.roi_config or {})
     config = recipe_config(recipe, saved.get('cloud_center_config') or {})
-    if config.get('algorithm') == 'rivet' and config.get('rack_layers', 3) != recipe.layer_count:
+    if config.get('algorithm') == 'rivet':
         config['rack_layers'] = recipe.layer_count
         if recipe.layer_count != 2:
             config.pop('rack_layout', None)
+        config.pop('rack_slot', None)
         saved['cloud_center_config'] = config
         recipe.roi_config = saved

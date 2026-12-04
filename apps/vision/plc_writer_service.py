@@ -105,9 +105,8 @@ class PLCCompensationWriter:
                     plc_payload[f'offset_{axis}2'] = second_group[axis]
             if z_compensations is not None:
                 plc_payload['z_compensations'] = list(z_compensations)
-            from apps.devices.trajectory import compose, with_recipe_type
-            plc_payload = with_recipe_type(plc_payload, slot)
-            z_values = compose(plc_payload, rack_slot=slot)
+            from apps.devices.plc_db100 import position_z_values
+            z_values = position_z_values(plc_payload, rack_slot=slot)
             plc_payload['z_values'] = z_values
             with ownership() as (state, save):
                 if active(state):
@@ -209,7 +208,7 @@ class PLCCompensationWriter:
                     result_id=result_id,
                     validate=validate,
                     second_group={axis: grouped.get(f'compensation_{axis}2', 0.0) for axis in 'xyz'},
-                    rack_slot=getattr(result.recipe, 'capture_pose_slot', 1) or 1,
+                    rack_slot=((result.result_data or {}).get('recipe_config') or {}).get('rack_slot', 1),
                     z_compensations=grouped.get('z_compensations'),
                 )
         

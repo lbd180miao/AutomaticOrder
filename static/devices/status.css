@@ -108,8 +108,8 @@
 .inspection-card .detail-chip { padding: 5px 8px; background: #f4f7fa; border-radius: 4px; }
 .inspection-combined-log { grid-column: 1 / -1; }
 
-.rack-picture{position:relative}
-.rack-picture img{object-fit:contain}
+.rack-picture{position:relative;overflow:hidden}
+.rack-picture img{object-fit:cover;object-position:center}
 .rack-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;font:26px sans-serif}
 
 .page.inspection-page{max-width:none;padding:20px 24px 32px}
@@ -124,7 +124,8 @@ body:has(.inspection-page)>.topbar{flex-shrink:0}
 .inspection-page .inspection-combined-log>header,.inspection-page .inspection-combined-log>p{flex-shrink:0}
 .inspection-page .inspection-combined-log>p{margin:0;padding:0 18px 12px;overflow-wrap:anywhere}
 .inspection-page .inspection-combined-log .inspection-log{flex:1;min-height:0;max-height:none}
-.inspection-page .inspection-picture img{object-fit:contain}
+.inspection-page .inspection-picture{overflow:hidden}
+.inspection-page .inspection-picture img{object-fit:cover;object-position:center}
 .inspection-status-body{padding:0 18px 16px}
 .inspection-status-body h3{margin:4px 0 10px;color:#526476;font-size:14px}
 .inspection-device-list{list-style:none;padding:0;margin:0 0 22px}
@@ -182,6 +183,9 @@ body:has(.inspection-page)>.topbar{min-height:60px;height:auto;gap:22px;padding:
 /* Keep polling targets mounted without inserting status text above the previews. */
 .inspection-page [data-inspection="foam"]>.foam-live-state,.inspection-page [data-inspection="foam"]>.foam-live-error,.inspection-page [data-inspection="rack"]>p[role="alert"]{display:none}
 .inspection-page .inspection-card h2{font-size:1.25em}
+.inspection-page [data-inspection="rack"]>header h2{flex-shrink:0}
+.inspection-page .rack-recovery-hint{margin-left:auto;color:#b42318;font-size:.875em;font-weight:600;line-height:1.5}
+.inspection-page .rack-recovery-hint a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .inspection-page .inspection-verdict{font-size:2em}
 .inspection-page .inspection-status-body{padding:0 12px 10px}
 .inspection-page .inspection-device-list{margin-bottom:8px}
@@ -203,6 +207,9 @@ body:has(.inspection-page)>.topbar{min-height:60px;height:auto;gap:22px;padding:
 .process-racks li{padding:5px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}
 .process-racks li small{font-size:11px;margin:0;color:#64748b}
 .process-error{color:#b42318;overflow-wrap:anywhere}
+.inspection-process .process-unbound{background:#fee2e2;color:#991b1b;border-radius:4px;padding:6px 8px;margin:3px 0;overflow-wrap:anywhere}
+.inspection-process .process-unbound small{display:block;color:#991b1b}
+.inspection-process [data-process-unassigned]{margin:8px 12px 0;max-height:140px;overflow-y:auto;font-size:.875em}
 .inspection-page .inspection-log{font-size:.9em;margin:0 12px 12px}
 .inspection-page .inspection-combined-log .inspection-log{flex:1;height:0;min-height:max(180px,36vh);max-height:max(360px,65vh);overflow-y:scroll;scrollbar-gutter:stable;scrollbar-width:auto;scrollbar-color:#8492a6 #e8eef4}
 .inspection-page .inspection-log::-webkit-scrollbar{width:14px}
@@ -238,3 +245,17 @@ body:has(.inspection-page)>.topbar{min-height:60px;height:auto;gap:22px;padding:
 .inspection-page .inspection-main .inspection-combined-log{grid-column:1/-1}
 @media(max-width:1050px){.inspection-page .inspection-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:650px){.inspection-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}}
+
+/* Each rack keeps its signals, MES capacity and barcode ledger together. */
+.inspection-status .inspection-process{min-height:0;margin-top:14px}
+.inspection-status .process-racks{grid-template-columns:minmax(0,1fr);padding:0;min-height:0;flex-basis:auto;gap:14px}
+.inspection-status .process-racks [data-process-products]{flex:none;height:auto;min-height:60px;max-height:180px}
+.inspection-status [data-process-quantity]{font-weight:700;color:#173d65}
+
+.plc-monitor details{border:1px solid #dbe4ed;border-radius:6px;margin:10px 0;padding:10px}.plc-monitor summary{cursor:pointer;font-weight:600;color:#386892}.plc-monitor p{font-size:.8em;color:#64748b;overflow-wrap:anywhere}.plc-monitor dl{max-height:360px;overflow:auto}.plc-monitor dt small{display:block;font-size:.75em;color:#64748b}.plc-monitor dd{overflow-wrap:anywhere;min-width:70px}
+
+.inspection-status .plc-monitor dl{max-height:none;overflow:visible}.plc-monitor .plc-monitor-error{color:#b42318;font-weight:600}.plc-monitor .inspection-plc-values>div{align-items:center;padding:11px 0}.plc-monitor dt{overflow-wrap:anywhere}
+
+.plc-monitor-table{table-layout:fixed;font-size:inherit;font-family:inherit}.plc-monitor-table th:first-child{width:65%}.plc-monitor-table td{overflow-wrap:anywhere;vertical-align:middle}.plc-monitor-table td:last-child{font-weight:600;text-align:right}.plc-monitor-table th:last-child{text-align:right}.plc-monitor-table small{font-size:.8em}
+
+.inspection-status .plc-monitor-table th,.inspection-status .plc-monitor-table td{padding:8px 0;border-bottom:1px solid #edf1f5;line-height:inherit}.plc-monitor-table td:first-child{color:#526476;font-weight:400}.plc-monitor-table .is-working{color:#087f5b}

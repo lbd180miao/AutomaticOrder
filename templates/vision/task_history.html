@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}视觉历史记录 - AutomaticBoxing{% endblock %}
+{% block page_class %}page-full-width{% endblock %}
 {% block content %}
 <section class="page-header"><h1 id="vision-history-title">视觉历史记录</h1><a href="{% url 'vision:task_list' %}" class="btn btn-secondary">返回视觉模块</a></section>
 <style>
@@ -162,12 +163,6 @@
   }
 }
 </style><section class="vision-history" aria-labelledby="vision-history-title">
-  <div class="vision-history-heading">
-    <p>视觉记录按实际时间倒序合并展示（最新数据在最上方），显示符合条件的最近 200 条记录；2D 录像支持详情回放与下载，保留 48 小时。</p>
-    {% if storage_paths %}
-    <p class="storage-path-banner">当前全局保存位置：3D 历史记录 <code>{{ storage_paths.resolved_history_3d_dir }}</code> ｜ 2D 视频 <code>{{ storage_paths.resolved_video_2d_dir }}</code></p>
-    {% endif %}
-  </div>
   <form method="get" class="vision-history-filters">
     <label for="vision-type">视觉类型
       <select id="vision-type" name="vision_type" onchange="this.form.requestSubmit()">

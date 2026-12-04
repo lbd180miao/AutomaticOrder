@@ -11,12 +11,15 @@ def validate_capture_pose_slot(value):
     return int(value)
 
 
-def workspace_context(recipe=None):
+def workspace_context(recipe=None, *, rack_slot=None):
     from .views_hand_eye import _validate_homogeneous_matrix
     calibration = HandEyeCalibration.objects.filter(is_active=True).first()
     if calibration is None:
         raise ValueError('请在手眼标定页面激活标定配置')
-    slot = validate_capture_pose_slot(getattr(recipe, 'capture_pose_slot', 1))
+    if rack_slot is None:
+        from .rack_rivet_rows import recipe_config
+        rack_slot = recipe_config(recipe)['rack_slot'] if recipe is not None else 1
+    slot = validate_capture_pose_slot(rack_slot)
     params = calibration.calibration_params or {}
     pose = params.get(f'T_base_flange_{slot}')
     if slot == 1 and not pose:

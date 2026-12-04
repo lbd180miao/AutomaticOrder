@@ -1,0 +1,67 @@
+edit('apps/workflow/tests_dual_rack.py', "[0.0, 6.0, 0.0, 0.0, 0.0]", "[0.0, 6.5, 0.0, 0.0, 0.0]")
+edit('apps/workflow/tests_dual_rack.py', "rack_z_point_names(slot)], [999.0] * 5", "rack_z_point_names(slot)], [12.5] * 5")
+
+path = 'apps/devices/tests_four_layer_local.py'
+replace_method(path, 'test_preflight_allows_four_layers_and_still_checks_calibration', '''
+def test_preflight_allows_four_layers_and_still_checks_calibration(self):
+    import numpy as np
+    from apps.vision.models import RackLocationRecipe
+    from apps.vision.recipe_readiness import validate_automatic_recipe
+    actual = RackLocationRecipe.objects.create(recipe_name='four', layer_count=4)
+    context = {'capture_pose_slot': 1, 'T_base_flange': np.eye(4).tolist(), 'T_flange_camera': np.eye(4).tolist()}
+    with patch('apps.vision.rack_robot_points.workspace_context', return_value=context) as validate:
+        validate_automatic_recipe(actual)
+        validate.assert_called_once()
+        validate.side_effect = ValueError('invalid calibration')
+        with self.assertRaisesRegex(ValueError, 'invalid calibration'):
+            validate_automatic_recipe(actual)
+''')
+replace_method(path, 'test_debug_writes_z_compensations_on_ok_and_999_on_ng', '''
+def test_debug_reports_ok_or_ng_without_plc_writes_and_consumes_trigger_once(self):
+    for passed in (True, False):
+        with self.subTest(passed=passed):
+            plc = Mock()
+            plc.read_point.return_value = True
+            capture = Mock(return_value={'is_success': passed, 'robot_points': [],
+                                        'error_message': '' if passed else 'no depth'})
+            state = dict(phase='WAIT_TRIGGER', recipe_id=1, layer_no=4, rack_slot=1)
+            step(state, plc, capture)
+            step(state, plc, capture)
+            self.assertEqual(state['ok'], passed)
+            self.assertTrue(state['done'])
+            capture.assert_called_once()
+            plc.write_point.assert_not_called()
+            plc.read_point.return_value = False
+            step(state, plc, capture)
+            self.assertEqual(state['phase'], 'WAIT_TRIGGER')
+''')
+replace_method(path, 'test_capture_persists_actual_ok_or_ng_and_allows_first_two_groups_for_plc', '''
+def test_manual_capture_retains_absolute_result_without_publication(self):
+    for passed in (True, False):
+        data = {'is_success': passed, 'detection_only': True, 'plc_publish_allowed': False,
+                'output_mode': 'robot_absolute_xyz', 'robot_points': [],
+                'error_message': '' if passed else 'no calibration'}
+        with patch('apps.vision.models.RackLocationRecipe.objects.get', return_value=recipe()), patch(
+                'apps.vision.rack_location.Rack3DLocator.capture', return_value={}), patch(
+                'apps.vision.rack_location.RackLocationService.calculate_workbench', return_value=data):
+            output = capture_position(1, 4)
+        self.assertEqual(output, data)
+        self.assertEqual(VisionTask.objects.latest('pk').status, 'SUCCESS' if passed else 'FAILED')
+''')
+edit(path, "'layer_delta_z2_0': 10.0, 'layer_delta_z2_1': 23.0, 'layer_delta_z2_2': 36.0,\n             'layer_delta_z2_3': 49.0, 'layer_delta_z2_4': 50.0", "'layer_delta_z2_0': 0.0, 'layer_delta_z2_1': 3.0, 'layer_delta_z2_2': 6.0,\n             'layer_delta_z2_3': 9.0, 'layer_delta_z2_4': 0.0")
+
+path = 'apps/vision/tests_rivet_rows.py'
+edit(path, "self.assertTrue(payload.get('teaching_only'),payload)", "self.assertFalse(payload['is_success'], payload)\n                self.assertEqual(payload['error_code'], 'ROBOT_CALIBRATION')\n                self.assertFalse(payload['plc_publish_allowed'])")
+edit(path, "data.update(action='save_template',teach_token=payload['teach_token'])", "data.update(action='save_template')")
+edit(path, "self.assertEqual(saved.status_code,200,saved.content)", "self.assertEqual(saved.status_code,400,saved.content)")
+edit(path, "config=self.one.roi_config['cloud_center_config']\n        self.assertEqual(config['rois'],[])\n        self.assertEqual(config['selection_mode'],MODE)\n        self.assertEqual(self.one.roi_config['cloud_center_reference']['config']['selected_row'],'bottom')", "self.assertNotIn('cloud_center_reference', self.one.roi_config)")
+edit(path, "self.assertEqual(plc.read_point('layer_delta_z2_1'),3)", "self.assertEqual(plc.read_point('layer_delta_z2_1'),0)")
+
+edit('tools/verify_release_current.py', "'apps.devices.trajectory',", "'apps.devices.trajectory_recipe', 'apps.vision.rack_absolute', 'apps.mes.models',\n               'apps.mes.migrations.0012_localbinding_recovery_codes',")
+edit('tools/verify_release_current.py', "'templates/devices/robot_trajectory.html'", "'templates/devices/trajectory_recipe.html', 'static/devices/trajectory_recipe.js',\n                     'staticfiles/devices/trajectory_recipe.js'")
+edit('tools/smoke_release_pages.py', '''assert all(f'name="{code}_{slot}_{index}"' in trajectory_page.text
+                       for code in ('2LayerRack', '3LayerRack', '4LayerRack', '5LayerRack')
+                       for slot in (1, 2) for index in range(5))''', '''assert all(f'id="{name}"' in trajectory_page.text
+                       for name in ('rack-layers', 'rack-rows', 'rack-fallback', 'rack-recipes'))
+            trajectory_js = http.get(base + '/static/devices/trajectory_recipe.js', timeout=5)
+            assert trajectory_js.status_code == 200 and 'rows_bottom_up' in trajectory_js.text''')

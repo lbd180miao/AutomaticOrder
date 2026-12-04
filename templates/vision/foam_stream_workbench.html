@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}2D 泡棉倒伏检测 - AutomaticBoxing{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=20261202-only-ng">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=20261204-auto-recipe">{% endblock %}
 {% block content %}
 <section id="foam-stream" class="fs-workbench" data-api="/vision/api/foam/stream/">
   {% csrf_token %}
@@ -12,7 +12,7 @@
     <label for="fs-recipe">调试视觉配方</label>
     <select id="fs-recipe" disabled><option value="">正在加载配方…</option></select>
     <a class="btn btn-secondary" href="{% url 'vision:recipe_management' %}">管理配方</a>
-    <span id="fs-default-recipe">自动运行默认配方：正在加载…</span>
+    <span id="fs-default-recipe">自动匹配配方：正在加载…</span>
     <p id="fs-recipe-hint">此处选择仅用于调试；自动运行使用配方管理页设置的默认视觉配方。</p>
   </section>
   <div class="fs-tabs" role="tablist" aria-label="检测来源">
@@ -40,7 +40,7 @@
       </div>
       <div id="fs-live-controls" class="fs-controls" hidden>
         <div class="fs-actions"><button id="fs-start-live" class="btn btn-primary">进入手动连续调试</button><button id="fs-stop-live" class="btn btn-secondary">退出调试并恢复自动</button><button id="fs-reset-live" class="btn btn-secondary">开始新一轮检测</button><button id="fs-record-live" class="btn btn-primary" disabled>手动录制</button></div>
-        <label><input id="fs-annotated" type="checkbox"> 查看算法标注帧（默认实时相机画面）</label><p>手动录制按自动默认配方的时长和路径保存视频并分析，仅用于调试，不回写 PLC。自动模式空闲时不打开相机，等待 DB2.DBX210.4 上升沿按当前配方检测时间录制并分析，结果写入 DB2.DBX96.1（OK（含原未确认）=1，NG 或检测失败=0；先写结果，再写 DB2.DBX96.0=1）。进入手动调试会暂停软件自动工序分派并连续实时采图，不自动回写 PLC；关闭网页仍保持调试，需点击“退出调试并恢复自动”。</p>
+        <label><input id="fs-annotated" type="checkbox" checked> 显示左右泡棉识别框（默认开启）</label><p>手动录制按自动匹配配方的时长和路径保存视频并分析，仅用于调试，不回写 PLC。自动模式空闲时不打开相机，等待 DB2.DBX210.4 上升沿按当前配方检测时间录制并分析，结果写入 DB2.DBX96.1（左右均确认有泡棉且无完全倒伏=1，NG 或检测失败=0；先写结果，再写 DB2.DBX96.0=1）。进入手动调试会暂停软件自动工序分派并连续实时采图，不自动回写 PLC；关闭网页仍保持调试，需点击“退出调试并恢复自动”。</p>
       </div>
       <div id="fs-error" class="fs-error" role="alert" hidden></div>
     </section>
@@ -55,7 +55,7 @@
       <section class="fs-panel fs-profile"><strong>当前视觉配方</strong><p id="fs-profile-name">正在加载…</p><small id="fs-profile-scope"></small></section>
     </aside>
   </div>
-  <footer class="fs-legend"><span><i class="normal"></i>正常展开</span><span><i class="fallen"></i>确认倒伏 NG</span><span><i class="unknown"></i>OK（含原未确认）</span><p>原“未确认”结果按 OK 处理；显示最新检测结果，相机连续检测的每次 NG 均保存日志，后续 OK 不删除 NG 记录。</p></footer>
+  <footer class="fs-legend"><span><i class="normal"></i>正常展开</span><span><i class="fallen"></i>确认倒伏 NG</span><span><i class="unknown"></i>未识别 NG</span><p>左右均识别到泡棉且无完全倒伏为 OK；未识别、仅单边识别或任一边完全倒伏为 NG；显示最新检测结果，相机连续检测的每次 NG 均保存日志，后续 OK 不删除 NG 记录。</p></footer>
 </section>
-<script src="{% static 'vision/js/foam_stream.js' %}?v=20261202-only-ng" defer></script>
+<script src="{% static 'vision/js/foam_stream.js' %}?v=20261204-auto-recipe" defer></script>
 {% endblock %}

@@ -1,6 +1,43 @@
-<aside class="inspection-card inspection-process" id="inspection-process" aria-label="料框与产品条码">
+<div class="inspection-process" id="inspection-process" aria-label="料架与产品条码">
+  <div data-process-unassigned hidden aria-label="未确定料框的扫码记录" aria-live="polite"></div>
   <div class="process-racks">
-    <section data-process-slot="1"><h3>料框 1 <span data-process-state>等待数据</span></h3><div class="process-rack-code" data-process-code>—</div><p data-process-count>产品条码 · 0 件</p><ol data-process-products tabindex="0" aria-label="产品条码列表，可上下滚动"><li>暂无产品条码</li></ol><p class="process-error" data-process-error hidden></p></section>
-    <section data-process-slot="2"><h3>料框 2 <span data-process-state>等待数据</span></h3><div class="process-rack-code" data-process-code>—</div><p data-process-count>产品条码 · 0 件</p><ol data-process-products tabindex="0" aria-label="产品条码列表，可上下滚动"><li>暂无产品条码</li></ol><p class="process-error" data-process-error hidden></p></section>
+    <section data-process-slot="1">
+      <h3>料架1（左侧料架） <span data-process-state>等待数据</span></h3>
+      <dl class="inspection-plc-values">
+      <div><dt>料框码 1</dt><dd data-point="rack_barcode">—</dd></div>
+      <div><dt>料框类型</dt><dd data-process-rack-type aria-live="polite">—</dd></div>
+      <div><dt>料箱 1 工作中</dt><dd data-point="rack_working">—</dd></div>
+        <div><dt>MES查询已绑定数量 / 总容量</dt><dd data-process-quantity aria-live="polite">— / —</dd></div>
+      </dl>
+      <p>本机产品条码数据</p>
+      <ol data-process-products tabindex="0" aria-label="料架1产品条码绑定信息"><li>暂无产品条码</li></ol>
+      <dl class="inspection-plc-values">
+        <div><dt>料架层高视觉补偿 Z_1[0]</dt><dd data-rack-compensation="layer_delta_z1_0">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_1[1]</dt><dd data-rack-compensation="layer_delta_z1_1">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_1[2]</dt><dd data-rack-compensation="layer_delta_z1_2">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_1[3]</dt><dd data-rack-compensation="layer_delta_z1_3">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_1[4]</dt><dd data-rack-compensation="layer_delta_z1_4">—</dd></div>
+      </dl>
+      <p class="process-error" data-process-error hidden></p>
+    </section>
+    <section data-process-slot="2">
+      <h3>料架2（右侧料架） <span data-process-state>等待数据</span></h3>
+      <dl class="inspection-plc-values">
+      <div><dt>料框码 2</dt><dd data-point="rack_barcode_2">—</dd></div>
+      <div><dt>料框类型</dt><dd data-process-rack-type aria-live="polite">—</dd></div>
+      <div><dt>料箱 2 工作中</dt><dd data-point="rack_working_2">—</dd></div>
+        <div><dt>MES查询已绑定数量 / 总容量</dt><dd data-process-quantity aria-live="polite">— / —</dd></div>
+      </dl>
+      <p>本机产品条码数据</p>
+      <ol data-process-products tabindex="0" aria-label="料架2产品条码绑定信息"><li>暂无产品条码</li></ol>
+      <dl class="inspection-plc-values">
+        <div><dt>料架层高视觉补偿 Z_2[0]</dt><dd data-rack-compensation="layer_delta_z2_0">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_2[1]</dt><dd data-rack-compensation="layer_delta_z2_1">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_2[2]</dt><dd data-rack-compensation="layer_delta_z2_2">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_2[3]</dt><dd data-rack-compensation="layer_delta_z2_3">—</dd></div>
+        <div><dt>料架层高视觉补偿 Z_2[4]</dt><dd data-rack-compensation="layer_delta_z2_4">—</dd></div>
+      </dl>
+      <p class="process-error" data-process-error hidden></p>
+    </section>
   </div>
-</aside>
+</div>

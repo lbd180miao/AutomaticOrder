@@ -58,7 +58,7 @@ class ExistingVisionGateway:
         except Exception as exc:
             return None, str(exc)
         try:
-            validate_automatic_recipe(recipe)
+            validate_automatic_recipe(recipe, rack_slot=rack_slot)
         except Exception as exc:
             return recipe, str(exc)
         return recipe, None
@@ -75,6 +75,11 @@ class ExistingVisionGateway:
         if 'z_compensations' in result and result['z_compensations'] is not None:
             values['z_compensations'] = [float(v) for v in result['z_compensations']]
         values['trajectory_rack_type'] = result.get('trajectory_rack_type')
+        if result.get('trajectory_height_recipe'):
+            values.update(trajectory_height_recipe=True, trajectory_db=result['trajectory_db'],
+                          trajectory_rack_slot=result.get('trajectory_rack_slot', 1),
+                          fallback_used=result.get('fallback_used', False),
+                          fallback_source=result.get('fallback_source'))
         return values
 
     def calculate_position_offsets(self, cycle, *, on_captured=None):
@@ -712,10 +717,10 @@ class StationWorkflowService:
             'mark_trigger': (StationPhase.WAIT_PRODUCT, self._product_trigger,
                              ('product_mes_upload_done', 'product_mes_upload_success')),
             'local_stage': (StationPhase.WAIT_PRODUCT, self._local_stage_trigger, ()),
-            'rack_trigger': (StationPhase.WAIT_RACK, self._rack_trigger, ('rack_done',)),
+            'rack_trigger': (StationPhase.WAIT_RACK, self._rack_trigger, ('rack_done', 'rack_result')),
             'position_trigger': (StationPhase.WAIT_POSITION, self._position_trigger,
                                  ('position_done', 'position_success')),
-            'boxing_trigger': (StationPhase.WAIT_BOXING, self._mes_box_trigger, ('mes_upload_done',)),
+            'boxing_trigger': (StationPhase.WAIT_BOXING, self._mes_box_trigger, ('mes_upload_done', 'mes_upload_success')),
         }
         changed = False
         # Pending HTTP work in one channel must not stop other independent channels.
@@ -728,7 +733,7 @@ class StationWorkflowService:
             with trace_scope(ensure_trace(pending)):
                 trigger = pending['trigger']
                 # Both racks share these feedback bits; serialize each shared channel.
-                channel = (trigger, None if trigger in ('mark_trigger', 'position_trigger')
+                channel = (trigger, None if trigger in ('mark_trigger', 'position_trigger', 'rack_trigger', 'boxing_trigger')
                            else pending.get('data', {}).get('rack_slot'))
                 if channel in blocked:
                     continue
@@ -766,6 +771,10 @@ class StationWorkflowService:
                           '接下来尝试失败回写，其他通道继续运行', level='ERROR',
                           cycle_id=cycle.pk, trigger=trigger, accepted_at=pending.get('accepted_at'), job_id=pending.get('position_job_id'))
                     self._write_failure_result(cycle)
+                    if trigger in ('rack_trigger', 'boxing_trigger'):
+                        data = pending.get('data', {})
+                        record('mes', f'料框 {data.get("rack_slot", 1)}（{data.get("rack_barcode") or "空"}）'
+                               f'{"料框处理" if trigger == "rack_trigger" else "MES 封箱上传"}失败：{exc}', level='ERROR')
                     self._skip_channel_failure_log = True
                     try:
                         self._channel_failure(cycle, trigger, str(exc),
@@ -801,6 +810,13 @@ class StationWorkflowService:
 
     def _channel_failure(self, cycle, trigger, message, source):
         pending = dict(cycle.io_state.get('pending') or {})
+        if trigger in ('mark_trigger', 'local_stage'):
+            data = pending.get('data', {})
+            product_code = data.get('product_barcode', '')
+            cycle.io_state.setdefault('product_binding_errors', {}).setdefault(
+                data.get('rack_round') or '', {})[product_code] = message
+            record('mes', f'产品条码 {product_code or "（空条码）"} 未绑定成功：{message}',
+                   level='ERROR', event_code='product.binding_failed')
         error_key = f"{trigger}:{pending.get('data', {}).get('rack_slot', 1)}"
         previous = (cycle.io_state.get('channel_errors', {}).get(error_key) or {}).get('pending') or {}
         if (trigger == 'boxing_trigger' and previous.get('mes_started') and
@@ -910,38 +926,16 @@ class StationWorkflowService:
                  'mark_trigger': StationPhase.WAIT_PRODUCT, 'rack_trigger': StationPhase.WAIT_RACK,
                  'foam_trigger': StationPhase.WAIT_FOAM, 'boxing_trigger': StationPhase.WAIT_BOXING}.get(trigger, cycle.phase)
         if phase == StationPhase.WAIT_POSITION:
-            from apps.devices.plc_db100 import POSITION_FAILURE_OFFSET, normalize_rack_slot, rack_z_point_names
-            from time import perf_counter
-            failure_write_started = perf_counter()
-            pending_data = (cycle.io_state.get('pending') or {}).get('data') or {}
-            rack_slot = normalize_rack_slot(pending_data.get('rack_slot') or 1)
-            z_names = rack_z_point_names(rack_slot)
-            failed_axes = []
-            # Attempt every result address even if one write/readback fails.
-            for name in z_names:
-                try:
-                    self._write(name, POSITION_FAILURE_OFFSET, POINTS_BY_NAME[name].offset)
-                    if self.plc.read_point(name) != POSITION_FAILURE_OFFSET:
-                        raise StationStepError(f'{name} 失败值 999 回读不一致', AlarmSource.DEVICE)
-                except Exception as exc:
-                    failed_axes.append(name)
-                    record('3d', f'[报警] 失败值 999 回写未完成：{name}：{exc}')
-            from apps.vision.task_lifecycle import plc_feedback
-            plc_feedback((cycle.io_state.get('pending') or {}).get('position_job_id'),
-                         'CLEAR_FAILED' if failed_axes else 'CLEARED', ', '.join(failed_axes))
-            event('plc', '本次 3D 定位或回写失败', f'向料架{rack_slot} Z_{rack_slot}[0..4] 写入失败值 999',
-                  '失败值回写未完成：' + ', '.join(failed_axes) if failed_axes else f'料架{rack_slot} 5 个 Z 值已写入 999 并回读确认',
-                  level='ERROR' if failed_axes else 'WARN', event_code='plc.failure_zero_result',
-                  rack_slot=rack_slot, elapsed_ms=round((perf_counter()-failure_write_started)*1000,2),
-                  cycle_id=getattr(cycle, 'pk', None),
-                  job_id=(cycle.io_state.get('pending') or {}).get('position_job_id'))
+            from apps.devices.plc_db100 import rack_z_point_names, normalize_rack_slot
+            pending = cycle.io_state.get('pending') or {}
+            slot = normalize_rack_slot((pending.get('data') or {}).get('rack_slot') or 1)
             try:
-                self._write('position_success', False, 71)
-                self._write('position_done', True, 71)
-            except Exception as exc:
-                record('3d', f'[报警] 定位失败反馈写入失败：{exc}')
-            return
+                for index, name in enumerate(rack_z_point_names(slot)):
+                    self._write(name, 999.0, (102 if slot == 1 else 122) + index * 4)
+            except Exception:
+                return
         failure_outputs = {
+            StationPhase.WAIT_POSITION: (('position_success', False, 71), ('position_done', True, 71)),
             StationPhase.WAIT_FOAM: (('foam_passed', False, 74),),
             StationPhase.WAIT_PRODUCT: (('product_mes_upload_success', False, 48), ('product_mes_upload_done', True, 48)),
             StationPhase.WAIT_RACK: (('rack_result', False, 52), ('rack_done', True, 51)),
@@ -1045,6 +1039,7 @@ class StationWorkflowService:
         record(
             'mes',
             f'无有效料框{slot}码，产品条码 {val.cleaned_code} 已本机暂存到记录 #{binding.pk}（当前共 {len(binding.product_codes)} 件，不上传 MES）',
+            level='ERROR',
         )
         return True
 
@@ -1066,7 +1061,6 @@ class StationWorkflowService:
         pending = self._accept(cycle, snapshot, 'rack_trigger', ('rack_barcode',))
         if pending is None:
             return False
-        self._write('rack_result', False, 48)
         val = validate_rack_barcode(pending['data']['rack_barcode'])
         if not val.is_valid:
             raise StationStepError(val.error_message, AlarmSource.SCANNER)
@@ -1090,6 +1084,9 @@ class StationWorkflowService:
         response = self._mes_response(cycle, pending, MesAction.GET_RACK_RECIPE,
             lambda: self.mes.get_rack_recipe(rack.rack_code, rack=rack))
         if not response.get('success'):
+            # Replace the previous rack's type when MES cannot resolve this rack.
+            type_point = 'rack_type_code_2' if pending['data'].get('rack_slot') == 2 else 'rack_type_code'
+            self._write(type_point, 99, POINTS_BY_NAME[type_point].offset)
             raise StationStepError(response.get('error') or 'MES 查询失败', AlarmSource.MES)
         from apps.mes.services import map_pkg_type
         response = map_pkg_type(response)
@@ -1108,10 +1105,18 @@ class StationWorkflowService:
         if cycle.io_state.get('active_rack_round') == pending['data'].get('rack_round', pending['accepted_at']):
             cycle.planned_quantity = recipe.total_quantity if recipe else 0
             cycle.save(update_fields=['planned_quantity', 'updated_at'])
+        from apps.vision.plc_defaults import select_recipe_for_rack_type
+        try:
+            select_recipe_for_rack_type(
+                response.get('rack_type') or (response.get('recipe') or {}).get('rack_type'),
+                pending['data'].get('rack_slot', 1))
+        except ValueError as exc:
+            raise StationStepError(str(exc), AlarmSource.VISION) from exc
         type_point = 'rack_type_code_2' if pending['data'].get('rack_slot') == 2 else 'rack_type_code'
         self._write(type_point, number, POINTS_BY_NAME[type_point].offset)
         self._write('rack_result', True, 48)
         self._write('rack_done', True, 48)
+        record('mes', f'料框 {pending["data"].get("rack_slot", 1)}（{rack.rack_code}）料框处理成功，MES 查询完成，料架种类={number}')
         self._set_phase(cycle, StationPhase.WAIT_RACK_RESET)
         return True
 
@@ -1125,6 +1130,7 @@ class StationWorkflowService:
         pending = self._accept(cycle, snapshot, 'position_trigger')
         if pending is None:
             return False
+        trigger_label = f"3D定位触发{(pending.get('data') or {}).get('rack_slot') or 1}"
         asynchronous = isinstance(self.vision, ExistingVisionGateway) and not self.vision.simulated
         if asynchronous and 'values' not in pending:
             import uuid
@@ -1171,9 +1177,9 @@ class StationWorkflowService:
                     raise StationStepError('上次 3D 任务被中断，请确认后重新触发', AlarmSource.VISION)
                 pending['capture_started'] = True
                 self._save_io(cycle)
-                record('3d', '3D 触发已受理，正在检查默认配方并请求相机拍照')
+                record('3d', f'{trigger_label}已受理，正在检查自动匹配配方并请求相机拍照')
                 def captured():
-                    record('3d', '3D 相机采集完成，开始自动计算并保存视觉历史')
+                    record('3d', f'{trigger_label}：3D相机采集完成，开始自动计算并保存视觉历史')
                 values = self.vision.calculate_position_offsets(
                     cycle, on_captured=captured,
                 )
@@ -1181,13 +1187,7 @@ class StationWorkflowService:
                 self._save_io(cycle)
         if pending['values'].get('detection_only'):
             result = pending['values']
-            if not result.get('is_success'):
-                self._write_failure_result(cycle)
-                from apps.devices.failure_reasons import failure_reason
-                record('3d', '四层本机检测 NG；原因：' + failure_reason(result) +
-                       '；已执行失败结果回写，写入情况见 PLC 日志', level='ERROR', event_code='vision.local_ng')
-            else:
-                record('3d', '四层本机检测完成：OK；未写入 PLC')
+            # The persisted vision.result event already records this detection outcome.
             self._set_phase(cycle, StationPhase.WAIT_POSITION_RESET)
             return True
         # Recheck at the publication boundary, including queued/retried results.
@@ -1199,8 +1199,19 @@ class StationWorkflowService:
         values = pending['values']
         from apps.devices.plc_db100 import normalize_rack_slot, position_z_values
         rack_slot = normalize_rack_slot((pending.get('data') or {}).get('rack_slot') or 1)
-        from apps.devices.trajectory import compose
-        z_values = compose(values, rack_slot=rack_slot)
+        height_recipe = bool(values.get('trajectory_height_recipe'))
+        if height_recipe:
+            if rack_slot != values.get('trajectory_rack_slot', 1):
+                raise StationStepError('轨迹配方回写与3D触发料架不一致', AlarmSource.VISION)
+            import struct
+            sequence = values.get('z_compensations') or []
+            if len(sequence) != 5:
+                raise StationStepError('轨迹配方必须提供5项补偿', AlarmSource.VISION)
+            from apps.devices.trajectory_recipe import plc_integer_values
+            rounded = struct.unpack('>5f', struct.pack('>5f', *plc_integer_values(sequence)))
+            z_values = {f'layer_delta_z{rack_slot}_{i}': value for i, value in enumerate(rounded)}
+        else:
+            z_values = position_z_values(values, rack_slot=rack_slot)
         local_xyz = {
             axis: float(values[axis])
             for axis in ('x', 'y', 'z', 'x2', 'y2', 'z2', 'x3', 'y3', 'z3', 'x4', 'y4', 'z4')
@@ -1210,12 +1221,17 @@ class StationWorkflowService:
         z_offsets = [active_points[name].offset for name in z_values]
         raw_db = getattr(self.plc, 'db_number', get_db_number())
         db_num = raw_db if isinstance(raw_db, int) else get_db_number()
+        if height_recipe:
+            db_num = values['trajectory_db']
+            base_offset = 102 if rack_slot == 1 else 122
+            z_offsets = [base_offset + 4 * i for i in range(5)]
         addr_range = f'DB{db_num}.DBD{min(z_offsets)}～{max(z_offsets)}'
         audit = dict(
             cycle_id=cycle.pk,
             rack_slot=rack_slot,
             job_id=pending.get('position_job_id'),
             accepted_at=pending.get('accepted_at'),
+            db=db_num, address_range=addr_range, fallback_used=values.get('fallback_used', False),
         )
         from time import perf_counter
         plc_started = perf_counter()
@@ -1223,14 +1239,26 @@ class StationWorkflowService:
         plc_feedback(pending.get('position_job_id'), 'WRITING')
         event('plc', '3D 补偿有效且通过限值校验', f'写入料架{rack_slot} {addr_range} 层高补偿 Z_{rack_slot}[0..4]',
               '开始写入及逐值回读', event_code='plc.write_started', z_values=z_values, values=local_xyz, **audit)
-        for name, value in z_values.items():
-            self._write(name, value, POINTS_BY_NAME[name].offset)
-        for name, value in z_values.items():
-            actual = self.plc.read_point(name)
-            if actual != value:
-                raise StationStepError(f'{name} 写后回读不一致：期望 {value}，实际 {actual}', AlarmSource.DEVICE)
-        self._write('position_success', True, 71)
-        self._write('position_done', True, 71)
+        try:
+            if height_recipe:
+                from apps.devices.trajectory_recipe import write_recipe
+                write_recipe({'plc_db': db_num, 'rack_slot': rack_slot},
+                             {'robot_deviation': list(z_values.values())}, adapter=self.plc)
+            else:
+                for name, value in z_values.items():
+                    self._write(name, value, POINTS_BY_NAME[name].offset)
+                for name, value in z_values.items():
+                    actual = self.plc.read_point(name)
+                    if actual != value:
+                        raise StationStepError(f'{name} 写后回读不一致：期望 {value}，实际 {actual}', AlarmSource.DEVICE)
+            self._write('position_success', True, 71)
+            self._write('position_done', True, 71)
+        except Exception as exc:
+            plc_feedback(pending.get('position_job_id'), 'FAILED', str(exc))
+            event('plc', str(exc), f'写入并核对料架{rack_slot}补偿',
+                  '本次回写未确认成功，不能按成功结果使用', level='ERROR',
+                  event_code='plc.batch_write_failed', z_values=z_values, values=local_xyz, **audit)
+            raise
         plc_feedback(pending.get('position_job_id'), 'VERIFIED')
         event('plc', f'料架{rack_slot}层高补偿 Z_{rack_slot}[0..4] 已写入且逐值回读通过', '完成本次定位回写',
               f'料架{rack_slot} 5 个 Z 值回读一致，执行成功', event_code='plc.write_verified',
@@ -1249,7 +1277,7 @@ class StationWorkflowService:
         cycle.save(update_fields=['position_delta_z', 'positioning_matrix', 'updated_at'])
         self._set_phase(
             cycle, StationPhase.WAIT_POSITION_RESET, event_type='POSITIONED',
-            source=EventSource.VISION, message=f'料架{rack_slot}层高补偿 Z_{rack_slot}[0..4] 已写入 {addr_range}',
+            source=EventSource.VISION, message=f'{trigger_label}：料架{rack_slot}层高补偿 Z_{rack_slot}[0..4] 已写入 {addr_range}',
             payload={**local_xyz, 'rack_slot': rack_slot, 'z_values': z_values},
             workflow_state=WorkflowState.RACK_LOCATED,
         )
@@ -1364,7 +1392,6 @@ class StationWorkflowService:
             if not ready:
                 mark_boxing_result(binding, success=False, error=reason)
                 raise StationStepError(reason, AlarmSource.MES)
-        self._write('mes_upload_success', False, 74)
         if 'payload' not in pending:
             pending['payload'] = {'rack_code': rack.rack_code,
                 'completed_at': timezone.now().isoformat()}
@@ -1406,6 +1433,7 @@ class StationWorkflowService:
         cycle.save(update_fields=['io_state', 'bin_code', 'mes_upload_success', 'updated_at'])
         self._write('mes_upload_success', True, 74)
         self._write('mes_upload_done', True, 74)
+        record('mes', f'料框 {pending["data"].get("rack_slot", 1)}（{rack.rack_code}）MES 封箱上传成功，区位号={bin_code}')
         self._set_phase(cycle, StationPhase.WAIT_BOXING_RESET, event_type='BOXING_UPLOADED',
             source=EventSource.MES, message=f'封箱成功，区位号 {bin_code}',
             payload={**pending['payload'], 'bin_code': bin_code})

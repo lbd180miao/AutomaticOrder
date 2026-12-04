@@ -1,10 +1,16 @@
 {% if not section or section == "inspections" %}<div class="inspection-main">{% endif %}
 {% if section != 'foam' %}
 <article class="inspection-card" data-inspection="rack">
-  <header><h2>3D 料架定位</h2>{% if rack_task.status == 'FAILED' %}<strong class="inspection-verdict fail">NG</strong>{% elif rack_task.status == 'RUNNING' %}<strong class="inspection-verdict">计算中</strong>{% elif rack %}<strong class="inspection-verdict {% if rack.is_success %}pass{% else %}fail{% endif %}">{% if rack.is_success %}OK{% else %}NG{% endif %}</strong>{% endif %}</header>
+  <header>
+    <h2>3D 料架定位</h2>
+    {% if rack_task.status == 'FAILED' or rack_task.status != 'RUNNING' and rack and not rack.is_success %}
+    <span class="rack-recovery-hint" role="alert">{% if rack_recovery_slot %}料架{{ rack_recovery_slot }}{% endif %}请去<a href="{% url 'devices:robot_trajectory_recipe' %}">机器人轨迹配方</a>中复位，重写PLC</span>
+    {% endif %}
+    {% if rack_task.status == 'FAILED' %}<strong class="inspection-verdict fail">NG</strong>{% elif rack_task.status == 'RUNNING' %}<strong class="inspection-verdict">计算中</strong>{% elif rack %}<strong class="inspection-verdict {% if rack.is_success %}pass{% else %}fail{% endif %}">{% if rack.is_success %}OK{% else %}NG{% endif %}</strong>{% endif %}
+  </header>
   {% if rack_error %}<p role="alert">失败原因：{{ rack_error }}</p>{% endif %}
   <div class="inspection-picture rack-picture">{% if rack_image %}<img src="{{ rack_image.file.url }}" alt="{% if rack_image.image_type == 'DEPTH' %}料架深度图{% else %}料架定位结果图{% endif %}">{% if rack_overlay %}
-    <svg class="rack-overlay" viewBox="0 0 {{ rack_overlay.width }} {{ rack_overlay.height }}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="定位区域和检测中心">
+    <svg class="rack-overlay" viewBox="0 0 {{ rack_overlay.width }} {{ rack_overlay.height }}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="定位区域和检测中心">
       {% for roi in rack_overlay.regions %}<g transform="translate({{ roi.x }} {{ roi.y }})" color="{% if roi.number == 1 %}#ffcf00{% else %}#29b6f6{% endif %}">
         <rect width="{{ roi.w }}" height="{{ roi.h }}" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke" stroke-width="2"/>
         <text x="5" y="0" dy="1.05em" fill="currentColor">{% if rack.result_data.algorithm == 'rivet' %}铆钉{% else %}模板区域{% endif %} {{ roi.number }}</text>
@@ -31,6 +37,5 @@
 </div>
 <div class="inspection-sidebar">
 {% include "devices/inspection_status.html" %}
-{% if show_process %}{% include "devices/process_panel.html" %}{% endif %}
 </div>
 {% endif %}

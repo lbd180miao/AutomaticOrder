@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% block title %}视觉任务 - AutomaticBoxing{% endblock %}
+{% block page_class %}page-full-width{% endblock %}
 {% block content %}
 <section class="page-header"><h1>视觉模块</h1></section>
 
 <section class="vision-module-cards" aria-label="视觉功能入口">
   <a class="vision-module-card" href="{% url 'vision:foam_inspector_interactive' %}">
     <div>
-      <h2>泡棉检测（2D 相机）</h2>
+      <h2>手动泡棉检测（2D 相机）</h2>
       <p>连续观察灰色或白色泡棉，多帧确认是否倒伏。</p>
     </div>
     <span class="vision-module-entry">进入工作台</span>
   </a>
   <a class="vision-module-card" href="{% url 'vision:rack_locator_panel' %}">
     <div>
-      <h2>料架定位（3D 深度相机）</h2>
+      <h2>手动料架定位（3D 深度相机）</h2>
       <p>按配方与层号拍照，计算当前点位补偿。</p>
     </div>
     <span class="vision-module-entry">进入工作台</span>

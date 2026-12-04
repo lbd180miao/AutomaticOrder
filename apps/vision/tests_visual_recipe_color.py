@@ -118,7 +118,7 @@ class VisualRecipeTests(TestCase):
         self.assertEqual(RackLocationRecipe.objects.get(pk=old.json()['id']).foam_color, 'gray')
 
     def test_default_selection_and_disabled_recipe(self):
-        with self.assertRaisesRegex(ValueError, '默认视觉配方'):
+        with self.assertRaisesRegex(ValueError, '尚未匹配有效配方'):
             current_selection()
         recipe = automatic_recipe(recipe_name='selected', foam_color='white')
         self.client.post('/vision/api/recipes/plc-defaults/', data=json.dumps({
@@ -350,7 +350,8 @@ class SystemBugRegressionTests(TestCase):
         self.assertEqual(float(recipe.max_offset_y),0)
         self.assertEqual(float(recipe.max_offset_z),12.5)
         self.assertEqual(float(recipe.max_offset_rz),3)
-        self.assertEqual(recipe.roi_config,{'keep':1})
+        self.assertEqual(recipe.roi_config['keep'], 1)
+        self.assertEqual(recipe.roi_config['cloud_center_config']['rack_layers'], recipe.layer_count)
         for value in [-1,'NaN','Infinity',None,'',10000000]:
             response=self.client.put(url,data=json.dumps({'recipe_name':'should-not-save','max_offset_x':value}),content_type='application/json')
             self.assertEqual(response.status_code,400)
@@ -447,7 +448,7 @@ class RecoveryRegressionTests(TestCase):
             from apps.devices.adapters.camera import CameraAdapter
             CameraAdapter._stream_active = False
             self.assertTrue(live.automatic_requested)
-            self.assertIn('默认视觉配方',live.processing_error)
+            self.assertIn('尚未匹配有效配方',live.processing_error)
             def restarted():
                 self.assertEqual(current_selection()['recipe_id'],recipe.pk)
                 live.error=''

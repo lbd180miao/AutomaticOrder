@@ -84,6 +84,15 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
             else:
                 scan_hint = '；当前无料箱处于工作中（true），等待料箱 1/2 工作中置 true'
             messages.append(('mes', f'扫码完成 {scan_address} 0→1，读取本次产品条码：{product or "空"}{scan_hint}'))
+            reason = ('扫码结果为空或 NoRead，请重新扫码' if not valid_barcode(product)
+                      else '两个料箱工作信号同时为 true，无法唯一确定产品归属' if len(working) == 2
+                      else '等待确定工作料框，尚未提交 MES 绑定')
+            observed.setdefault('unassigned_products', []).append({
+                'code': product or '（空条码）', 'bound': False, 'reason': reason,
+                'scan_id': observed['product_scan_id'],
+            })
+            if not valid_barcode(product) or not working:
+                messages.append(('mes', f'[报警] 产品条码 {product or "（空条码）"} 未绑定：{reason}'))
 
         product = observed.get('product_barcode', '')
 
@@ -94,6 +103,10 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
             if product not in codes:
                 codes.append(product)
             observed[key] = {'round': round_id, 'codes': codes}
+            observed['unassigned_products'] = [
+                item for item in observed.get('unassigned_products', [])
+                if item.get('scan_id') != observed.get('product_scan_id')
+            ]
 
         def _enqueue_product_binding(slot, source_signal, trigger_desc):
             if not valid_barcode(product):
@@ -141,6 +154,7 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
             observed[f'process_code_{slot}'] = ''
             observed['product_pending'] = False
             _remember_process_product(slot, data['rack_round'])
+            messages.append(('mes', f'[报警] 产品条码 {product} 未绑定：无有效料框 {slot} 码，仅本机暂存，不上传 MES'))
             events.append({'trigger': 'local_stage', 'source_signal': source_signal, 'data': data,
                            'consumed': True, 'accepted_at': timezone.now().isoformat()})
             if not scan_rising:

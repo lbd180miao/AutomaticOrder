@@ -111,6 +111,28 @@ def _dedupe_codes(codes) -> list[str]:
     return result
 
 
+def _log_binding_snapshot(binding: LocalBinding, *, success: bool, operation: str,
+                          error: str = '', product_code: str = '') -> None:
+    """Keep the complete round ledger in durable log context, without previews."""
+    codes = _dedupe_codes(
+        list(binding.product_codes or []) + list(binding.bound_product_codes or [])
+        + list(binding.manual_product_codes or []) + list(binding.failed_product_codes or [])
+        + ([product_code] if product_code else [])
+    )
+    log_event(
+        'mes', f'料框码：{binding.rack_code or "空"}；{operation}{"成功" if success else "失败"}',
+        f'记录本轮所有产品条码（{len(codes)} 件）：' + ('、'.join(codes) or '无'),
+        f'区位号：{binding.bin_code}' if success else error,
+        level='INFO' if success else 'ERROR',
+        event_code=('mes.boxing_ok' if success else 'mes.boxing_failed')
+        if operation == '封箱' else 'mes.binding_failed',
+        binding_id=binding.pk, rack_code=binding.rack_code, rack_round=binding.rack_round,
+        product_codes=codes, bound_product_codes=list(binding.bound_product_codes or []),
+        failed_product_codes=list(binding.failed_product_codes or []),
+        current_product_code=product_code, bin_code=binding.bin_code, error=error,
+    )
+
+
 def get_or_create_round_binding(rack_code: str, rack_round: str = '') -> LocalBinding:
     """Resolve the LocalBinding ledger row for a specific station rack round.
 
@@ -232,6 +254,8 @@ def sync_product_bound(
             binding.seal_error = ''
             changed_fields.append('seal_error')
     elif not success and product_code:
+        binding.failed_product_codes = _dedupe_codes(list(binding.failed_product_codes or []) + [product_code])
+        changed_fields.append('failed_product_codes')
         err = (response or {}).get('error') or 'MES 单件绑定失败'
         note = f'产品条码 {product_code} 绑定失败：{err}'
         if binding.seal_error != note:
@@ -240,6 +264,10 @@ def sync_product_bound(
 
     if changed_fields:
         binding.save(update_fields=changed_fields + ['updated_at'])
+    if not success:
+        _log_binding_snapshot(binding, success=False, operation='绑定',
+                              error=(response or {}).get('error') or 'MES 单件绑定失败',
+                              product_code=product_code)
     return binding
 
 
@@ -250,6 +278,7 @@ def validate_boxing_readiness(
     has_unresolved_mark_error: bool = False,
     pending_error_detail: str = '',
     force_partial: bool = False,
+    manual_recovery: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Validate whether a rack binding is ready to invoke MES 20260803 sealing."""
     info = extract_mes_quantities(mes_check_resp)
@@ -257,7 +286,7 @@ def validate_boxing_readiness(
     mes_hu_qty = info['hu_qty'] if info['hu_qty'] is not None else binding.mes_hu_qty
     expected_qty = info['hu_max_qty'] or int(binding.expected_quantity or 0)
     actual_qty = mes_hu_qty if mes_hu_qty is not None else local_bound_qty
-    pending_codes = binding.pending_product_codes
+    pending_codes = binding.manual_pending_codes if manual_recovery else binding.pending_product_codes
 
     meta = {
         'actual_qty': actual_qty,
@@ -322,6 +351,7 @@ def mark_boxing_result(
         binding.seal_status = LocalBinding.SealStatus.NG
         binding.seal_error = str(error or '封箱校验或调用失败').strip()
     binding.save(update_fields=['bin_code', 'seal_status', 'seal_error', 'updated_at'])
+    _log_binding_snapshot(binding, success=success, operation='封箱', error=binding.seal_error)
     return binding
 
 
@@ -440,7 +470,7 @@ def _manual_seal_binding_locked(
         return _seal_response(binding, success=False, error=rack_val.error_message)
     rack_code = rack_val.cleaned_code
 
-    pending_codes = binding.pending_product_codes
+    pending_codes = binding.manual_pending_codes
     for code in pending_codes:
         prod_val = validate_product_barcode(code, rack_code=rack_code, check_db_duplicate=False)
         if not prod_val.is_valid:
@@ -485,6 +515,7 @@ def _manual_seal_binding_locked(
 
     # Step 2: Bind only newly added / not-yet-bound product barcodes sequentially via 20260802.
     newly_bound: list[str] = []
+    bind_errors: list[tuple[str, str]] = []
     latest_mes_resp: dict[str, Any] = check_resp
     if rack_obj is None and pending_codes:
         rack_obj, _ = Rack.objects.get_or_create(rack_code=rack_code)
@@ -501,14 +532,16 @@ def _manual_seal_binding_locked(
                 err = f'产品条码 {code} 绑定结果未知（{detail}），已中止封箱，请核对 MES 后再试'
             else:
                 err = f'产品条码 {code} 绑定 MES 失败：{detail}'
+            binding.failed_product_codes = _dedupe_codes(list(binding.failed_product_codes or []) + [code])
+            binding.save(update_fields=['failed_product_codes', 'updated_at'])
+            _log_binding_snapshot(binding, success=False, operation='绑定',
+                                  error=err, product_code=code)
+            bind_errors.append((code, err))
+            if gw_state != 'unknown':
+                continue
             mark_boxing_result(binding, success=False, error=err)
-            return _seal_response(
-                binding,
-                success=False,
-                error=err,
-                newly_bound=newly_bound,
-                failed_code=code,
-            )
+            return _seal_response(binding, success=False, error=err,
+                                  newly_bound=newly_bound, failed_code=code)
 
         newly_bound.append(code)
         if rack_obj is not None and product_obj.rack_id != rack_obj.pk:
@@ -529,11 +562,18 @@ def _manual_seal_binding_locked(
             update_fields.append('expected_quantity')
         binding.save(update_fields=update_fields)
 
+    if bind_errors:
+        error = '；'.join(detail for _, detail in bind_errors) + '；请人工处理异常条码，补录后再次手动封箱'
+        mark_boxing_result(binding, success=False, error=error)
+        return _seal_response(binding, success=False, error=error,
+                              newly_bound=newly_bound, failed_code=bind_errors[0][0])
+
     # Step 3: Validate quantity before triggering 20260803.
     ready, reason, meta = validate_boxing_readiness(
         binding,
         mes_check_resp=latest_mes_resp,
         force_partial=force_partial,
+        manual_recovery=True,
     )
     if not ready:
         mark_boxing_result(binding, success=False, error=reason)
@@ -628,7 +668,7 @@ def _seal_response(
         'seal_error': binding.seal_error,
         'bound_count': binding.effective_bound_count,
         'expected_quantity': binding.expected_quantity,
-        'pending_count': len(binding.pending_product_codes),
+        'pending_count': len(binding.manual_pending_codes),
         'newly_bound': newly_bound or [],
         'failed_code': failed_code,
         'can_force_partial': bool(meta.get('can_force_partial', False)),

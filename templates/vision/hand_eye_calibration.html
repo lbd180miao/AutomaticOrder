@@ -306,7 +306,7 @@
     try{
       await requestJson(endpoints.updateCalibration.replace('/0/',`/${state.calibrationId}/`),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(handEye){state.handEyeMatrix=matrix;$('handEyeBadge').textContent='已保存';$('handEyeBadge').className='he-pill ok';$('handEyeNote').textContent='手眼标定矩阵已保存到当前激活配置。';}
-      else{state.savedPoses[state.poseSlot]=matrix;$('robotPoseSlot').disabled=false;state.robotPoseMatrix=matrix;$('robotPoseBadge').textContent='已保存';$('robotPoseBadge').className='he-pill ok';$('robotPoseNote').textContent='当前料框的拍照位姿已保存；对应配方将在检测时使用。';}
+      else{state.savedPoses[state.poseSlot]=matrix;$('robotPoseSlot').disabled=false;state.robotPoseMatrix=matrix;$('robotPoseBadge').textContent='已保存';$('robotPoseBadge').className='he-pill ok';$('robotPoseNote').textContent='当前料框的拍照姿态已保存；对应3D触发将在检测时使用。';}
       renderMatrix(containerId,matrix);
       $(handEye?'editHandEyeButton':'editRobotPoseButton').disabled=false;
     }catch(error){saveButton.disabled=false;throw error;}
@@ -361,6 +361,8 @@
 
       // Wire recompute button
       const btn=$('dpRecomputeBtn'),status=$('dpRecomputeStatus'),note=$('dpCalibNote');
+      btn.textContent=record.result_data?.output_mode==='robot_absolute_xyz'
+        ? '🔄 按拍照时标定与位姿复算机器人坐标' : '🔄 用当前手眼标定重新计算机器人偏差';
       btn.onclick=async()=>{
         btn.disabled=true;status.textContent='计算中…';
         try{

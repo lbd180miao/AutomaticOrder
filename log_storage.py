@@ -1,9 +1,37 @@
 """Date/severity log storage. Keep today and the preceding four days."""
 import logging
+import os
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 import re
 import threading
+
+
+DEFAULT_LOG_DIR = 'D:/上位机视觉记录/logs'
+
+
+class ConfiguredLogDirectory:
+    """Read the committed setting without Django, including in launcher processes."""
+    def __init__(self, data_dir, database_path=None):
+        self.data_dir = Path(data_dir)
+        self.database_path = Path(database_path or os.environ.get('DJANGO_DATABASE_PATH') or self.data_dir / 'db.sqlite3')
+        self.last_path = Path(DEFAULT_LOG_DIR)
+
+    def __call__(self):
+        try:
+            connection = sqlite3.connect(self.database_path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.1)
+            try:
+                row = connection.execute('SELECT log_dir FROM vision_plcvisiondefaults WHERE id=1').fetchone()
+                raw = row[0] if row and row[0] else DEFAULT_LOG_DIR
+                candidate = Path(raw)
+                self.last_path = candidate if candidate.is_absolute() else self.data_dir / candidate
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            # Startup before migrations, or a temporarily locked database.
+            pass
+        return self.last_path
 
 
 def cleanup(root, today=None):
@@ -60,19 +88,22 @@ def log_path(root, filename, level=logging.INFO, day=None):
 
 
 class DailyLevelHandler(logging.Handler):
-    def __init__(self, root, filename='application.log'):
+    def __init__(self, root=None, filename='application.log', *, data_dir=None, database_path=None):
         super().__init__(logging.INFO)
-        self.root = Path(root)
+        self.root = root if callable(root) else (Path(root) if root is not None else ConfiguredLogDirectory(data_dir, database_path))
+        self._last_root = None
         self.filename = filename
         self._day = None
 
     def emit(self, record):
         try:
             day = datetime.now().date()
-            if self._day != day:
-                cleanup(self.root, day)
+            root = self.root() if callable(self.root) else self.root
+            if self._day != day or self._last_root != root:
+                cleanup(root, day)
+                self._last_root = root
                 self._day = day
-            with log_path(self.root, self.filename, record.levelno, day).open('a', encoding='utf-8') as stream:
+            with log_path(root, self.filename, record.levelno, day).open('a', encoding='utf-8') as stream:
                 stream.write(self.format(record) + '\n')
         except Exception:
             self.handleError(record)

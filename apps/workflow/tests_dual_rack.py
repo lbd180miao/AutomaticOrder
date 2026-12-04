@@ -15,6 +15,21 @@ def sample(**changes):
 
 
 class RoutingTests(SimpleTestCase):
+    def test_mes_feedback_addresses_can_be_configured(self):
+        from apps.devices.plc_db100 import DEFAULT_POINTS_BY_NAME, validate_db_mapping
+        expected = {'rack_done': (70, 5), 'rack_result': (70, 6),
+                    'mes_upload_done': (96, 2), 'mes_upload_success': (96, 3)}
+        overrides = {}
+        for index, (name, address) in enumerate(expected.items()):
+            point = DEFAULT_POINTS_BY_NAME[name]
+            self.assertEqual((point.offset, point.bit), address)
+            self.assertEqual((point.data_type, point.direction), ('BOOL', 'OUT'))
+            overrides[name] = {'offset': 300, 'bit': index}
+        profile = validate_db_mapping(3, overrides)
+        for index, name in enumerate(expected):
+            point = profile.points_by_name[name]
+            self.assertEqual((point.offset, point.bit), (300, index))
+
     def setUp(self):
         self.observed = {}
         collect_events(self.observed, [sample()], initialize=True)
@@ -229,7 +244,7 @@ class RoutingTests(SimpleTestCase):
         plc = PLCAdapter(MemoryPLCTransport())
         plc.write_point('rack_barcode_2', 'RACK002')
         before = bytes(plc.transport.buffer)
-        for name in ('foam_passed', 'mes_upload_done', 'workstation_locked'):
+        for name in ('foam_passed', 'workstation_locked'):
             with self.assertRaises(KeyError):
                 plc.write_point(name, True)
         self.assertEqual(bytes(plc.transport.buffer), before)
@@ -292,11 +307,11 @@ class RoutingTests(SimpleTestCase):
 
     def test_updated_xyz_addresses_and_db_capacity(self):
         from apps.devices.plc_db100 import DB_SIZE, rack_z_point_names
-        self.assertEqual(DB_SIZE, 252)
+        self.assertEqual(DB_SIZE, 212)
         self.assertEqual([POINTS_BY_NAME[name].offset for name in rack_z_point_names(1)],
-                         [212, 216, 220, 224, 228])
+                         [102, 106, 110, 114, 118])
         self.assertEqual([POINTS_BY_NAME[name].offset for name in rack_z_point_names(2)],
-                         [232, 236, 240, 244, 248])
+                         [122, 126, 130, 134, 138])
         self.assertEqual((POINTS_BY_NAME['position_trigger'].offset, POINTS_BY_NAME['position_trigger'].bit), (210, 3))
         self.assertEqual((POINTS_BY_NAME['position_trigger_2'].offset, POINTS_BY_NAME['position_trigger_2'].bit), (211, 1))
         plc = PLCAdapter(MemoryPLCTransport())
@@ -466,7 +481,38 @@ class RoutingTests(SimpleTestCase):
 
 
 class WorkflowTests(TestCase):
+    def test_rack_feedback_success_and_failure_for_both_slots(self):
+        for slot, field in ((1, 'rack_barcode'), (2, 'rack_barcode_2')):
+            with self.subTest(slot=slot):
+                with patch.object(self.plc, 'write_point', wraps=self.plc.write_point) as write:
+                    self.poll(**{field: f'RACK00{slot}'})
+                feedback = [call.args for call in write.call_args_list
+                            if call.args[0] in ('rack_result', 'rack_done')]
+                self.assertEqual(feedback, [('rack_done', False), ('rack_result', False),
+                                            ('rack_result', True), ('rack_done', True)])
+                self.assertTrue(self.plc.read_point('rack_done'))
+                self.assertTrue(self.plc.read_point('rack_result'))
+                with patch.object(self.mes, 'get_rack_recipe', return_value={'success': False, 'error': 'MES 查询失败'}):
+                    self.poll(**{field: f'RACK10{slot}'})
+                self.assertTrue(self.plc.read_point('rack_done'))
+                self.assertFalse(self.plc.read_point('rack_result'))
+
+    def test_boxing_failure_feedback_for_both_slots(self):
+        for signal in ('boxing_trigger', 'boxing_trigger_2'):
+            with self.subTest(signal=signal):
+                self.plc.write_point('mes_upload_success', True)
+                with patch.object(self.plc, 'write_point', wraps=self.plc.write_point) as write:
+                    self.poll(**{signal: True})
+                feedback = [call.args for call in write.call_args_list
+                            if call.args[0] in ('mes_upload_success', 'mes_upload_done')]
+                self.assertEqual(feedback, [('mes_upload_done', False), ('mes_upload_success', False),
+                                            ('mes_upload_success', False), ('mes_upload_done', True)])
+                self.assertTrue(self.plc.read_point('mes_upload_done'))
+                self.assertFalse(self.plc.read_point('mes_upload_success'))
+
     def setUp(self):
+        from apps.vision.models import RackLocationRecipe
+        RackLocationRecipe.objects.create(recipe_name='MES two-layer match', layer_count=2, enabled=True)
         self.plc = PLCAdapter(MemoryPLCTransport())
         self.mes = MesService(client=SimulatedMesClient())
         self.service = StationWorkflowService(plc=self.plc, mes_service=self.mes,
@@ -552,6 +598,8 @@ class WorkflowTests(TestCase):
         with patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN001'}) as upload:
             self.poll(boxing_trigger=True, boxing_trigger_2=True)
             self.assertEqual([call.args[0]['rack_code'] for call in upload.call_args_list], ['RACK001', 'RACK002'])
+            self.assertTrue(self.plc.read_point('mes_upload_done'))
+            self.assertTrue(self.plc.read_point('mes_upload_success'))
             self.poll(boxing_trigger=True, boxing_trigger_2=True)
             self.assertEqual(upload.call_count, 2)
         statuses = dict(LocalBinding.objects.values_list('rack_code', 'seal_status'))
@@ -580,7 +628,8 @@ class WorkflowTests(TestCase):
 
         # Operator adds missing PROD002 locally and executes manual seal -> binds only PROD002 then auto seals.
         binding1.product_codes = ['PROD001', 'PROD002']
-        binding1.save(update_fields=['product_codes'])
+        binding1.manual_product_codes = ['PROD002']
+        binding1.save(update_fields=['product_codes', 'manual_product_codes'])
         with patch.object(self.mes, 'upload_product_barcode', wraps=self.mes.upload_product_barcode) as bind_spy, \
              patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN-FIXED'}) as seal_spy:
             res = manual_seal_binding(binding1.pk, mes_service=self.mes)
@@ -658,7 +707,8 @@ class WorkflowTests(TestCase):
             self.poll(position_trigger=True, foam_trigger=True, rack_working=True, boxing_trigger=True)
         writes = [call.args[0] for call in write.call_args_list if POINTS_BY_NAME[call.args[0]].direction == 'OUT']
         self.assertEqual(set(writes), set(rack_z_point_names(1)) |
-                         {'position_done', 'position_success', 'product_mes_upload_done', 'product_mes_upload_success'})
+                         {'position_done', 'position_success', 'product_mes_upload_done', 'product_mes_upload_success',
+                          'mes_upload_done', 'mes_upload_success'})
         self.assertTrue(self.plc.read_point('position_done'))
         self.assertTrue(self.plc.read_point('position_success'))
         self.assertEqual([self.plc.read_point(name) for name in rack_z_point_names(1)],
@@ -670,20 +720,20 @@ class WorkflowTests(TestCase):
         from apps.devices.models import PLCListenerLog
         from apps.devices.plc_db100 import rack_z_point_names
         PLCListenerLog.objects.all().delete()
-        # Trigger 1 routes to rack 1 and truncates the deviation toward zero.
+        # Trigger 1 routes to rack 1 and retains the legacy REAL deviation.
         self.service.vision.calculate_position_offsets.return_value = {
             'trajectory_rack_type': '2LayerRack',
             'x': 1.2, 'y': -2.4, 'z': 3.5, 'x2': 0.0, 'y2': 0.0, 'z2': 0.0,
             'z_compensations': [0.0, 3.5, 0.0, 0.0, 0.0],
         }
         cycle = self.poll(position_trigger=True)
-        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.0, 0.0, 0.0, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.5, 0.0, 0.0, 0.0])
         self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 0.0, 0.0, 0.0, 0.0])
         self.assertEqual(cycle.positioning_matrix[0], [1.2, -2.4, 3.5])
         self.assertTrue(PLCListenerLog.objects.filter(
             category='3d', message__contains='收到3D定位触发1（DB2.DBX210.3=True），料架1进行3D拍照').exists())
 
-        # Trigger 2 routes to rack 2; positive and negative deviations truncate.
+        # Trigger 2 routes to rack 2; legacy REAL deviations retain fractional parts.
         self.service.vision.calculate_position_offsets.return_value = {
             'trajectory_rack_type': '4LayerRack',
             'x': 0.5, 'y': 0.6, 'z': 1.5, 'x2': 0.0, 'y2': 0.0, 'z2': 0.0,
@@ -691,9 +741,9 @@ class WorkflowTests(TestCase):
             'z_compensations': [0.0, 1.5, 0.0, -2.25, 0.0],
         }
         cycle = self.poll(position_trigger=False, position_trigger_2=True)
-        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 1.0, 0.0, -2.0, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(2)], [0.0, 1.5, 0.0, -2.25, 0.0])
         # Rack 1 Z_1 values remain untouched by Rack 2 write.
-        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.0, 0.0, 0.0, 0.0])
+        self.assertEqual([self.plc.read_point(n) for n in rack_z_point_names(1)], [0.0, 3.5, 0.0, 0.0, 0.0])
         self.assertEqual(cycle.positioning_matrix[2], [-0.8, 0.9, -2.25])
         self.assertTrue(PLCListenerLog.objects.filter(
             category='3d', message__contains='收到3D定位触发2（DB2.DBX211.1=True），料架2进行3D拍照').exists())

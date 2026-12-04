@@ -8,26 +8,21 @@ from django.utils import timezone
 from apps.core.constants import ResultStatus, VisionTaskType
 from .models import RackLocationResult, VisionTask
 from .rack_cloud_roi import required_targets, algorithm_keys
-from .rack_robot_points import evaluate_robot_points
 from apps.devices.log_context import traced
 
 
 @traced
 def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record=False,
                    product=None, rack=None, algorithm='rivet', camera_image=None, task=None, rack_slot=None):
-    config_key, reference_key = algorithm_keys(algorithm)
-    reference = (recipe.roi_config or {}).get(reference_key)
+    from .rack_rivet import measure, VERSION
     from .rack_rivet_rows import recipe_config
-    config = recipe_config(recipe, (recipe.roi_config or {}).get(config_key) or {}, rack_slot=rack_slot,
-                           image_size=[cloud.shape[1], cloud.shape[0]])
-    if config.get('algorithm') != 'rivet':
-        raise ValueError('料架定位已改为铆钉算法，请重新框选并保存铆钉标准模板')
-    if reference and required_targets(config) != required_targets(reference.get('config') or {}):
-        raise ValueError('料架层数与标准模板不同，请重新保存点云标准模板')
-    from .rack_rivet import match_template as match_rivets, VERSION as rivet_version, teaching_reason
-    reason = teaching_reason(reference, config)
-    if reason:
-        raise ValueError(reason)
+    from .rack_absolute import evaluate_points, OUTPUT_MODE
+    if not recipe.enabled:
+        raise ValueError('当前3D配方已禁用')
+    config = recipe_config(recipe, (recipe.roi_config or {}).get('cloud_center_config') or {},
+                           rack_slot=rack_slot, image_size=[cloud.shape[1], cloud.shape[0]])
+    if config['rack_layers'] != recipe.layer_count:
+        raise ValueError('识别配置层数与配方层数不一致，请保存配方')
     if camera_image is None and token:
         from pathlib import Path
         from django.conf import settings
@@ -38,162 +33,61 @@ def evaluate_cloud(recipe, cloud, metadata, *, layer_no=1, token='', save_record
             raise ValueError('采集路径不在数据目录内')
         camera_image = _read_image(raw.with_name(raw.stem + '_image2d.png'))
     started = perf_counter()
-    from apps.devices.listener_logs import event
-    audit = dict(task_id=getattr(task, 'pk', None), recipe_id=getattr(recipe, 'pk', None), layer=layer_no)
-    event('3d', '当前帧已载入且配方匹配', '识别铆钉中心并计算相对补偿', '开始计算', event_code='vision.compute_started', **audit)
-    result = match_rivets(cloud, metadata, reference, camera_image, config=config)
-    matched = perf_counter()
-    robot = evaluate_robot_points(result, reference, recipe, allow_partial=True)
-    offsets = (robot.get('offsets') if robot and robot.get('offsets') else [[0, 0, 0], [0, 0, 0]])
-    diagnostic_offsets = (robot.get('diagnostic_offsets') if robot else None) or []
-    quality = result.get('registration') or {}
-    payload = {
-        'algorithm': 'rivet', 'algorithm_version': rivet_version, 'source': 'cloud_match', 'result': result,
-        'reference': reference, 'robot_result': robot,
-        'recipe_config': config,
-        'locate_ok': result['success'], 'is_success': result['success'],
-        'verdict': 'OK' if result['success'] else 'NG',
-        'error_code': result.get('errorCode', ''), 'error_message': result.get('errorMessage', ''),
-        'confidence': float(quality.get('fitness', 0)), 'layer_no': int(layer_no),
-        'pointcloud_token': token, 'raw_data_path': token,
-        'plc_publish_allowed': False, 'compensation_valid': False,
-        'robot_groups': {},
-        'plc_payload': {'compensation_valid': False, 'plc_publish_allowed': False},
-    }
+    result = measure(cloud, camera_image, config, metadata)
+    result['output_mode'] = OUTPUT_MODE
+    robot = evaluate_points(result, recipe, config)
+    valid = bool(result['success'] and robot['success'])
+    # A failed transform/pose must never be classified as a detection failure:
+    # Preserve the failure classification for production diagnostics.
+    calibration_failed = robot.get('coordinateSystem') != 'robot_base'
+    error = (robot.get('errorMessage') if calibration_failed else
+             result.get('errorMessage') or robot.get('errorMessage')) or ''
     from apps.devices.log_context import current_trace
-    payload['trace_id'] = current_trace()
-    if result['points'] and result['points'][0].get('xyz') is not None:
-        point = result['points'][0]['xyz']
-        payload.update({f'actual_{axis}': float(point[i]) for i, axis in enumerate('xyz')})
-    first_offset = next((item for item in offsets if item is not None), None)
-    if first_offset is None:
-        first_offset = next((item for item in diagnostic_offsets if item is not None), [0, 0, 0])
-    payload.update({f'offset_{axis}': float(first_offset[i]) for i, axis in enumerate('xyz')})
-    payload['offset_rz'] = 0.
-    # Assemble calibrated robot-base reference-point differences for result output.
-    if robot and robot.get('offsets'):
-        for i, name in enumerate(('A', 'B', 'C', 'D')[:len(offsets)]):
-            if offsets[i] is None:
-                continue
-            payload['robot_groups'][name] = {
-                'coordinate_system': 'robot_base',
-                'translation_mm': dict(zip('xyz', offsets[i])),
-                'rotation_deg': {'rz': 0.}, 'plc_publish_allowed': False,
-            }
-    # Use the same concrete validation for history and automatic PLC output.
-    # Keep legacy flags as derived metadata only, never as an input gate.
-    from apps.devices.plc_position_debug import dual_group_position
-    is_four_layer = config.get('rack_layers') == 4
-    converted = dual_group_position(payload, recipe)
-    local = dual_group_position(payload, recipe, detection_only=True) if is_four_layer else converted
-    valid = local['is_success']
-    allowed = converted['is_success']
-    written_groups = list(converted.get('plc_written_groups') or []) if allowed else []
-    payload['detection_only'] = False
-    payload['plc_partial_groups'] = False
-    payload['plc_written_groups'] = written_groups
-    payload['local_only_groups'] = []
-    payload['plc_block_reason'] = '' if allowed else converted['error_message']
-    payload['plc_note'] = (
-        '本机完整记录并展示各组 XYZ 偏差；PLC 按层写入层高 Z 补偿（轨迹基准值加截断取整后的偏差，未计算层使用基准值）'
-        if allowed else ''
-    )
-    payload['locate_ok'] = payload['is_success'] = valid
-    payload['verdict'] = 'OK' if valid else 'NG'
-    if not valid:
-        payload['error_message'] = local['error_message']
-        if not payload['error_code']:
-            payload['error_code'] = ('ROBOT_CALIBRATION' if not robot or not robot.get('success')
-                                     else 'COMPENSATION_INVALID')
-    payload['plc_publish_allowed'] = payload['compensation_valid'] = allowed
-    event('3d', '铆钉识别和补偿校验完成', '检查是否允许写入 PLC',
-          ('识别成功且补偿在限值内，允许按层写入 PLC 层高 Z 补偿（未计算层使用轨迹基准值）；此步骤尚未写 PLC' if allowed else
-           '禁止有效补偿回写：' + payload['plc_block_reason']), level='INFO' if allowed else 'ERROR',
-          reason=payload.get('error_message') or payload.get('plc_block_reason', ''),
-          error_code=payload.get('error_code', ''), rack_slot=config.get('rack_slot'),
-          event_code='vision.compensation_valid' if allowed else 'vision.compensation_rejected', offsets=offsets, **audit)
-    payload['plc_payload'].update(plc_publish_allowed=allowed, compensation_valid=allowed)
-    if allowed:
-        plc_comp_keys = ('compensation_x', 'compensation_y', 'compensation_z',
-                         'compensation_x2', 'compensation_y2', 'compensation_z2',
-                         'compensation_x3', 'compensation_y3', 'compensation_z3',
-                         'compensation_x4', 'compensation_y4', 'compensation_z4')
-        payload['plc_payload'].update({key: converted[key] for key in plc_comp_keys if key in converted})
-        payload['plc_payload']['z_compensations'] = list(converted.get('z_compensations') or [0.0] * 5)
-        payload['plc_payload']['plc_written_groups'] = written_groups
-    for group_name, group in payload['robot_groups'].items():
-        group['plc_publish_allowed'] = allowed and group_name in written_groups
-    from .rack_rivet import resolve_point_xyz
-    ref_measurement = reference['measurement']
-    standard_points = {p['name']: p for p in ref_measurement['points']}
-    standard_xyz = {name: resolve_point_xyz(pt, ref_measurement) for name, pt in standard_points.items()}
-    current_xyz = {p['name']: resolve_point_xyz(p, result) for p in result['points']}
-    calculation = {
-        'is_success': valid,
-        'verdict': 'OK' if valid else 'NG',
-        'valid_roi_count': sum(current_xyz[p['name']] is not None for p in result['points']),
-        'total_roi_count': len(result['points']),
-        'skipped_points': [p['name'] for p in result['points']
-                           if current_xyz[p['name']] is None or standard_xyz.get(p['name']) is None],
-        'error_message': payload['error_message'],
-        'points': [],
+    payload = {
+        'algorithm': 'rivet', 'algorithm_version': VERSION, 'source': 'cloud_match',
+        'output_mode': OUTPUT_MODE, 'coordinate_system': 'robot_base', 'unit': 'mm',
+        'result': result, 'reference': None, 'robot_result': robot,
+        'robot_points': robot['points'], 'recipe_config': config,
+        'locate_ok': valid, 'is_success': valid, 'verdict': 'OK' if valid else 'NG',
+        'error_code': '' if valid else 'ROBOT_CALIBRATION' if calibration_failed else result.get('errorCode') or 'RIVET_INVALID',
+        'error_message': error, 'confidence': 0.0, 'layer_no': int(layer_no),
+        'pointcloud_token': token, 'raw_data_path': token, 'trace_id': current_trace(),
+        'detection_only': True, 'plc_publish_allowed': False, 'compensation_valid': False,
+        'plc_payload': {'plc_publish_allowed': False, 'compensation_valid': False},
+        'plc_block_reason': '当前输出机器人绝对坐标，暂不写入 PLC',
+        'plc_note': '仅保存和显示本次铆钉机器人 XYZ，不计算偏差，不写入 PLC',
+        'timings_ms': {'measurement_ms': round((perf_counter() - started) * 1000, 1)},
     }
-    for idx, point in enumerate(result['points']):
-        name = point['name']
-        group_name = {'P1': 'A', 'P2': 'B', 'P3': 'C', 'P4': 'D'}[name]
-        group = payload['robot_groups'].get(group_name)
-        std_xyz = standard_xyz.get(name)
-        cur_xyz = current_xyz.get(name)
-        diag_offset = (
-            dict(zip('xyz', diagnostic_offsets[idx]))
-            if idx < len(diagnostic_offsets) and diagnostic_offsets[idx] is not None
-            else None
-        )
-        point_entry = {
-            'name': name, 'group': group_name, 'success': cur_xyz is not None,
-            'status': point.get('status'), 'pixel': point.get('pixel'),
-            'standard_valid': std_xyz is not None,
-            'skip_reason': ('标准模板无有效坐标' if std_xyz is None
-                            else point.get('status') if cur_xyz is None else ''),
-            'standard_camera_xyz_mm': std_xyz,
-            'current_camera_xyz_mm': cur_xyz,
-            'robot_offset_mm': group['translation_mm'] if group else None,
-        }
-        if diag_offset is not None:
-            point_entry['diagnostic_robot_offset_mm'] = diag_offset
-            point_entry['diagnostic_camera_xyz_mm'] = point.get('diagnostic_xyz_mm')
-            point_entry['diagnostic_source'] = point.get('diagnostic_source', '')
-        calculation['points'].append(point_entry)
-    payload['local_calculation'] = calculation
-    timings = {'registration_ms': round((matched - started) * 1000, 1),
-               'projection_validation_ms': round((perf_counter() - matched) * 1000, 1)}
-    payload['timings_ms'] = timings
+    converted = {p['name']: p for p in robot['points']}
+    payload['local_calculation'] = {
+        'is_success': valid, 'verdict': payload['verdict'], 'error_message': error,
+        'valid_roi_count': sum(p.get('success', False) for p in result['points']),
+        'total_roi_count': len(result['points']),
+        'points': [{'name': p['name'], 'success': converted.get(p['name'], {}).get('success', False),
+                    'current_camera_xyz_mm': p.get('xyz'),
+                    'robot_xyz_mm': converted.get(p['name'], {}).get('xyz'),
+                    'status': p.get('status')} for p in result['points']],
+    }
     if save_record:
-        saving = perf_counter()
+        from apps.devices.listener_logs import event
+        event('3d', payload.get('error_message') or '铆钉识别完成',
+              '计算铆钉机器人坐标',
+              'OK' if payload['is_success'] else 'NG，未获得有效结果',
+              level='INFO' if payload['is_success'] else 'ERROR',
+              event_code='vision.result', task_id=getattr(task, 'pk', None), recipe_id=recipe.pk,
+              rack_slot=config['rack_slot'], rack_layers=config['rack_layers'],
+              error_code=payload.get('error_code'),
+              z_compensations=payload.get('z_compensations'),
+              robot_points=payload.get('robot_points'))
         record = save_result(recipe, payload, layer_no=layer_no, token=token, product=product, rack=rack, task=task)
         save_history_images(record, cloud, token, camera_image=camera_image)
         payload['result_id'], payload['task_id'] = record.pk, record.vision_task_id
-        timings['result_images_ms'] = round((perf_counter() - saving) * 1000, 1)
-        archiving = perf_counter()
         original = record.vision_task.images.filter(image_type='ORIGINAL').last()
         archived = archive_history(record.vision_task, recipe, layer_no, cloud, metadata, payload,
                                    original.file.path if original else None)
         if isinstance(archived, dict) and archived.get('package_path'):
             payload['archive_package_path'] = archived['package_path']
-        timings['archive_dispatch_ms'] = round((perf_counter() - archiving) * 1000, 1)
-        timings['total_ms'] = round((perf_counter() - started) * 1000, 1)
         RackLocationResult.objects.filter(pk=record.pk).update(result_data=_sanitize_json(payload))
-        from apps.devices.listener_logs import record as log_event
-        log_event('3d', f'任务 #{record.vision_task_id} 耗时：配准 {timings["registration_ms"]} ms，投影及校验 {timings["projection_validation_ms"]} ms，结果及图像保存 {timings["result_images_ms"]} ms，归档提交 {timings["archive_dispatch_ms"]} ms')
-    skipped = '、'.join(calculation['skipped_points']) or '无'
-    event('3d', f"有效 ROI {calculation['valid_roi_count']}/{calculation['total_roi_count']}，跳过铆钉：{skipped}",
-          '本机坐标与补偿计算',
-          ('OK' if valid else 'NG：' + payload['error_message']) +
-          ('；检测记录已保存' if save_record else '；未请求保存检测记录') + '；本步骤未写 PLC',
-          level='INFO' if valid else 'ERROR', event_code='vision.local_calculation_completed',
-          **{**audit, 'task_id': payload.get('task_id', audit['task_id'])},
-          result_id=payload.get('result_id'), local_calculation=calculation,
-          plc_publish_allowed=allowed, plc_block_reason=payload['plc_block_reason'])
     return payload
 
 
@@ -271,7 +165,7 @@ def save_result(recipe, payload, *, layer_no, token='', product=None, rack=None,
             vision_task=task, recipe=recipe, rack=rack, side=recipe.rack_side,
             position_no=recipe.position_no, layer_no=layer_no,
             **{f'actual_{axis}': decimal(payload[f'actual_{axis}']) for axis in 'xyz' if f'actual_{axis}' in payload},
-            **{f'offset_{axis}': decimal(payload[f'offset_{axis}']) for axis in 'xyz'},
+            **{f'offset_{axis}': decimal(payload.get(f'offset_{axis}', 0)) for axis in 'xyz'},
             confidence=decimal(payload['confidence'], places='0.0001', limit=9.9999), is_success=payload['locate_ok'],
             is_recipe_matched=payload['locate_ok'], error_code=payload.get('error_code', ''),
             error_message=payload.get('error_message', ''), raw_data_path=token,
