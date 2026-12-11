@@ -22,6 +22,11 @@ def positive_threads(value):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    from machine_license import enforce_startup
+    build_role = enforce_startup()
+    if argv == ['--check-license']:
+        print('License OK: ' + (build_role or 'source'), flush=True)
+        return 0
     if argv[:1] == ['--hik-capture']:
         from apps.devices.adapters.hik_capture_worker import main as hik_main
         return hik_main(argv[1:])
@@ -84,15 +89,16 @@ def main(argv=None):
             start_worker()
         from apps.devices.plc_io import clear_stale_heartbeat_pause
         clear_stale_heartbeat_pause()
+        from apps.devices.health import start_monitor
+        start_monitor()
         start_listener()
         from apps.vision.foam_live import start_automatic
         start_automatic()
-        from apps.devices.health import start_monitor
-        start_monitor()
         if not args.no_browser:
             import threading
             import webbrowser
-            threading.Timer(2, lambda: webbrowser.open(f'http://127.0.0.1:{server.effective_port}')).start()
+            start_path = '/mes/records/?ui=external-mes-only-v2' if settings.MES_ONLY_UI else '/'
+            threading.Timer(2, lambda: webbrowser.open(f'http://127.0.0.1:{server.effective_port}{start_path}')).start()
         print(f'Serving on http://{server.effective_host}:{server.effective_port}', flush=True)
         server.run()
     finally:

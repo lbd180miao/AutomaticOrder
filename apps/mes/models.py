@@ -9,6 +9,7 @@ class PkgTypeMapping(TimeStampedModel):
     class RackType(models.TextChoices):
         TWO = '两层', '两层'
         THREE = '三层', '三层'
+        FOUR = '四层', '四层'
         FIVE = '五层', '五层'
 
     pkg_type_code = models.CharField('PkgTypeCode', max_length=128, unique=True)

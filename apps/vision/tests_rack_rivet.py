@@ -352,7 +352,7 @@ class FourLayerRivetTests(TestCase):
         self.assertEqual(payload['robot_points'][2]['xyz'], [10., 220., 1311.])
         self.assertFalse(payload['plc_publish_allowed'])
 
-    def test_any_two_rivets_continue_local_calculation_without_reindexing(self):
+    def test_any_missing_rivet_is_ng_without_reindexing(self):
         f = self.fixture
         for missing in (0, 1, 2):
             with self.subTest(missing=missing):
@@ -362,7 +362,7 @@ class FourLayerRivetTests(TestCase):
                         rack_rivet, 'measure_with_fallback', side_effect=samples), patch(
                         'apps.vision.rack_robot_points.workspace_context', return_value=f.context):
                     payload = evaluate_cloud(self.recipe, f.cloud, f.metadata, camera_image=f.image)
-                self.assertTrue(payload['is_success'], payload['error_message'])
+                self.assertFalse(payload['is_success'], payload['error_message'])
                 self.assertIsNone(payload['robot_result']['current'][missing])
                 self.assertFalse(payload['robot_points'][missing]['success'])
                 self.assertEqual(payload['robot_points'][missing]['name'], f'P{missing+1}')
@@ -447,7 +447,7 @@ class FourLayerRivetTests(TestCase):
                                              camera_image=f.image, save_record=True)
                 record = RackLocationResult.objects.get(pk=payload['result_id'])
                 calculation = record.result_data['local_calculation']
-                self.assertEqual(record.is_success, len(missing) == 1)
+                self.assertFalse(record.is_success)
                 self.assertEqual(calculation['valid_roi_count'], 3 - len(missing))
                 self.assertEqual([p['name'] for p in calculation['points'] if not p['success']], [f'P{i+1}' for i in missing])
                 self.assertIsNone(calculation['points'][2]['robot_xyz_mm'])
@@ -457,7 +457,7 @@ class FourLayerRivetTests(TestCase):
                 log = PLCListenerLog.objects.filter(event_code='vision.result').latest('pk')
                 self.assertEqual(log.context['recipe_id'], self.recipe.pk)
                 self.assertEqual(log.context['robot_points'], payload['robot_points'])
-                self.assertEqual(log.level, 'INFO' if len(missing) == 1 else 'ERROR')
+                self.assertEqual(log.level, 'ERROR')
 
     def test_automatic_rows_do_not_require_legacy_rois(self):
         from .rack_cloud_roi import config_status

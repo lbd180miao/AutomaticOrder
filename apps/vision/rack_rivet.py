@@ -9,7 +9,7 @@ from .rack_cloud_match import pointmap, sensor_id
 from .rack_cloud_roi import image_roi, required_targets
 
 VERSION = 'rivet_absolute_v2'
-TARGETS = ('P1_rivet', 'P2_rivet', 'P3_rivet')
+TARGETS = ('P1_rivet', 'P2_rivet', 'P3_rivet', 'P4_rivet')
 
 
 def valid_point(point):
@@ -103,15 +103,15 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     from .rivet_settings import load_settings
     detection = detect_rows(gray, rack_layers=config.get('rack_layers', 3),
-                            options=load_settings(), selected_row=config['selected_row'])
+                            options=load_settings(), selected_row=config['selected_row'], divider_config=config)
     selected = detection['rows'].get(config['selected_row'], [])
     points, pixels, errors, detections = [], [], [], []
     for target in targets:
         index = TARGETS.index(target) + 1
-        hits = [selected[index-1]] if selected else []
+        hits = [selected[index-1]] if len(selected) >= index else []
         counts = detection['counts']
         measurement = None
-        error = detection['error']
+        error = detection['error'] or ('' if hits else '目标排铆钉数量不足')
         if not error:
             measurement = measure_with_fallback(data, hits[0])
             error = measurement_error(measurement)
@@ -129,8 +129,7 @@ def measure(cloud, image, config, metadata, *, preview_target=None):
                        'status': error or (measurement or {}).get('status', 'NO_DETECTION')})
         detections.append({'name': f'P{index}', 'candidates': hits, 'counts': counts,
                            'measurement': measurement, 'error': error})
-    success = not errors or (config.get('rack_layers') == 4 and len(targets) == 3
-                             and sum(p['success'] for p in points) >= 2)
+    success = not errors
     result = {'success': success, 'coordinateSystem': 'camera', 'unit': 'mm',
               'algorithm_version': VERSION, 'points': points, 'pixels': pixels,
               'detections': detections, 'two_d_detection': detection, 'selected_row': config['selected_row'], 'errorCode': '' if success else 'RIVET_INVALID',
@@ -288,8 +287,8 @@ def recipe_summary(recipe, rack_slot=None):
 
 def sync_recipe_layers(recipe):
     """Synchronize detection configuration while retaining existing recipe data."""
-    if recipe.layer_count not in (2, 3, 4):
-        raise ValueError('料架层数必须为 2、3 或 4')
+    if recipe.layer_count not in (2, 3, 4, 5):
+        raise ValueError('料架层数必须为 2、3、4 或 5')
     if not 1 <= recipe.layer_no <= recipe.layer_count:
         raise ValueError('检测层号必须在料架层数范围内')
     saved = copy.deepcopy(recipe.roi_config or {})

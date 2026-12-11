@@ -228,6 +228,10 @@ def _find_2d_foam_result_dir(foam_result) -> tuple[Path | None, bool]:
     foam_root_cfg = getattr(settings, 'FOAM_HISTORY_PACKAGE_DIR', None)
     foam_root = _safe_resolve(Path(foam_root_cfg)) if foam_root_cfg else None
     if foam_root is not None and foam_root.is_dir():
+        from .foam_archive import record_directory
+        folder = record_directory(foam_result.pk, foam_result.created_at)
+        if folder.is_dir() and folder.is_relative_to(foam_root):
+            return _safe_resolve(folder), True
         if foam_result.created_at is not None:
             stamp = timezone.localtime(foam_result.created_at).strftime('%Y-%m-%d_%H-%M-%S_%f')
             candidate_dir = foam_root / f'{stamp}_{int(foam_result.pk)}'

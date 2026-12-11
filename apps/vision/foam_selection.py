@@ -8,8 +8,8 @@ DEFAULT_FOAM_DURATION_SECONDS = 5
 
 
 def validate_algorithm(value):
-    if value not in ('rack_2_3', 'rack_4'):
-        raise ValueError('泡棉算法只能选择二/三层料架或四层料架')
+    if value not in ('rack_2_3', 'rack_4', 'rack_5'):
+        raise ValueError('泡棉算法只能选择二/三层料架、四层料架或五层料架')
     return value
 
 

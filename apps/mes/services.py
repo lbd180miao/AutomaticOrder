@@ -86,7 +86,7 @@ def get_mes_client():
         return SimulatedMesClient()
     if not valid_mes_url(base_url):
         return UnconfiguredMesClient()
-    timeout = conf.get('MES_TIMEOUT', conf.get('DEVICE_TIMEOUT_SECONDS', 8))
+    timeout = conf.get('MES_TIMEOUT', conf.get('DEVICE_TIMEOUT_SECONDS', 20))
     protocol = (conf.get('MES_PROTOCOL') or 'rest').strip().lower()
     if protocol == 'soap':
         from .yfpo_soap_client import YfpoSoapMesClient
@@ -119,7 +119,7 @@ def describe_mes_runtime():
     if getattr(settings, 'MES_GATEWAY_ENABLED', False):
         from .remote_client import config
         return {'mode': 'gateway', 'protocol': 'http-gateway', 'base_url': config()['gateway_url'],
-                'factory_code': '', 'prod_line_code': '', 'timeout': config().get('wait_seconds', 20),
+                'factory_code': '', 'prod_line_code': '', 'timeout': config().get('wait_seconds', 45),
                 'use_simulated': False, 'has_authorization': True}
     conf = getattr(settings, 'AUTOMATIC_ORDER', {})
     base_url = conf.get('MES_BASE_URL') or ''
@@ -140,7 +140,7 @@ def describe_mes_runtime():
         'soap_action': 'http://tempuri.org/IBaseService/InvokeMethod',
         'content_type': conf.get('MES_CONTENT_TYPE', 'text/xml; charset=utf-8'),
         'has_authorization': bool(conf.get('MES_AUTHORIZATION', '')),
-        'timeout': conf.get('MES_TIMEOUT', conf.get('DEVICE_TIMEOUT_SECONDS', 8)),
+        'timeout': conf.get('MES_TIMEOUT', conf.get('DEVICE_TIMEOUT_SECONDS', 20)),
         'use_simulated': use_sim,
     }
 

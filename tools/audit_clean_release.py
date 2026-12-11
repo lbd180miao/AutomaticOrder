@@ -3,6 +3,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from package_halcon import RUNTIME_NAME, RUNTIME_FILES, runtime_source
 from packaging_resources import is_visual_data, UI_ASSET_PATHS, RIVET_ASSET, HALCON_ASSET, FOAM_TEMPLATE_PATHS
 
 root = Path(__file__).resolve().parents[1]
@@ -16,6 +17,12 @@ with sqlite3.connect(root / 'build/distributed_seed/preserved-baseline.sqlite3')
 report = {}
 for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'ExternalControl')):
     folder = release / role
+    if role == 'AGVControl':
+        assert (folder / '硬盘绑定与授权规则.md').read_bytes() == (root / 'docs/machine-licensing.md').read_bytes()
+    for relative in RUNTIME_FILES:
+        assert (folder / RUNTIME_NAME / relative).read_bytes() == (runtime_source() / relative).read_bytes(), relative
+    assert (folder / '使用包内HALCON启动.cmd').is_file()
+    assert (folder / 'setup_halcon.ps1').read_bytes() == (root / 'tools/setup_halcon.ps1').read_bytes()
     mapping = root / 'build/distributed_seed/plc_db_mapping.json'
     if mapping.is_file():
         assert (folder / mapping.name).read_bytes() == mapping.read_bytes(), 'PLC mapping was not preserved'

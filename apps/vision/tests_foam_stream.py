@@ -277,8 +277,8 @@ class LiveIntegrationTests(LiveRuntimeTestCase):
         plc=PLCAdapter(MemoryPLCTransport())
         plc.transport.buffer[210]=16
         self.assertTrue(plc.read_listener_snapshot()['foam_trigger'])
-        self.assertEqual(POINTS_BY_NAME['layer_delta_z1_0'].offset,212)
-        self.assertEqual(POINTS_BY_NAME['layer_delta_z2_4'].offset,248)
+        self.assertEqual(POINTS_BY_NAME['layer_delta_z1_0'].offset,102)
+        self.assertEqual(POINTS_BY_NAME['layer_delta_z2_4'].offset,138)
 
     def test_capture_restart_resets_with_live_plc_writer(self):
         import time

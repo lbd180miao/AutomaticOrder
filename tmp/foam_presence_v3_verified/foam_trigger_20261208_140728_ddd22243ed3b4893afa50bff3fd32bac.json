@@ -1,0 +1,763 @@
+{
+  "summary": {
+    "video": "foam_trigger_20261208_140728_ddd22243ed3b4893afa50bff3fd32bac.avi",
+    "frames": 10,
+    "fps": 5.0,
+    "algorithm": "rack_2_3",
+    "version": "foam-presence-v3",
+    "window_state": "NORMAL",
+    "window": {
+      "frames": 10,
+      "unknown_frames": 2,
+      "last_frame_state": "NORMAL",
+      "evidence_frame_id": 9,
+      "policy": "confirmed_ng_then_unresolved_ng_then_confirmed_normal"
+    },
+    "frame_states": {
+      "NORMAL": 8,
+      "FALLEN": 0,
+      "UNKNOWN": 2
+    },
+    "single_frame_states": {
+      "NORMAL": 10,
+      "FALLEN": 0,
+      "UNKNOWN": 0
+    },
+    "first_ng": {},
+    "invalid_registration_frames": 0,
+    "mean_algorithm_ms": 43.84,
+    "note": "开发素材回放，非独立验收准确率；调试流程不连接 PLC。"
+  },
+  "frames": [
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 1,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6134,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 1,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.7838,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": true,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 0,
+      "timestamp": 0.0,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 53.33
+    },
+    {
+      "state": "UNKNOWN",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 2,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.625,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "UNKNOWN",
+          "votes": 2,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.779,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": true,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 1,
+      "timestamp": 0.2,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 43.49
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6154,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.7902,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 2,
+      "timestamp": 0.4,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 44.6
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6245,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.8051,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 3,
+      "timestamp": 0.6,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 45.19
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6279,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.8075,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 4,
+      "timestamp": 0.8,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 41.75
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.4333,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.8015,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 5,
+      "timestamp": 1.0,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 42.03
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.3176,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.7869,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 6,
+      "timestamp": 1.2,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 41.62
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.4579,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6863,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 7,
+      "timestamp": 1.4,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 43.03
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.4939,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6687,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 8,
+      "timestamp": 1.6,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 42.35
+    },
+    {
+      "state": "NORMAL",
+      "sides": {
+        "left": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.05,
+              0.42
+            ],
+            [
+              0.45,
+              0.42
+            ],
+            [
+              0.45,
+              0.82
+            ],
+            [
+              0.05,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.4349,
+          "defect_type": null
+        },
+        "right": {
+          "observation": "NORMAL",
+          "state": "NORMAL",
+          "votes": 3,
+          "ng_latched": false,
+          "reason": "检测到连续泡棉候选表面，仅判断有无",
+          "polygon": [
+            [
+              0.6,
+              0.42
+            ],
+            [
+              0.95,
+              0.42
+            ],
+            [
+              0.95,
+              0.82
+            ],
+            [
+              0.6,
+              0.82
+            ]
+          ],
+          "presence_ratio": 0.6559,
+          "defect_type": null
+        }
+      },
+      "first_ng": {},
+      "frame_state": "NORMAL",
+      "confirmation_pending": false,
+      "version": "foam-presence-v3",
+      "foam_algorithm": "rack_2_3",
+      "foam_color": "gray",
+      "detection_mode": "presence_only",
+      "frame_id": 9,
+      "timestamp": 1.8,
+      "registration": {
+        "status": "NOT_REQUIRED",
+        "reason": "仅检查左右泡棉有无，无需料架定位"
+      },
+      "elapsed_ms": 40.98
+    }
+  ]
+}

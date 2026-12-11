@@ -9,7 +9,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from apps.vision.algorithms.foam_stream import FoamStreamInspector, annotate
+from apps.vision.algorithms.foam_stream import FoamStreamInspector, RecordingWindowDecision, annotate
 
 
 def teach_pic2(source, output):
@@ -46,8 +46,9 @@ def teach_pic2(source, output):
     return path
 
 
-def replay(source, profile, output):
-    detector = FoamStreamInspector(profile)
+def replay(source, profile, output, foam_algorithm='rack_2_3'):
+    detector = FoamStreamInspector(profile, foam_algorithm=foam_algorithm)
+    window = RecordingWindowDecision()
     capture = cv2.VideoCapture(str(source))
     fps = capture.get(cv2.CAP_PROP_FPS)
     if not capture.isOpened() or not 0 < fps <= 240:
@@ -56,6 +57,7 @@ def replay(source, profile, output):
     output.mkdir(parents=True, exist_ok=True)
     writer = None
     rows = []
+    expected_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     try:
         while True:
             ok, frame = capture.read()
@@ -66,6 +68,7 @@ def replay(source, profile, output):
             rows.append(result)
             display = cv2.resize(frame, (1200,round(frame.shape[0]*1200/frame.shape[1])))
             display = annotate(display, result)
+            window.update(result, display)
             if writer is None:
                 writer = cv2.VideoWriter(str(output/f'{source.stem}_detected.mp4'),
                                          cv2.VideoWriter_fourcc(*'mp4v'), fps, display.shape[1::-1])
@@ -78,7 +81,15 @@ def replay(source, profile, output):
         capture.release()
         if writer is not None:
             writer.release()
+    if not rows or len(rows) != expected_frames:
+        raise ValueError(f'视频解码不完整：{len(rows)}/{expected_frames}')
+    verdict, evidence = window.finish()
+    cv2.imencode('.jpg', evidence)[1].tofile(str(output / f'{source.stem}_evidence.jpg'))
     summary = {'video':source.name,'frames':len(rows),'fps':fps,
+               'algorithm':foam_algorithm,'version':verdict['version'],
+               'window_state':verdict['state'],'window':verdict['window'],
+               'frame_states':{s:sum(r['state']==s for r in rows) for s in ('NORMAL','FALLEN','UNKNOWN')},
+               'single_frame_states':{s:sum(r.get('frame_state', r['state'])==s for r in rows) for s in ('NORMAL','FALLEN','UNKNOWN')},
                'first_ng':rows[-1]['first_ng'] if rows else {},
                'invalid_registration_frames':sum(r['registration']['status']=='INVALID' for r in rows),
                'mean_algorithm_ms':round(sum(r['elapsed_ms'] for r in rows)/max(1,len(rows)),2),
@@ -91,12 +102,15 @@ def replay(source, profile, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--teach-pic2', type=Path)
-    parser.add_argument('--profile', type=Path, required=True)
+    parser.add_argument('--profile', type=Path)
+    parser.add_argument('--algorithm', choices=('rack_2_3','rack_4'), default='rack_2_3')
     parser.add_argument('--videos', nargs='*', type=Path)
     parser.add_argument('--output', type=Path, default=ROOT/'tmp/foam_stream_results')
     args = parser.parse_args()
+    if args.teach_pic2 and args.profile is None:
+        parser.error('示教需要 --profile')
     cv2.setNumThreads(2)
     if args.teach_pic2:
         teach_pic2(args.teach_pic2, args.profile.parent)
     for source in args.videos or []:
-        replay(source, args.profile, args.output)
+        replay(source, args.profile, args.output, args.algorithm)

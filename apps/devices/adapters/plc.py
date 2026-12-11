@@ -6,6 +6,7 @@ DB simulator used for offline end-to-end testing.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from contextlib import contextmanager
@@ -34,6 +35,7 @@ class Snap7Transport:
         self.heartbeat_offset = default_hb if heartbeat_offset is None else int(heartbeat_offset)
         self.client = None
         self.connected = False
+        self.read_only = False
 
     def connect(self):
         try:
@@ -102,6 +104,14 @@ class Snap7Transport:
             raise
 
     def write(self, db_number, offset, data):
+        if self.read_only:
+            raise ValueError('PLC 读取连接禁止写入')
+        profile = get_active_profile()
+        if db_number == profile.db_number:
+            for point in profile.points:
+                if (point.direction == 'IN' and point.data_type != 'BOOL'
+                        and offset < point.offset + point.size and point.offset < offset + len(data)):
+                    raise ValueError(f'PLC 写入范围与只读输入 {point.name} 重叠，禁止写入')
         try:
             self.client.db_write(db_number, offset, bytearray(data))
         except Exception:
@@ -173,6 +183,7 @@ class PLCAdapter(BaseDeviceAdapter):
         self.heartbeat_interval = 0.5  # Fixed half-period, including legacy DB settings.
         self._scan_complete = None
         self.last_decode_warnings: dict[str, str] = {}
+        self._heartbeat_external_suppressed = False
 
     @property
     def db_profile(self) -> DBMappingProfile:
@@ -235,6 +246,9 @@ class PLCAdapter(BaseDeviceAdapter):
         from apps.devices.plc_io import plc_io
         db_number = self.db_profile.db_number
         point = self.db_profile.points_by_name[name]
+        # PLC owns all inputs. Only the in-memory simulator may seed them.
+        if point.direction != 'OUT' and not isinstance(self.transport, MemoryPLCTransport):
+            raise ValueError(f'PLC 输入点位 {name} 只允许读取，禁止写入')
         self._check_output_overlap(point)
         data = encode_value(point, value)
         with plc_io(self.transport):
@@ -306,7 +320,8 @@ class PLCAdapter(BaseDeviceAdapter):
                 db_number=self.db_profile.db_number,
             )
             warnings[point.name] = f'{point.description}（{addr}）格式异常：{exc}'
-            return ''
+            # Unknown is distinct from a successfully read empty PLC string.
+            return None
 
     def read_listener_snapshot(self):
         """Sample input levels, then read the barcode after a scan-complete edge."""
@@ -425,6 +440,32 @@ class PLCAdapter(BaseDeviceAdapter):
                         heartbeat_status.publish_paused(address, short_address=short_address)
                         return False
                     previous = read_timestamp(saved)
+                from apps.devices.health import external_heartbeat_gate
+                allowed, external_detail = external_heartbeat_gate()
+                if not allowed:
+                    data = bytearray(self.transport.read(db_number, point.offset, 1))
+                    if data[0] & (1 << point.bit):
+                        data[0] &= ~(1 << point.bit)
+                        self.transport.write(db_number, point.offset, data)
+                    heartbeat_status.publish_external_offline(
+                        address,
+                        short_address=short_address,
+                        detail=external_detail,
+                    )
+                    if not self._heartbeat_external_suppressed:
+                        self._heartbeat_external_suppressed = True
+                        logging.getLogger('plc_listener').warning(
+                            '检测到外部电脑不在线，已停止向 PLC 发送心跳（%s）：%s',
+                            address,
+                            external_detail or '外部电脑离线',
+                        )
+                    return False
+                if self._heartbeat_external_suppressed:
+                    self._heartbeat_external_suppressed = False
+                    logging.getLogger('plc_listener').info(
+                        '检测到外部电脑已恢复在线，恢复向 PLC 发送心跳（%s）',
+                        address,
+                    )
                 data = bytearray(self.transport.read(db_number, point.offset, 1))
                 if (previous is None or now < previous
                         or now - previous >= self.heartbeat_interval):

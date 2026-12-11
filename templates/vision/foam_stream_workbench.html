@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}2D 泡棉倒伏检测 - AutomaticBoxing{% endblock %}
+{% block title %}2D 泡棉有无检测 - AutomaticBoxing{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'vision/foam_stream.css' %}?v=20261204-auto-recipe">{% endblock %}
 {% block content %}
 <section id="foam-stream" class="fs-workbench" data-api="/vision/api/foam/stream/">
   {% csrf_token %}
   <header class="fs-heading">
-    <div><div class="fs-eyebrow">2D VISION · TRIGGERED &amp; MANUAL INSPECTION</div><h1>泡棉倒伏检测</h1><p>自动模式由 DB2.DBX210.4 上升沿触发按配方时长录像分析；手动调试支持连续实时观察。</p></div>
+    <div><div class="fs-eyebrow">2D VISION · TRIGGERED &amp; MANUAL INSPECTION</div><h1>泡棉有无检测</h1><p>自动模式由 DB2.DBX210.4 上升沿触发按配方时长录像分析；手动调试支持连续实时观察。</p></div>
   </header>
   <section class="fs-recipe-bar" aria-label="调试配方选择">
     <label for="fs-recipe">调试视觉配方</label>
@@ -25,7 +25,7 @@
       <div class="fs-panel-head"><strong id="fs-source">等待导入视频</strong><span id="fs-connection">未连接</span></div>
       <div class="fs-screen">
         <img id="fs-image" hidden alt="泡棉连续检测画面，包含检测区域与状态标注">
-        <div id="fs-empty"><span class="fs-play-icon">▷</span><h2 id="fs-empty-title">导入视频，边播放边检测</h2><p id="fs-empty-help">支持 AVI、MP4、MOV、MKV · 最大 256 MB</p><p>左右泡棉独立判断，倒伏事件在本次检测中保留。</p></div>
+        <div id="fs-empty"><span class="fs-play-icon">▷</span><h2 id="fs-empty-title">导入视频，边播放边检测</h2><p id="fs-empty-help">支持 AVI、MP4、MOV、MKV · 最大 256 MB</p><p>左右泡棉独立判断，未检测到泡棉的事件在本次检测中保留。</p></div>
         <span id="fs-overlay" class="fs-overlay" hidden>暂停</span>
       </div>
       <div id="fs-video-controls" class="fs-controls">
@@ -57,5 +57,5 @@
   </div>
   <footer class="fs-legend"><span><i class="normal"></i>正常展开</span><span><i class="fallen"></i>确认倒伏 NG</span><span><i class="unknown"></i>未识别 NG</span><p>左右均识别到泡棉且无完全倒伏为 OK；未识别、仅单边识别或任一边完全倒伏为 NG；显示最新检测结果，相机连续检测的每次 NG 均保存日志，后续 OK 不删除 NG 记录。</p></footer>
 </section>
-<script src="{% static 'vision/js/foam_stream.js' %}?v=20261204-auto-recipe" defer></script>
+<script src="{% static 'vision/js/foam_stream.js' %}?v=20261210-five-layer" defer></script>
 {% endblock %}

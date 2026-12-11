@@ -16,3 +16,4 @@ PyRVC==1.15.0
 
 # Source server entry point (Windows-compatible WSGI)
 waitress>=3.0,<4
+cryptography>=43,<50

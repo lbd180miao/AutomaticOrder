@@ -176,3 +176,10 @@ htmlcov/
 
 !/media/vision/foam_stream_templates/rack4/normal_11.png
 !/media/vision/foam_stream_templates/rack4/normal_11_mid.png
+
+!apps/vision/tests_rivet_divider.py
+!tests_machine_license.py
+
+# Signing keys must never be committed or deployed.
+*license*private*.pem
+license-ed25519.pem

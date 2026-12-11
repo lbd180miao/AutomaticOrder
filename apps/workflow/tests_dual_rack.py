@@ -15,6 +15,26 @@ def sample(**changes):
 
 
 class RoutingTests(SimpleTestCase):
+    def test_deferred_scans_survive_restart_and_recover_same_code_in_each_slot(self):
+        import json
+        for slot in (1, 2):
+            with self.subTest(slot=slot):
+                working = 'rack_working_2' if slot == 2 else 'rack_working'
+                field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
+                observed = {}
+                baseline = sample(**{working: True})
+                collect_events(observed, [baseline], initialize=True)
+                staged, _ = collect_events(observed, [{**baseline, field: None, 'scan_complete': True}])
+                self.assertEqual(staged[0]['trigger'], 'local_stage')
+                original_id = staged[0]['data']['product_scan_id']
+                restored = json.loads(json.dumps(observed))
+                jobs, _ = collect_events(restored, [{**baseline, 'scan_complete': True}], initialize=True)
+                self.assertEqual([job['trigger'] for job in jobs], ['rack_trigger', 'mark_trigger'])
+                self.assertEqual(jobs[1]['data']['product_scan_id'], original_id)
+                self.assertEqual(jobs[1]['data']['rack_slot'], slot)
+                self.assertEqual(jobs[1]['data']['rack_barcode'], baseline[field])
+                self.assertEqual(collect_events(restored, [{**baseline, 'scan_complete': True}])[0], [])
+
     def test_mes_feedback_addresses_can_be_configured(self):
         from apps.devices.plc_db100 import DEFAULT_POINTS_BY_NAME, validate_db_mapping
         expected = {'rack_done': (70, 5), 'rack_result': (70, 6),
@@ -147,16 +167,72 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(jobs[0]['data']['product_barcode'], 'PROD001')
         self.assertTrue(jobs[0]['data']['rack_round'].startswith('local:'))
         self.assertTrue(jobs[0]['data']['rack_round'].endswith(':2'))
-        self.assertEqual(self.observed['rack_barcode_2'], 'RACK002')
+        self.assertEqual(self.observed['rack_barcode_2'], '')
         self.assertFalse(self.observed['product_pending'])
 
-    def test_invalid_reads_preserve_all_three_effective_codes_and_rounds(self):
-        original = dict(self.observed)
-        for invalid in ('', '   ', 'NoRead', 'nOrEaD'):
-            self.assertEqual(self.events(product_barcode=invalid, rack_barcode=invalid,
-                                         rack_barcode_2=invalid), [])
-            self.assertEqual(self.observed, original)
-        self.assertEqual(self.events(), [])
+    def test_reset_keywords_clear_rack_codes_without_events_and_rearm_same_code(self):
+        original_product = self.observed['product_barcode']
+        for keyword in ('', '   ', 'NoRead', 'nOrEaD', 'ABCD', 'abcd', '  AbCd  ', '空料架'):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.events(product_barcode=keyword, rack_barcode=keyword,
+                                             rack_barcode_2=keyword), [])
+                self.assertEqual(self.observed['product_barcode'], original_product)
+                self.assertEqual(self.observed['rack_barcode'], '')
+                self.assertEqual(self.observed['rack_barcode_2'], '')
+                jobs = self.events()
+                self.assertEqual(
+                    [(j['trigger'], j['data']['rack_slot'], j['data']['rack_barcode']) for j in jobs],
+                    [('rack_trigger', 1, 'RACK001'), ('rack_trigger', 2, 'RACK002')],
+                )
+                self.assertEqual(self.events(), [])
+
+    def test_rack_reset_keywords_support_buffered_pulse_slot_isolation_and_decode_none(self):
+        # Buffered 1-second ABCD reset followed by the same rack barcode re-arms slot 1 only.
+        jobs, msgs = collect_events(self.observed, [
+            sample(rack_barcode='RACK001', rack_barcode_2='RACK002'),
+            sample(rack_barcode='ABCD', rack_barcode_2='RACK002'),
+            sample(rack_barcode='ABCD', rack_barcode_2='RACK002'),
+            sample(rack_barcode='RACK001', rack_barcode_2='RACK002'),
+        ])
+        self.assertEqual(
+            [(j['trigger'], j['data']['rack_slot'], j['data']['rack_barcode']) for j in jobs],
+            [('rack_trigger', 1, 'RACK001')],
+        )
+        reset_logs = [m for cat, m in msgs if cat == 'rack' and '重置关键字' in m]
+        self.assertEqual(len(reset_logs), 1)
+        self.assertIn('ABCD', reset_logs[0])
+
+        # Transient PLC decode error (None) must NOT reset observed rack codes.
+        self.assertEqual(self.events(rack_barcode=None, rack_barcode_2=None), [])
+        self.assertEqual(self.observed['rack_barcode'], 'RACK001')
+        self.assertEqual(self.observed['rack_barcode_2'], 'RACK002')
+        self.assertEqual(self.events(rack_barcode='RACK001', rack_barcode_2='RACK002'), [])
+
+        # Barcodes merely containing ABCD (not equal to ABCD) remain valid rack codes.
+        jobs = self.events(rack_barcode='ABCD1234')
+        self.assertEqual(
+            [(j['trigger'], j['data']['rack_slot'], j['data']['rack_barcode']) for j in jobs],
+            [('rack_trigger', 1, 'ABCD1234')],
+        )
+
+    def test_abcd_rack_code_stages_product_locally_and_backfills_on_real_rack(self):
+        observed = {}
+        collect_events(observed, [sample(rack_barcode='RACK001', rack_working=True)], initialize=True)
+        # During PLC's 1-second ABCD reset window, a product scan must stage locally, never bind to ABCD.
+        jobs, _ = collect_events(observed, [
+            sample(rack_barcode='ABCD', product_barcode='PROD001', scan_complete=True, rack_working=True),
+        ])
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]['trigger'], 'local_stage')
+        self.assertEqual(jobs[0]['data']['rack_barcode'], '')
+        self.assertEqual(observed['rack_barcode'], '')
+        # Real rack arrives (even the same RACK001): triggers rack query and backfills PROD001.
+        jobs2, _ = collect_events(observed, [
+            sample(rack_barcode='RACK001', product_barcode='PROD001', scan_complete=True, rack_working=True),
+        ])
+        self.assertEqual([j['trigger'] for j in jobs2], ['rack_trigger', 'mark_trigger'])
+        self.assertEqual(jobs2[1]['data']['rack_barcode'], 'RACK001')
+        self.assertEqual(jobs2[1]['data']['product_barcode'], 'PROD001')
 
     def test_each_rack_deduplicates_independently(self):
         jobs = self.events(rack_barcode='RACK003')
@@ -446,9 +522,9 @@ class RoutingTests(SimpleTestCase):
                                                rack_working=True, rack_working_2=False)])[0]
         self.assertEqual(j1['trigger'], 'local_stage')
         self.assertEqual(j1['data']['rack_round'], j2['data']['rack_round'])
-        self.assertEqual(j1['data']['rack_round'], j4['data']['rack_round'])
+        self.assertNotEqual(j1['data']['rack_round'], j4['data']['rack_round'])
         self.assertNotEqual(j1['data']['rack_round'], j3['data']['rack_round'])
-        self.assertEqual(j1['data']['rack_round'].rsplit(':', 1)[0], j3['data']['rack_round'].rsplit(':', 1)[0])
+        self.assertEqual(j1['data']['rack_round'].rsplit(':', 2)[0], j3['data']['rack_round'].rsplit(':', 2)[0])
 
         # Buffered transition through both-False into Round 2 produces a distinct round even in one batch.
         batch_jobs, _ = collect_events(restored, [
@@ -463,7 +539,7 @@ class RoutingTests(SimpleTestCase):
         r2_slot1, r2_slot2 = batch_jobs[0]['data']['rack_round'], batch_jobs[1]['data']['rack_round']
         self.assertNotEqual(r2_slot1, j1['data']['rack_round'])
         self.assertNotEqual(r2_slot2, j3['data']['rack_round'])
-        self.assertEqual(r2_slot1.rsplit(':', 1)[0], r2_slot2.rsplit(':', 1)[0])
+        self.assertEqual(r2_slot1.rsplit(':', 2)[0], r2_slot2.rsplit(':', 2)[0])
 
     def test_toggling_working_state_without_pending_scan_emits_no_spurious_mes_log(self):
         observed = {}
@@ -481,6 +557,46 @@ class RoutingTests(SimpleTestCase):
 
 
 class WorkflowTests(TestCase):
+    def test_later_decode_gap_cannot_reassign_an_already_bound_round(self):
+        from apps.mes.models import LocalBinding
+        self.poll(rack_working=True)
+        with patch.object(self.mes, 'upload_product_barcode', return_value={'success': True}):
+            self.poll(product_barcode='PROD001', scan_complete=True)
+            self.poll(scan_complete=False, rack_barcode='RACK001')
+            first = LocalBinding.objects.get(rack_code='RACK001')
+            self.poll(rack_barcode='', product_barcode='PROD002', scan_complete=True)
+            self.poll(scan_complete=False, rack_barcode='RACK002')
+        first.refresh_from_db()
+        self.assertEqual(first.rack_code, 'RACK001')
+        self.assertEqual(first.bound_product_codes, ['PROD001'])
+        self.assertEqual(LocalBinding.objects.get(rack_code='RACK002').bound_product_codes, ['PROD002'])
+
+    def test_multiple_products_before_rack_bind_once_and_preserve_staging_record(self):
+        from apps.mes.models import LocalBinding
+        self.poll(rack_working=True)
+        with patch.object(self.mes, 'upload_product_barcode', return_value={'success': True}) as upload:
+            for code in ('PROD001', 'PROD002'):
+                self.poll(product_barcode=code, scan_complete=True)
+                self.poll(scan_complete=False)
+            upload.assert_not_called()
+            staged = LocalBinding.objects.get(rack_code='')
+            self.assertEqual(staged.product_codes, ['PROD001', 'PROD002'])
+            self.poll(rack_barcode='RACK001')
+            self.poll()
+            self.assertEqual([call.args[:2] for call in upload.call_args_list],
+                             [('PROD001', 'RACK001'), ('PROD002', 'RACK001')])
+            staged.refresh_from_db()
+            self.assertEqual(staged.rack_code, 'RACK001')
+            self.assertEqual(staged.bound_product_codes, ['PROD001', 'PROD002'])
+            self.assertEqual(LocalBinding.objects.count(), 1)
+
+    def test_deferred_products_never_follow_next_working_round(self):
+        self.poll(rack_working=True, product_barcode='PROD001', scan_complete=True)
+        self.poll(scan_complete=False, rack_working=False)
+        with patch.object(self.mes, 'upload_product_barcode') as upload:
+            self.poll(rack_working=True, rack_barcode='RACK002')
+            upload.assert_not_called()
+
     def test_rack_feedback_success_and_failure_for_both_slots(self):
         for slot, field in ((1, 'rack_barcode'), (2, 'rack_barcode_2')):
             with self.subTest(slot=slot):
@@ -748,14 +864,60 @@ class WorkflowTests(TestCase):
         self.assertTrue(PLCListenerLog.objects.filter(
             category='3d', message__contains='收到3D定位触发2（DB2.DBX211.1=True），料架2进行3D拍照').exists())
 
-    def test_invalid_rack_read_then_original_does_not_repeat_mes_query(self):
+    def test_rack_reset_keywords_skip_mes_and_rearm_same_rack_query(self):
+        from apps.core.barcode_validator import BarcodeErrorType, validate_rack_barcode
+        from apps.mes.models import LocalBinding
+
+        for keyword in ('', '   ', 'NoRead', 'noread', 'ABCD', 'abcd', '空料架'):
+            res = validate_rack_barcode(keyword)
+            self.assertFalse(res.is_valid, keyword)
+            self.assertEqual(res.error_type, BarcodeErrorType.EMPTY, keyword)
+        self.assertTrue(validate_rack_barcode('ABCD1234').is_valid)
+
         with patch.object(self.mes, 'get_rack_recipe', wraps=self.mes.get_rack_recipe) as query:
             self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
-            self.poll(rack_barcode='', rack_barcode_2='NoRead')
+            self.assertEqual(query.call_count, 2)
+            # Unchanged rack codes never repeat MES query.
             self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
             self.assertEqual(query.call_count, 2)
-            self.poll(rack_barcode_2='RACK003')
-            self.assertEqual(query.call_count, 3)
+            # Reset keywords (ABCD, NoRead, empty) never query MES, and re-arm the same barcode.
+            self.poll(rack_barcode='ABCD', rack_barcode_2='NoRead')
+            self.poll(rack_barcode='abcd', rack_barcode_2='')
+            self.assertEqual(query.call_count, 2)
+            self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
+            self.assertEqual(query.call_count, 4)
+            # Resetting slot 1 with empty string only re-arms slot 1.
+            self.poll(rack_barcode='', rack_barcode_2='RACK002')
+            self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
+            self.assertEqual(query.call_count, 5)
+            # Boxing while rack_barcode is ABCD must never call MES.
+            with patch.object(self.mes, 'upload_boxing_result') as boxing_upload:
+                self.poll(rack_barcode='ABCD', boxing_trigger=True)
+                boxing_upload.assert_not_called()
+            self.assertEqual(query.call_count, 5)
+            self.assertFalse(LocalBinding.objects.filter(rack_code__iexact='ABCD').exists())
+
+    def test_abcd_reset_reuses_same_rack_and_preserves_sealed_ok_history(self):
+        from apps.mes.models import LocalBinding
+
+        self.mes.client = SimulatedMesClient(recipe_overrides={'total_quantity': 1})
+        self.poll(rack_barcode='RACK001', product_barcode='PROD001', rack_working=True)
+        self.poll(scan_complete=True)
+        with patch.object(self.mes, 'upload_boxing_result', return_value={'success': True, 'bin_code': 'BIN-R1'}):
+            self.poll(boxing_trigger=True)
+        self.poll(boxing_trigger=False, scan_complete=False, rack_working=False)
+
+        # PLC resets rack_barcode to ABCD for 1s, then scans the exact same RACK001 again.
+        with patch.object(self.mes, 'get_rack_recipe', wraps=self.mes.get_rack_recipe) as query:
+            self.poll(rack_barcode='ABCD')
+            query.assert_not_called()
+            self.poll(rack_barcode='RACK001')
+            query.assert_called_once()
+
+        rows = list(LocalBinding.objects.filter(rack_code='RACK001').order_by('pk'))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0].seal_status, rows[0].bin_code), (LocalBinding.SealStatus.OK, 'BIN-R1'))
+        self.assertEqual((rows[1].seal_status, rows[1].bin_code), (LocalBinding.SealStatus.UNSEALED, ''))
 
     def test_repeated_edges_never_repeat_product_upload(self):
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002', product_barcode='PROD001')
@@ -807,19 +969,19 @@ class WorkflowTests(TestCase):
         self.assertEqual(PLCListenerLog.objects.filter(category='plc').count(), 9)
         self.assertEqual(save_io.call_count, 0)
 
-        # After reading valid codes, clearing to empty/NoRead logs at most once per point, never per poll.
+        # After reading valid codes, clearing to empty/NoRead/ABCD resets once and never saves during idle polls.
         self.poll(rack_barcode='RACK001', rack_barcode_2='RACK002')
         PLCListenerLog.objects.all().delete()
         self.poll(rack_barcode='', rack_barcode_2='NoRead')
         after_clear = PLCListenerLog.objects.filter(event_code='plc.input_changed').count()
         self.assertEqual(after_clear, 2)
         with patch.object(self.service, '_save_io', wraps=self.service._save_io) as save_io:
-            for invalid in ('', 'NoRead', '', 'NoRead'):
+            for invalid in ('', 'NoRead', 'ABCD', '', 'NoRead', 'abcd'):
                 self.poll(rack_barcode=invalid, rack_barcode_2=invalid)
-        self.assertEqual(PLCListenerLog.objects.filter(event_code='plc.input_changed').count(), after_clear + 7)
+        self.assertEqual(PLCListenerLog.objects.filter(event_code='plc.input_changed').count(), after_clear + 11)
         self.assertEqual(save_io.call_count, 0)
         observed = self.service.active_cycle().io_state['listener_inputs']
-        self.assertEqual((observed['rack_barcode'], observed['rack_barcode_2']), ('RACK001', 'RACK002'))
+        self.assertEqual((observed['rack_barcode'], observed['rack_barcode_2']), ('', ''))
 
     def test_outer_plc_sustained_rack_working_calls_mes_bind_on_each_scan(self):
         from apps.devices.models import PLCListenerLog
@@ -883,12 +1045,13 @@ class WorkflowTests(TestCase):
 
         self.assertFalse(Product.objects.exists())
         rows = list(LocalBinding.objects.order_by('pk'))
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 5)
         self.assertEqual(
             [(r.rack_code, r.rack_slot, r.product_codes, r.bound_product_codes, r.seal_status) for r in rows],
             [
-                ('', 1, ['PROD001', 'PROD002', 'PROD003', 'PROD006'], [], LocalBinding.SealStatus.UNSEALED),
+                ('', 1, ['PROD001', 'PROD002', 'PROD003'], [], LocalBinding.SealStatus.UNSEALED),
                 ('', 2, ['PROD004', 'PROD005'], [], LocalBinding.SealStatus.UNSEALED),
+                ('', 1, ['PROD006'], [], LocalBinding.SealStatus.UNSEALED),
                 ('', 1, ['PROD007', 'PROD008'], [], LocalBinding.SealStatus.UNSEALED),
                 ('', 2, ['PROD009'], [], LocalBinding.SealStatus.UNSEALED),
             ],

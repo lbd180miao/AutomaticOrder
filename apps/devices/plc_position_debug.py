@@ -195,7 +195,7 @@ def capture_position(recipe_id, layer_no, *, on_captured=None, captured_payload=
     try:
         result = _capture_position(recipe_id, layer_no, on_captured=on_captured, task=task,
                                    captured_payload=captured_payload, recipe_error=recipe_error, rack_slot=rack_slot)
-        if is_production:
+        if is_production and not recipe_error:
             from .trajectory_recipe import production_rack_values
             result = production_rack_values(result, rack_slot or 1)
         if not result.get('is_success'):

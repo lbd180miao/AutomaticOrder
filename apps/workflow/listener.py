@@ -41,8 +41,15 @@ def set_debug_enabled(enabled):
 def publish_inputs(sample=None, error='', warnings=None):
     from django.utils import timezone
     global _input_status
+    values = dict(_input_status.get('values', {}))
+    if sample is not None:
+        values.update({name: value for name, value in sample.items()
+                       if value is not None and name not in (warnings or {})})
+    elif not error:
+        values = {}
     _input_status = {
-        'values': dict(sample if sample is not None else (_input_status.get('values', {}) if error else {})),
+        # Display cache only. Workflow consumes raw sampler samples, never this cache.
+        'values': values,
         'error': error,
         'warnings': dict(warnings or {}),
         'checked_at': timezone.now().isoformat(),

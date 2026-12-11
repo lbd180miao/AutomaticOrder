@@ -10,13 +10,16 @@ sys.path.insert(0, str(ROOT))
 TESTS = [
     'apps.devices.tests_camera_network', 'apps.devices.tests_plc_points_settings',
     'apps.vision.tests_foam_trigger_video', 'apps.vision.tests_foam_stream',
+    'apps.vision.tests_foam_presence',
     'apps.vision.tests_foam_plc', 'apps.vision.tests_dual_defaults',
     'apps.vision.tests_visual_recipe_color', 'apps.vision.tests_rack_rivet',
-    'apps.vision.tests_rivet_rows', 'apps.vision.tests_rivet_annular',
+    'apps.vision.tests_rivet_divider', 'apps.vision.tests_rivet_rows', 'apps.vision.tests_rivet_annular',
     'apps.workflow.tests_dual_rack', 'apps.workflow.tests_async_position',
     'apps.devices.tests_four_layer_local',
     'apps.devices.tests_trajectory_recipe', 'apps.mes.tests_binding_integrity',
     'apps.devices.tests_process_snapshot',
+    'apps.devices.tests_plc_readonly',
+    'apps.devices.tests_heartbeat_status',
 ]
 
 
@@ -48,9 +51,15 @@ def main(release=None):
             ):
                 exec(archive.extract(name), importlib.import_module(name).__dict__)
         from django.test.runner import DiscoverRunner
+        from django.test import override_settings
         from django.db import connections
         try:
-            return bool(DiscoverRunner(interactive=False, verbosity=1).run_tests(TESTS))
+            with override_settings(
+                VISION_HISTORY_PACKAGE_DIR=Path(directory) / 'history_3d',
+                VISION_VIDEO_2D_DIR=Path(directory) / 'video_2d',
+                OFFLINE_DATA_PACKAGE_DIR=Path(directory) / 'offline',
+            ):
+                return bool(DiscoverRunner(interactive=False, verbosity=1).run_tests(TESTS))
         finally:
             connections.close_all()
 

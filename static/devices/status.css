@@ -77,6 +77,8 @@
 .inspection-verdict.pass{color:#08634a;background:#dcf4e7}
 .inspection-verdict.fail{color:#9c1d23;background:#ffe7e7}
 .foam-live-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+/* Keep the complete analyzed camera frame and both side boxes visible. */
+.inspection-page .foam-live-picture img[data-foam="image"]{object-fit:contain;object-position:center}
 .foam-live-picture img[hidden],.foam-live-picture span[hidden]{display:none}
 .foam-live-state{color:#386892;font-weight:600}
 .foam-live-sides{display:flex;gap:24px;flex-wrap:wrap}
@@ -153,8 +155,8 @@ body:has(.inspection-page)>.topbar{flex-shrink:0}
 .inspection-plc-values dd[data-heartbeat-state=low]:before{background:transparent;border:2px solid #1d4ed8;box-sizing:border-box}
 .inspection-plc-values dd[data-heartbeat-state=paused],.inspection-plc-values dd[data-heartbeat-state=stale]{color:#966200}
 .inspection-plc-values dd[data-heartbeat-state=paused]:before,.inspection-plc-values dd[data-heartbeat-state=stale]:before{background:#d97706}
-.inspection-plc-values dd[data-heartbeat-state=offline]{color:#b42318}
-.inspection-plc-values dd[data-heartbeat-state=offline]:before{background:#b42318}
+.inspection-plc-values dd[data-heartbeat-state=offline],.inspection-plc-values dd[data-heartbeat-state=external-offline]{color:#b42318}
+.inspection-plc-values dd[data-heartbeat-state=offline]:before,.inspection-plc-values dd[data-heartbeat-state=external-offline]:before{background:#b42318}
 .inspection-plc-values dd[data-heartbeat-state=stopped]{color:#64748b}
 .inspection-status-note{font-size:12px;color:#64748b;margin:16px 0 0}
 @media(max-width:1050px){.inspection-page .inspection-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:max-content max-content minmax(240px,1fr)}.inspection-status{grid-column:1/-1}}

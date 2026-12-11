@@ -143,193 +143,239 @@ def _configure_free_running_camera(cam, *, gige):
         raise RuntimeError(f'MVS disable trigger failed: 0x{ret & 0xffffffff:08x}')
 
 
-def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
-    """Capture one frame with Hikrobot's official Python wrapper.
+class _OfficialMvsSession:
+    """Reusable Hikrobot MVS session supporting hot standby without idle GigE traffic.
 
-    The bundled ``chg_hik`` 0.4.1 binding calls the older
-    ``MV_CC_SaveImageToFileEx`` API with a structure layout that no longer
-    matches the installed MVS 4.8 SDK.  Acquisition succeeds, but saving a
-    BayerGR8 frame fails with MV_E_SUPPORT (0x80000002).  The current official
-    wrapper uses ``MV_CC_SaveImageToFileEx2`` and handles this camera/SDK pair.
+    ``open()`` initializes the SDK, opens the device and loads ``.mfs`` while keeping
+    grabbing stopped (0 Mbps idle). ``grab(clear_buffer=...)`` starts grabbing on demand
+    and flushes stale ring-buffer frames when requested. ``stop_grabbing()`` stops GigE
+    streaming immediately while preserving the open device handle for the next trigger.
     """
-    sample_root = os.environ.get('MVCAM_COMMON_RUNENV')
-    if not sample_root:
-        sample_root = r'C:\Program Files (x86)\MVS\Development'
-    mv_import_dir = Path(sample_root) / 'Samples' / 'Python' / 'MvImport'
-    if not mv_import_dir.exists():
-        raise RuntimeError(f'MVS Python wrapper not found: {mv_import_dir}')
-    mv_import_path = str(mv_import_dir)
-    if mv_import_path not in sys.path:
-        sys.path.insert(0, mv_import_path)
 
-    mvs = importlib.import_module('MvCameraControl_class')
-    output_dir = Path(payload['output_dir'])
-    output_dir.mkdir(parents=True, exist_ok=True)
+    def __init__(self, payload, max_open_retries=3, open_retry_delay=1.0):
+        self.payload = payload
+        self.max_open_retries = max_open_retries
+        self.open_retry_delay = open_retry_delay
+        self.mvs = None
+        self.output_dir = None
+        self.image_type = None
+        self.extension = None
+        self.cam = None
+        self.grabbing = False
+        self.opened = False
+        self.handle_created = False
+        self.initialized = False
+        self._memory = None
 
-    image_format = str(payload.get('format', 'BMP')).upper()
-    image_types = {
-        'JPEG': (mvs.MV_Image_Jpeg, 'jpg'),
-        'JPG': (mvs.MV_Image_Jpeg, 'jpg'),
-        'BMP': (mvs.MV_Image_Bmp, 'bmp'),
-        'TIFF': (mvs.MV_Image_Tif, 'tif'),
-        'TIF': (mvs.MV_Image_Tif, 'tif'),
-        'PNG': (mvs.MV_Image_Png, 'png'),
-    }
-    if image_format not in image_types:
-        raise RuntimeError(f'Unsupported camera image format: {image_format}')
-    image_type, extension = image_types[image_format]
-    image_path = output_dir / f'preview_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}.{extension}'
+    def __iter__(self):
+        return self
 
-    cam = None
-    frame = None
-    grabbing = False
-    opened = False
-    handle_created = False
-    initialized = False
-    try:
-        ret = mvs.MvCamera.MV_CC_Initialize()
-        if ret != 0:
-            raise RuntimeError(f'MVS initialize failed: 0x{ret & 0xffffffff:08x}')
-        initialized = True
+    def __next__(self):
+        return self.grab()
 
-        devices = mvs.MV_CC_DEVICE_INFO_LIST()
-        # These cameras use GigE/USB; unrelated frame-grabber producers may
-        # not be installed on the deployment PC.
-        layer_types = mvs.MV_GIGE_DEVICE | mvs.MV_USB_DEVICE
-        ret = mvs.MvCamera.MV_CC_EnumDevices(layer_types, devices)
-        if ret != 0:
-            if ret & 0xffffffff == 0x8000000c:
-                raise RuntimeError(
-                    'MVS enumerate devices failed: 0x8000000c（动态加载 DLL 失败）。'
-                    '请检查目标机 MVS Runtime 安装及 HIK_CAMERA_SDK_LIB_DIR；'
-                    '当前尚未连接相机或设置曝光。'
-                )
-            raise RuntimeError(f'MVS enumerate devices failed: 0x{ret & 0xffffffff:08x}')
-        if devices.nDeviceNum == 0:
-            raise RuntimeError('No Hikrobot camera was found')
+    def release_frame(self):
+        memory, self._memory = self._memory, None
+        if memory is not None:
+            try:
+                memory.close()
+            finally:
+                try:
+                    memory.unlink()
+                except FileNotFoundError:
+                    pass
 
-        requested_ip = payload.get('camera_ip')
-        requested_serial = payload.get('camera_serial')
-        selected = None
-        for index in range(devices.nDeviceNum):
-            info = cast(devices.pDeviceInfo[index], POINTER(mvs.MV_CC_DEVICE_INFO)).contents
-            if requested_ip:
-                if info.nTLayerType not in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
-                    continue
-                value = info.SpecialInfo.stGigEInfo.nCurrentIp
-                current_ip = '.'.join(str((value >> shift) & 0xff) for shift in (24, 16, 8, 0))
-                if current_ip != requested_ip:
-                    continue
-            if requested_serial:
-                serial_bytes = b''
-                if info.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
-                    serial_bytes = bytes(info.SpecialInfo.stGigEInfo.chSerialNumber)
-                elif info.nTLayerType == mvs.MV_USB_DEVICE:
-                    serial_bytes = bytes(info.SpecialInfo.stUsb3VInfo.chSerialNumber)
-                serial = serial_bytes.split(b'\0', 1)[0].decode('ascii', errors='replace')
-                if serial != requested_serial:
-                    continue
-            selected = info
-            break
-        if selected is None:
-            identity = requested_serial or requested_ip or '(first available device)'
-            discovered = []
+    def open(self):
+        if self.opened:
+            return
+        sample_root = os.environ.get('MVCAM_COMMON_RUNENV')
+        if not sample_root:
+            sample_root = r'C:\Program Files (x86)\MVS\Development'
+        mv_import_dir = Path(sample_root) / 'Samples' / 'Python' / 'MvImport'
+        if not mv_import_dir.exists():
+            raise RuntimeError(f'MVS Python wrapper not found: {mv_import_dir}')
+        mv_import_path = str(mv_import_dir)
+        if mv_import_path not in sys.path:
+            sys.path.insert(0, mv_import_path)
+
+        mvs = importlib.import_module('MvCameraControl_class')
+        self.mvs = mvs
+        self.output_dir = Path(self.payload['output_dir'])
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+
+        image_format = str(self.payload.get('format', 'BMP')).upper()
+        image_types = {
+            'JPEG': (mvs.MV_Image_Jpeg, 'jpg'),
+            'JPG': (mvs.MV_Image_Jpeg, 'jpg'),
+            'BMP': (mvs.MV_Image_Bmp, 'bmp'),
+            'TIFF': (mvs.MV_Image_Tif, 'tif'),
+            'TIF': (mvs.MV_Image_Tif, 'tif'),
+            'PNG': (mvs.MV_Image_Png, 'png'),
+        }
+        if image_format not in image_types:
+            raise RuntimeError(f'Unsupported camera image format: {image_format}')
+        self.image_type, self.extension = image_types[image_format]
+
+        try:
+            ret = mvs.MvCamera.MV_CC_Initialize()
+            if ret != 0:
+                raise RuntimeError(f'MVS initialize failed: 0x{ret & 0xffffffff:08x}')
+            self.initialized = True
+
+            devices = mvs.MV_CC_DEVICE_INFO_LIST()
+            # These cameras use GigE/USB; unrelated frame-grabber producers may
+            # not be installed on the deployment PC.
+            layer_types = mvs.MV_GIGE_DEVICE | mvs.MV_USB_DEVICE
+            ret = mvs.MvCamera.MV_CC_EnumDevices(layer_types, devices)
+            if ret != 0:
+                if ret & 0xffffffff == 0x8000000c:
+                    raise RuntimeError(
+                        'MVS enumerate devices failed: 0x8000000c（动态加载 DLL 失败）。'
+                        '请检查目标机 MVS Runtime 安装及 HIK_CAMERA_SDK_LIB_DIR；'
+                        '当前尚未连接相机或设置曝光。'
+                    )
+                raise RuntimeError(f'MVS enumerate devices failed: 0x{ret & 0xffffffff:08x}')
+            if devices.nDeviceNum == 0:
+                raise RuntimeError('No Hikrobot camera was found')
+
+            requested_ip = self.payload.get('camera_ip')
+            requested_serial = self.payload.get('camera_serial')
+            selected = None
             for index in range(devices.nDeviceNum):
                 info = cast(devices.pDeviceInfo[index], POINTER(mvs.MV_CC_DEVICE_INFO)).contents
-                if info.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
-                    details = info.SpecialInfo.stGigEInfo
-                    value = details.nCurrentIp
-                    address = '.'.join(str((value >> shift) & 0xff) for shift in (24, 16, 8, 0))
-                elif info.nTLayerType == mvs.MV_USB_DEVICE:
-                    details = info.SpecialInfo.stUsb3VInfo
-                    address = 'USB'
-                else:
-                    continue
-                serial = bytes(details.chSerialNumber).split(b'\0', 1)[0].decode('ascii', errors='replace')
-                model = bytes(details.chModelName).split(b'\0', 1)[0].decode('ascii', errors='replace')
-                discovered.append(f'{serial} ({model}, {address})')
-            raise RuntimeError(
-                f'未找到配置的海康2D相机 {identity}。'
-                f'当前发现：{"；".join(discovered) or "无可识别设备"}。'
-                '请检查目标相机供电、网线和序列号配置；不会自动切换到其他相机。'
-            )
-
-        cam = mvs.MvCamera()
-        ret = cam.MV_CC_CreateHandle(selected)
-        if ret != 0:
-            raise RuntimeError(f'MVS create handle failed: 0x{ret & 0xffffffff:08x}')
-        handle_created = True
-
-        # ── 打开相机（带重试，应对短暂占用 0x80000203）─────────────────────
-        last_open_ret = None
-        for open_attempt in range(max_open_retries):
-            ret = cam.MV_CC_OpenDevice(mvs.MV_ACCESS_Exclusive, 0)
-            if ret == 0:
-                opened = True
+                if requested_ip:
+                    if info.nTLayerType not in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
+                        continue
+                    value = info.SpecialInfo.stGigEInfo.nCurrentIp
+                    current_ip = '.'.join(str((value >> shift) & 0xff) for shift in (24, 16, 8, 0))
+                    if current_ip != requested_ip:
+                        continue
+                if requested_serial:
+                    serial_bytes = b''
+                    if info.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
+                        serial_bytes = bytes(info.SpecialInfo.stGigEInfo.chSerialNumber)
+                    elif info.nTLayerType == mvs.MV_USB_DEVICE:
+                        serial_bytes = bytes(info.SpecialInfo.stUsb3VInfo.chSerialNumber)
+                    serial = serial_bytes.split(b'\0', 1)[0].decode('ascii', errors='replace')
+                    if serial != requested_serial:
+                        continue
+                selected = info
                 break
-            last_open_ret = ret
-            if _is_camera_busy_ret(ret) and open_attempt < max_open_retries - 1:
-                wait = open_retry_delay * (2 ** open_attempt)  # 指数退避：1s, 2s ...
-                sys.stderr.write(
-                    f'Warning: MVS open camera busy '
-                    f'0x{ret & 0xffffffff:08x} '
-                    f'(attempt {open_attempt + 1}/{max_open_retries}), '
-                    f'retrying in {wait:.1f}s...\n'
-                )
-                time.sleep(wait)
-            else:
-                break  # 非占用类错误，不重试
-        if not opened:
-            raise RuntimeError(f'MVS open camera failed: 0x{last_open_ret & 0xffffffff:08x}')
-        # ─────────────────────────────────────────────────────────────────────
-
-        feature_file_value = payload.get('feature_file')
-        if feature_file_value:
-            feature_file = Path(feature_file_value).resolve()
-            if feature_file.suffix.lower() != '.mfs' or not feature_file.is_file():
-                raise RuntimeError(f'Invalid MVS feature file: {feature_file}')
-            ret = cam.MV_CC_FeatureLoad(str(feature_file))
-            if ret != 0:
+            if selected is None:
+                identity = requested_serial or requested_ip or '(first available device)'
+                discovered = []
+                for index in range(devices.nDeviceNum):
+                    info = cast(devices.pDeviceInfo[index], POINTER(mvs.MV_CC_DEVICE_INFO)).contents
+                    if info.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE):
+                        details = info.SpecialInfo.stGigEInfo
+                        value = details.nCurrentIp
+                        address = '.'.join(str((value >> shift) & 0xff) for shift in (24, 16, 8, 0))
+                    elif info.nTLayerType == mvs.MV_USB_DEVICE:
+                        details = info.SpecialInfo.stUsb3VInfo
+                        address = 'USB'
+                    else:
+                        continue
+                    serial = bytes(details.chSerialNumber).split(b'\0', 1)[0].decode('ascii', errors='replace')
+                    model = bytes(details.chModelName).split(b'\0', 1)[0].decode('ascii', errors='replace')
+                    discovered.append(f'{serial} ({model}, {address})')
                 raise RuntimeError(
-                    f'MVS feature load failed for {feature_file}: 0x{ret & 0xffffffff:08x}'
+                    f'未找到配置的海康2D相机 {identity}。'
+                    f'当前发现：{"；".join(discovered) or "无可识别设备"}。'
+                    '请检查目标相机供电、网线和序列号配置；不会自动切换到其他相机。'
                 )
-        else:
-            # Only apply defaults when no tuned feature file was supplied.
-            # An .mfs file owns these values and must not be overwritten.
-            _configure_free_running_camera(
-                cam, gige=selected.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE),
-            )
-        if payload.get('continuous'):
-            # Keep exposure/network tuning, but override all trigger selectors
-            # and single-frame acquisition retained in a feature file.
-            _configure_free_running_camera(cam, gige=False)
-        while True:
-            # Continuous clients keep acquisition running between requests.
-            image_path = output_dir / f'preview_{uuid.uuid4().hex}.{extension}'
-            starting = not grabbing
-            if starting:
-                ret = cam.MV_CC_StartGrabbing()
-                if ret != 0:
-                    raise RuntimeError(f'MVS start grabbing failed: 0x{ret & 0xffffffff:08x}')
-                grabbing = True
-            # MVS permits clearing buffers only after StartGrabbing.
-            if starting or not payload.get('continuous'):
-                ret = cam.MV_CC_ClearImageBuffer()
-                if ret != 0:
-                    raise RuntimeError(f'MVS clear image buffer failed: 0x{ret & 0xffffffff:08x}')
 
-            frame = mvs.MV_FRAME_OUT()
-            memset(byref(frame), 0, sizeof(frame))
-            ret = cam.MV_CC_GetImageBuffer(frame, 10000)
-            if ret != 0 or not frame.pBufAddr:
-                if ret & 0xffffffff == 0x80000007:
-                    raise RuntimeError(
-                        '海康2D相机已打开并启动采集，但10秒内未收到图像（0x80000007）。'
-                        '请确认MVS能持续取图而非仅打开设备；检查相机曝光/触发设置、'
-                        '网卡数据包及当前采集程序的防火墙放行规则。'
+            cam = mvs.MvCamera()
+            ret = cam.MV_CC_CreateHandle(selected)
+            if ret != 0:
+                raise RuntimeError(f'MVS create handle failed: 0x{ret & 0xffffffff:08x}')
+            self.cam = cam
+            self.handle_created = True
+
+            # ── 打开相机（带重试，应对短暂占用 0x80000203）─────────────────────
+            last_open_ret = None
+            for open_attempt in range(self.max_open_retries):
+                ret = cam.MV_CC_OpenDevice(mvs.MV_ACCESS_Exclusive, 0)
+                if ret == 0:
+                    self.opened = True
+                    break
+                last_open_ret = ret
+                if _is_camera_busy_ret(ret) and open_attempt < self.max_open_retries - 1:
+                    wait = self.open_retry_delay * (2 ** open_attempt)  # 指数退避：1s, 2s ...
+                    sys.stderr.write(
+                        f'Warning: MVS open camera busy '
+                        f'0x{ret & 0xffffffff:08x} '
+                        f'(attempt {open_attempt + 1}/{self.max_open_retries}), '
+                        f'retrying in {wait:.1f}s...\n'
                     )
-                raise RuntimeError(f'MVS get image buffer failed: 0x{ret & 0xffffffff:08x}')
+                    time.sleep(wait)
+                else:
+                    break  # 非占用类错误，不重试
+            if not self.opened:
+                raise RuntimeError(f'MVS open camera failed: 0x{last_open_ret & 0xffffffff:08x}')
+            # ─────────────────────────────────────────────────────────────────────
 
+            feature_file_value = self.payload.get('feature_file')
+            if feature_file_value:
+                feature_file = Path(feature_file_value).resolve()
+                if feature_file.suffix.lower() != '.mfs' or not feature_file.is_file():
+                    raise RuntimeError(f'Invalid MVS feature file: {feature_file}')
+                ret = cam.MV_CC_FeatureLoad(str(feature_file))
+                if ret != 0:
+                    raise RuntimeError(
+                        f'MVS feature load failed for {feature_file}: 0x{ret & 0xffffffff:08x}'
+                    )
+            else:
+                # Only apply defaults when no tuned feature file was supplied.
+                # An .mfs file owns these values and must not be overwritten.
+                _configure_free_running_camera(
+                    cam, gige=selected.nTLayerType in (mvs.MV_GIGE_DEVICE, mvs.MV_GENTL_GIGE_DEVICE),
+                )
+            if self.payload.get('continuous'):
+                # Keep exposure/network tuning, but override all trigger selectors
+                # and single-frame acquisition retained in a feature file.
+                _configure_free_running_camera(cam, gige=False)
+        except Exception:
+            self.close()
+            raise
+
+    def stop_grabbing(self):
+        self.release_frame()
+        if self.cam is not None and self.grabbing:
+            ret = self.cam.MV_CC_StopGrabbing()
+            self.grabbing = False
+            if ret != 0:
+                raise RuntimeError(f'MVS stop grabbing failed: 0x{ret & 0xffffffff:08x}')
+
+    def grab(self, *, clear_buffer=False):
+        self.open()
+        self.release_frame()
+        mvs = self.mvs
+        cam = self.cam
+        image_path = self.output_dir / f'preview_{uuid.uuid4().hex}.{self.extension}'
+        starting = not self.grabbing
+        if starting:
+            ret = cam.MV_CC_StartGrabbing()
+            if ret != 0:
+                raise RuntimeError(f'MVS start grabbing failed: 0x{ret & 0xffffffff:08x}')
+            self.grabbing = True
+        # MVS permits clearing buffers only after StartGrabbing.
+        if starting or clear_buffer or not self.payload.get('continuous'):
+            ret = cam.MV_CC_ClearImageBuffer()
+            if ret != 0:
+                raise RuntimeError(f'MVS clear image buffer failed: 0x{ret & 0xffffffff:08x}')
+
+        frame = mvs.MV_FRAME_OUT()
+        memset(byref(frame), 0, sizeof(frame))
+        ret = cam.MV_CC_GetImageBuffer(frame, 10000)
+        if ret != 0 or not frame.pBufAddr:
+            if ret & 0xffffffff == 0x80000007:
+                raise RuntimeError(
+                    '海康2D相机已打开并启动采集，但10秒内未收到图像（0x80000007）。'
+                    '请确认MVS能持续取图而非仅打开设备；检查相机曝光/触发设置、'
+                    '网卡数据包及当前采集程序的防火墙放行规则。'
+                )
+            raise RuntimeError(f'MVS get image buffer failed: 0x{ret & 0xffffffff:08x}')
+
+        try:
             image = mvs.MV_CC_IMAGE()
             memset(byref(image), 0, sizeof(image))
             image.nWidth = frame.stFrameInfo.nExtendWidth or frame.stFrameInfo.nWidth
@@ -339,38 +385,40 @@ def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
             image.nImageBufSize = frame.stFrameInfo.nFrameLenEx or frame.stFrameInfo.nFrameLen
             image.nImageLen = image.nImageBufSize
 
-            if payload.get('raw_frame'):
+            if self.payload.get('raw_frame'):
                 from multiprocessing.shared_memory import SharedMemory
                 from ctypes import string_at
                 memory = SharedMemory(create=True, size=int(image.nImageLen))
                 try:
                     memory.buf[:] = string_at(frame.pBufAddr, int(image.nImageLen))
-                    descriptor = {'shared_memory': memory.name, 'size': int(image.nImageLen),
-                                  'width': int(image.nWidth), 'height': int(image.nHeight),
-                                  'pixel_type': int(image.enPixelType),
-                                  'frame_number': int(frame.stFrameInfo.nFrameNum)}
-                    cam.MV_CC_FreeImageBuffer(frame)
-                    frame = None
-                    if not payload.get('continuous'):
-                        ret = cam.MV_CC_StopGrabbing()
-                        if ret != 0:
-                            raise RuntimeError('MVS stop grabbing failed')
-                        grabbing = False
-                    # Keep mapping alive until parent acknowledges its independent copy.
-                    yield descriptor
-                finally:
+                    descriptor = {
+                        'shared_memory': memory.name, 'size': int(image.nImageLen),
+                        'width': int(image.nWidth), 'height': int(image.nHeight),
+                        'pixel_type': int(image.enPixelType),
+                        'frame_number': int(frame.stFrameInfo.nFrameNum),
+                    }
+                except Exception:
                     memory.close()
                     try:
                         memory.unlink()
                     except FileNotFoundError:
                         pass
-                continue
+                    raise
+                self._memory = memory
+                cam.MV_CC_FreeImageBuffer(frame)
+                frame = None
+                if not self.payload.get('continuous'):
+                    ret = cam.MV_CC_StopGrabbing()
+                    if ret != 0:
+                        raise RuntimeError('MVS stop grabbing failed')
+                    self.grabbing = False
+                return descriptor
 
             save = mvs.MV_CC_SAVE_IMAGE_PARAM()
             memset(byref(save), 0, sizeof(save))
-            save.enImageType = image_type
+            save.enImageType = self.image_type
             save.iMethodValue = 1
-            save.nQuality = 95 if extension == 'jpg' else 0
+            save.nQuality = 95 if self.extension == 'jpg' else 0
             save.nEndian = 0
             ret = cam.MV_CC_SaveImageToFileEx2(image, save, str(image_path))
             if ret != 0:
@@ -382,34 +430,54 @@ def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
             ret = cam.MV_CC_StopGrabbing()
             if ret != 0:
                 raise RuntimeError(f'MVS stop grabbing failed: 0x{ret & 0xffffffff:08x}')
-            grabbing = False
-            yield str(image_path)
-    finally:
-        if cam is not None and frame is not None and getattr(frame, 'pBufAddr', None):
+            self.grabbing = False
+            return str(image_path)
+        finally:
+            if frame is not None and getattr(frame, 'pBufAddr', None):
+                try:
+                    cam.MV_CC_FreeImageBuffer(frame)
+                except Exception:
+                    pass
+
+    def close(self):
+        self.release_frame()
+        if self.cam is not None and self.grabbing:
             try:
-                cam.MV_CC_FreeImageBuffer(frame)
+                self.cam.MV_CC_StopGrabbing()
             except Exception:
                 pass
-        if cam is not None and grabbing:
+            self.grabbing = False
+        if self.cam is not None and self.opened:
             try:
-                cam.MV_CC_StopGrabbing()
+                self.cam.MV_CC_CloseDevice()
             except Exception:
                 pass
-        if cam is not None and opened:
+            self.opened = False
+        if self.cam is not None and self.handle_created:
             try:
-                cam.MV_CC_CloseDevice()
+                self.cam.MV_CC_DestroyHandle()
             except Exception:
                 pass
-        if cam is not None and handle_created:
+            self.handle_created = False
+        self.cam = None
+        if self.initialized and self.mvs is not None:
             try:
-                cam.MV_CC_DestroyHandle()
+                self.mvs.MvCamera.MV_CC_Finalize()
             except Exception:
                 pass
-        if initialized:
-            try:
-                mvs.MvCamera.MV_CC_Finalize()
-            except Exception:
-                pass
+            self.initialized = False
+
+
+def _official_mvs_session(payload, max_open_retries=3, open_retry_delay=1.0):
+    """Capture frames with Hikrobot's official Python wrapper.
+
+    The bundled ``chg_hik`` 0.4.1 binding calls the older
+    ``MV_CC_SaveImageToFileEx`` API with a structure layout that no longer
+    matches the installed MVS 4.8 SDK.  Acquisition succeeds, but saving a
+    BayerGR8 frame fails with MV_E_SUPPORT (0x80000002).  The current official
+    wrapper uses ``MV_CC_SaveImageToFileEx2`` and handles this camera/SDK pair.
+    """
+    return _OfficialMvsSession(payload, max_open_retries, open_retry_delay)
 
 
 def capture(payload):
@@ -539,12 +607,30 @@ def serve(payload):
         for line in sys.stdin:
             request = json.loads(line)
             if request.get('release_frame'):
+                if session is not None and hasattr(session, 'release_frame'):
+                    session.release_frame()
                 continue
             result_path = Path(request['result_path'])
+            action = request.get('action')
             try:
+                if action == 'warmup':
+                    if session is None:
+                        session = _official_mvs_session(payload)
+                    if hasattr(session, 'open'):
+                        session.open()
+                    write_result(result_path, {'success': True, 'warmed': True})
+                    continue
+                if action == 'stop_grabbing':
+                    if session is not None and hasattr(session, 'stop_grabbing'):
+                        session.stop_grabbing()
+                    write_result(result_path, {'success': True, 'stopped': True})
+                    continue
                 if session is None:
                     session = _official_mvs_session(payload)
-                image_path = next(session)
+                if hasattr(session, 'grab'):
+                    image_path = session.grab(clear_buffer=bool(request.get('clear_buffer')))
+                else:
+                    image_path = next(session)
                 write_result(result_path, {'success': True, 'image_path': image_path})
             except Exception as exc:
                 if session is not None:

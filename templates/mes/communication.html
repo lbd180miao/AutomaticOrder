@@ -27,6 +27,9 @@
  <h3>外部电脑通信配置</h3>
  <label>外部电脑地址<input name="gateway_url" type="url" required placeholder="http://192.168.3.10:8001"></label>
  <label>配对认证<input name="token" type="password" autocomplete="new-password" placeholder="留空保留当前认证"></label>
+ <label id="comm-mes-timeout-label"{% if not mes_only_ui %} hidden{% endif %}>MES 响应超时<select name="mes_timeout" id="comm-mes-timeout">
+  <option value="8">8s</option><option value="9">9s</option><option value="10">10s</option><option value="11">11s</option><option value="12">12s</option><option value="13">13s</option><option value="14">14s</option><option value="15">15s</option><option value="16">16s</option><option value="17">17s</option><option value="18">18s</option><option value="19">19s</option><option value="20" selected>20s</option><option value="21">21s</option><option value="22">22s</option><option value="23">23s</option><option value="24">24s</option><option value="25">25s</option><option value="26">26s</option><option value="27">27s</option><option value="28">28s</option><option value="29">29s</option><option value="30">30s</option><option value="31">31s</option><option value="32">32s</option><option value="33">33s</option><option value="34">34s</option><option value="35">35s</option>
+ </select></label>
  <p class="comm-caption">认证须与外部电脑一致。AGV WLAN：192.168.3.6；外部电脑 WLAN：192.168.3.10。</p>
  <p id="comm-config-feedback" role="status"></p>
  <div class="mes-dialog-actions"><button type="button" class="btn btn-secondary" id="comm-config-close">取消</button><button type="submit" class="btn btn-primary">保存配置</button></div>

@@ -34,6 +34,8 @@ from .services import MesService, describe_mes_runtime
 # ─── 页面视图 ─────────────────────────────────────────────────────
 
 def record_list(request):
+    if settings.MES_ONLY_UI and request.GET.get('mes_parameters') != '1':
+        return render(request, 'mes/record_list.html', {'mes_runtime': describe_mes_runtime()})
     from .models import LocalBinding
     keyword = request.GET.get('keyword', '').strip()
     seal_status = request.GET.get('seal_status', '').strip().upper()

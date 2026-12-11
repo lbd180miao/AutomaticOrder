@@ -49,14 +49,47 @@ class ExistingVisionGateway:
         self.simulated = False
 
     @staticmethod
-    def _resolve_position_recipe(rack_slot=None):
+    def _rack_mes_error_reason(rack_slot=None, *, cycle=None, cycle_id=None):
+        from apps.vision.models import PlcVisionDefaults
+        from apps.vision.plc_defaults import validate_slot
+        slot = rack_slot
+        if slot is None:
+            defaults = PlcVisionDefaults.objects.filter(pk=1).first()
+            slot = defaults.active_rack_slot if defaults else 1
+        try:
+            slot = validate_slot(slot)
+        except ValueError:
+            return None
+        target_cycle = cycle
+        if target_cycle is None and cycle_id is not None:
+            target_cycle = StationCycle.objects.filter(pk=cycle_id).first()
+        if target_cycle is None:
+            target_cycle = StationCycle.objects.order_by('-created_at').first()
+        io_state = getattr(target_cycle, 'io_state', None)
+        if not isinstance(io_state, dict):
+            return None
+        info = (io_state.get('rack_mes_errors') or {}).get(str(slot))
+        if not isinstance(info, dict):
+            return None
+        rack_code = str(info.get('rack_code') or '').strip()
+        prefix = f'料框{slot}（{rack_code}）' if rack_code else f'料框{slot}'
+        if info.get('pending'):
+            return f'{prefix}MES 查询尚未返回，暂不进行 3D 定位计算'
+        err = str(info.get('error') or 'MES 未查到有效料框信息').strip()
+        return f'{prefix}MES 查询失败（{err}），不进行 3D 定位计算'
+
+    @staticmethod
+    def _resolve_position_recipe(rack_slot=None, *, cycle=None, cycle_id=None):
         """Resolve and validate the automatic 3D recipe without blocking camera capture."""
         from apps.vision.plc_defaults import get_default_recipe
         from apps.vision.recipe_readiness import validate_automatic_recipe
         try:
             recipe = get_default_recipe('rack', rack_slot=rack_slot)
         except Exception as exc:
-            return None, str(exc)
+            mes_reason = ExistingVisionGateway._rack_mes_error_reason(
+                rack_slot, cycle=cycle, cycle_id=cycle_id,
+            )
+            return None, mes_reason or str(exc)
         try:
             validate_automatic_recipe(recipe, rack_slot=rack_slot)
         except Exception as exc:
@@ -94,7 +127,7 @@ class ExistingVisionGateway:
         from apps.devices.plc_position_debug import capture_position
 
         rack_slot = (getattr(cycle, 'io_state', {}).get('pending') or {}).get('data', {}).get('rack_slot')
-        recipe, recipe_error = self._resolve_position_recipe(rack_slot)
+        recipe, recipe_error = self._resolve_position_recipe(rack_slot, cycle=cycle)
         try:
             if recipe is not None and not recipe_error:
                 result = capture_position(recipe.id, recipe.layer_no, on_captured=on_captured, is_production=True, rack_slot=rack_slot)
@@ -105,6 +138,7 @@ class ExistingVisionGateway:
                     on_captured=on_captured,
                     is_production=True,
                     recipe_error=recipe_error,
+                    rack_slot=rack_slot,
                 )
         except StationStepError:
             raise
@@ -152,7 +186,10 @@ class ExistingVisionGateway:
         correlation = dict(correlation or {})
         import uuid
         task = new_task(correlation.get('job_id') or uuid.uuid4().hex)
-        recipe, recipe_error = self._resolve_position_recipe(correlation.get('rack_slot'))
+        recipe, recipe_error = self._resolve_position_recipe(
+            correlation.get('rack_slot'),
+            cycle_id=correlation.get('cycle_id'),
+        )
         try:
             # One capture plus one calculation may be in flight. Keep the slot
             # until the actual worker exits, including after logical timeout.
@@ -472,7 +509,7 @@ class StationWorkflowService:
         io_state = {}
         if previous is not None:
             io_state = {key: previous.io_state[key] for key in
-                        ('listener_inputs', 'listener_queue') if key in previous.io_state}
+                        ('listener_inputs', 'listener_queue', 'rack_mes_errors') if key in previous.io_state}
         return StationCycle.objects.create(
             phase=StationPhase.WAIT_RACK, started_at=timezone.now(), io_state=io_state,
         )
@@ -628,7 +665,7 @@ class StationWorkflowService:
     def _dispatch(self, cycle, snapshot):
         """Persist input snapshots before executing the routed actions."""
         import json
-        from .plc_inputs import collect_events, valid_barcode
+        from .plc_inputs import collect_events
         state = cycle.io_state
         before_state = json.dumps(state, sort_keys=True, default=str)
         observed = state.setdefault('listener_inputs', {})
@@ -647,7 +684,7 @@ class StationWorkflowService:
         raw_inputs = getattr(self, '_raw_inputs', None)
         if raw_inputs is None:
             # Track raw PLC input changes independently from business-effective
-            # `observed` (which deliberately retains valid barcodes across empty/NoRead).
+            # `observed` (which resets rack codes on empty/NoRead/ABCD and retains product codes until scan_complete).
             raw_inputs = {}
             self._raw_inputs = raw_inputs
         active_points = get_points_by_name()
@@ -1057,16 +1094,35 @@ class StationWorkflowService:
     def _rack_trigger(self, cycle, snapshot):
         from apps.core.barcode_validator import validate_rack_barcode
         from apps.core.constants import MesAction
-        from apps.production.models import Product
+        from apps.vision.plc_defaults import clear_recipe_for_rack_slot, select_recipe_for_rack_type
         pending = self._accept(cycle, snapshot, 'rack_trigger', ('rack_barcode',))
         if pending is None:
             return False
+        slot = pending['data'].get('rack_slot', 1)
+        slot_key = str(slot)
+        type_point = 'rack_type_code_2' if slot == 2 else 'rack_type_code'
         val = validate_rack_barcode(pending['data']['rack_barcode'])
         if not val.is_valid:
+            clear_recipe_for_rack_slot(slot)
+            cycle.io_state.setdefault('rack_mes_errors', {})[slot_key] = {
+                'rack_code': str(pending['data'].get('rack_barcode') or '').strip(),
+                'error': val.error_message,
+                'pending': False,
+                'at': timezone.now().isoformat(),
+            }
+            self._save_io(cycle)
             raise StationStepError(val.error_message, AlarmSource.SCANNER)
         rack = self.production.get_or_create_rack(val.cleaned_code)
         pending['rack_id'] = rack.pk
         if not pending.get('round_started'):
+            # Never leave the previous rack's 3D recipe active while a new rack is being resolved.
+            clear_recipe_for_rack_slot(slot)
+            cycle.io_state.setdefault('rack_mes_errors', {})[slot_key] = {
+                'rack_code': rack.rack_code,
+                'error': 'MES 查询尚未返回',
+                'pending': True,
+                'at': timezone.now().isoformat(),
+            }
             cycle.rack = rack
             cycle.bin_code = ''
             cycle.workflow = None
@@ -1081,23 +1137,34 @@ class StationWorkflowService:
             cycle.save(update_fields=['rack', 'io_state', 'bin_code', 'workflow',
                                       'mes_upload_success', 'started_at', 'bound_product_codes',
                                       'loaded_quantity', 'planned_quantity', 'updated_at'])
+
+        def _fail_mes_rack(error_message):
+            clear_recipe_for_rack_slot(slot)
+            cycle.io_state.setdefault('rack_mes_errors', {})[slot_key] = {
+                'rack_code': rack.rack_code,
+                'error': error_message,
+                'pending': False,
+                'at': timezone.now().isoformat(),
+            }
+            self._save_io(cycle)
+            # Replace the previous rack's type when MES cannot resolve this rack.
+            self._write(type_point, 99, POINTS_BY_NAME[type_point].offset)
+            raise StationStepError(error_message, AlarmSource.MES)
+
         response = self._mes_response(cycle, pending, MesAction.GET_RACK_RECIPE,
             lambda: self.mes.get_rack_recipe(rack.rack_code, rack=rack))
         if not response.get('success'):
-            # Replace the previous rack's type when MES cannot resolve this rack.
-            type_point = 'rack_type_code_2' if pending['data'].get('rack_slot') == 2 else 'rack_type_code'
-            self._write(type_point, 99, POINTS_BY_NAME[type_point].offset)
-            raise StationStepError(response.get('error') or 'MES 查询失败', AlarmSource.MES)
+            _fail_mes_rack(response.get('error') or 'MES 查询失败')
         from apps.mes.services import map_pkg_type
         response = map_pkg_type(response)
         if not response.get('success'):
-            raise StationStepError(response.get('error') or '料框类型映射无效', AlarmSource.MES)
+            _fail_mes_rack(response.get('error') or '料框类型映射无效')
         recipe = self.production.sync_recipe_from_mes(rack, response)
         from apps.mes.services import resolve_plc_rack_type
         try:
             number = resolve_plc_rack_type(response)
         except ValueError as exc:
-            raise StationStepError(str(exc), AlarmSource.MES) from exc
+            _fail_mes_rack(str(exc))
         from apps.mes.binding_service import sync_rack_queried
         sync_rack_queried(rack.rack_code, pending['data'].get('rack_round', pending['accepted_at']),
                           response, recipe=recipe)
@@ -1105,18 +1172,21 @@ class StationWorkflowService:
         if cycle.io_state.get('active_rack_round') == pending['data'].get('rack_round', pending['accepted_at']):
             cycle.planned_quantity = recipe.total_quantity if recipe else 0
             cycle.save(update_fields=['planned_quantity', 'updated_at'])
-        from apps.vision.plc_defaults import select_recipe_for_rack_type
         try:
             select_recipe_for_rack_type(
                 response.get('rack_type') or (response.get('recipe') or {}).get('rack_type'),
-                pending['data'].get('rack_slot', 1))
+                slot)
         except ValueError as exc:
+            cycle.io_state.get('rack_mes_errors', {}).pop(slot_key, None)
+            self._save_io(cycle)
             raise StationStepError(str(exc), AlarmSource.VISION) from exc
-        type_point = 'rack_type_code_2' if pending['data'].get('rack_slot') == 2 else 'rack_type_code'
+        cycle.io_state.get('rack_mes_errors', {}).pop(slot_key, None)
+        cycle.io_state.get('channel_errors', {}).pop(f'rack_trigger:{slot}', None)
+        self._save_io(cycle)
         self._write(type_point, number, POINTS_BY_NAME[type_point].offset)
         self._write('rack_result', True, 48)
         self._write('rack_done', True, 48)
-        record('mes', f'料框 {pending["data"].get("rack_slot", 1)}（{rack.rack_code}）料框处理成功，MES 查询完成，料架种类={number}')
+        record('mes', f'料框 {slot}（{rack.rack_code}）料框处理成功，MES 查询完成，料架种类={number}')
         self._set_phase(cycle, StationPhase.WAIT_RACK_RESET)
         return True
 

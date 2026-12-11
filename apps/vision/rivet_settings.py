@@ -31,7 +31,7 @@ class RivetSettingsForm(forms.Form):
     halcon_pyramid_start = forms.IntegerField(label='金字塔起始层', min_value=1, max_value=4)
     halcon_pyramid_end = forms.IntegerField(label='金字塔终止层', min_value=1, max_value=4, help_text='默认从第 4 层搜索至第 1 层；终止层不能大于起始层。')
     row_line_tolerance_px = forms.FloatField(label='铆钉排直线容差（基准像素）', min_value=0.1, max_value=100,
-        help_text='默认 10 px（1440×1080 基准，随原图尺寸缩放）。三点排中间圆心到两端连线的垂直距离不得超过此值；允许整排倾斜。只有一、两个点时无法验证共线性。')
+        help_text='默认 10 px（1440×1080 基准，随原图尺寸缩放）。三点/四点排中间圆心到两端连线的垂直距离不得超过此值；允许整排倾斜。只有一、两个点时无法验证共线性。')
     def clean(self):
         data = super().clean()
         for axis in ('row', 'column'):

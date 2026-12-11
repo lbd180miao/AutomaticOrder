@@ -3,7 +3,7 @@
   const isNg = state => state !== 'NORMAL';
   const root=document.getElementById('device-foam-live');if(!root)return;
   const field=name=>root.querySelector(`[data-foam="${name}"]`);
-  const labels={NORMAL:'正常展开',FALLEN:'泡棉 NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'};
+  const labels={NORMAL:'有泡棉 OK',FALLEN:'泡棉 NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'};
   let lastFrame='',lastResponse=0;
   function unavailable(message,keepPreview=false){
     field('verdict').hidden=true;field('sides').hidden=true;field('no-data').hidden=false;
@@ -44,8 +44,17 @@
     field('verdict').textContent=isNg(result.state)?'NG':'OK';
     field('verdict').className='inspection-verdict '+(isNg(result.state)?'fail':'pass');
     for(const side of ['left','right']){const item=result.sides?.[side];field(side).textContent=isNg(item?.state)&&item.defect_type==='MISSING'?'缺棉 NG':labels[item?.state]||'未识别 NG';}
-    field('detail').textContent=isNg(result.state)?'当前检出泡棉异常 NG，已记录日志，本次录像判为 NG。':result.state==='NORMAL'?'左右泡棉均通过多帧确认，正常展开。':'未确认左右两边均有泡棉，判为 NG。';
-    field('metrics').textContent=`帧 ${result.frame_id} · 算法 ${result.elapsed_ms.toFixed(1)} ms · 结果距今 ${Math.round(data.age_seconds*1000)} ms`;
+    const isEarlySingle=['earliest_stable_frame','first_frame_only'].includes(result.window?.policy);
+    const frameNo=(result.window?.selected_frame_id ?? result.frame_id ?? 0)+1;
+    const skippedCount=Array.isArray(result.window?.skipped_frames)?result.window.skipped_frames.length:0;
+    const normalDetail=isEarlySingle
+      ? (skippedCount>0
+        ? `已跳过 ${skippedCount} 帧异常首帧，采用第 ${frameNo} 帧判定，左右均检测到泡棉。`
+        : `最早稳态帧判定（第 ${frameNo} 帧），左右均检测到泡棉。`)
+      : '左右均检测到泡棉，已通过多帧确认。';
+    field('detail').textContent=isNg(result.state)?'当前检出泡棉异常 NG，已记录日志，本次检测判为 NG。':result.state==='NORMAL'?normalDetail:'未确认左右两边均有泡棉，判为 NG。';
+    const f0Text=result.timing?.trigger_to_frame0_ms!=null?` · 首帧 ${result.timing.trigger_to_frame0_ms} ms`:'';
+    field('metrics').textContent=`帧 ${result.frame_id}${f0Text} · 算法 ${result.elapsed_ms.toFixed(1)} ms · 结果距今 ${Math.round(data.age_seconds*1000)} ms`;
   }
   field('image').addEventListener('error',()=>unavailable('相机画面解码失败'));
   async function poll(){

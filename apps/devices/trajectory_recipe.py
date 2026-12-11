@@ -10,6 +10,12 @@ from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 from .models import RobotTrajectory
 
+def calculation_algorithm(data):
+    value = data.get('calculation_algorithm', 'formula')
+    if value not in ('formula', 'adjacent'):
+        raise ValueError('请选择算法1公式计算或算法2叠加计算。')
+    return value
+
 def calculate_heights(x, y, *, adjusted_top=False):
     """数组均按从底部到顶部排列。n 层需要 n+1 个高度，返回 n 个偏差。"""
     if len(x) != len(y) or len(x) < 3:
@@ -49,7 +55,8 @@ def normalize(data):
     rows = [[str(v).strip() for v in row] for row in rows]
     for row in (rows[0], rows[-1]):
         row[2] = ''
-    result = {'rows_bottom_up': rows, 'photo_shifts': normalized_shifts}
+    result = {'rows_bottom_up': rows, 'photo_shifts': normalized_shifts,
+              'calculation_algorithm': calculation_algorithm(data)}
     if 'plc_db' in data or 'rack_slot' in data:
         db, slot = plc_target(data)
         result.update(plc_db=db, rack_slot=slot)
@@ -57,6 +64,7 @@ def normalize(data):
 
 
 def compute(data, force_photo=False):
+    algorithm = calculation_algorithm(data)
     def number(value, label):
         try:
             if not value.strip():
@@ -92,14 +100,17 @@ def compute(data, force_photo=False):
     result['base_robot_deviation'] = list(result['robot_deviation'])
     result['recipe_correction'] = [0.0] * layers
     # P1 is the highest measured intermediate rod (bottom-up index layers - 1).
-    result['robot_deviation'][-1] = y[-2] - x[-2]
-    result['top_rule'] = 'p1_standard_minus_ruler'
+    if algorithm == 'formula':
+        result['robot_deviation'][-1] = y[-2] - x[-2]
+    result['calculation_algorithm'] = algorithm
+    result['top_rule'] = 'p1_standard_minus_ruler' if algorithm == 'formula' else 'adjacent_rod_difference'
     result['top_source_rod'] = layers - 1
     if not math.isfinite(result['robot_deviation'][-1]):
         raise ValueError('顶部偏差超出范围。')
     result['standard_pitch'] = pitch
     result['reference_top'] = reference_top
-    result['correction_formula'] = '铆钉1所在杆标准位置 - 该杆直尺高度'
+    result['correction_formula'] = ('铆钉1所在杆标准位置 - 该杆直尺高度' if algorithm == 'formula'
+                                    else '（顶部实际高度 - 顶部标准高度）-（P1实际高度 - P1标准高度）')
     return result
 
 
@@ -162,6 +173,7 @@ def automatic_rack_values(snapshot, slot=1):
     result = compute(data, force_photo=True)
     return {**snapshot, 'is_success': True, 'detection_only': False,
             'trajectory_height_recipe': True, 'trajectory_db': db, 'trajectory_rack_slot': slot,
+            # Every layer has a deviation, including the top P1-based result.
             'z_compensations': result['robot_deviation'] + [0.0]*(5-layers),
             'trajectory_calculation': result}
 
@@ -193,11 +205,16 @@ def plc_integer_values(values):
     return [math.trunc(v) for v in values]
 
 
+def plc_recipe_values(result):
+    values = result['robot_deviation']
+    return plc_integer_values(values)
+
+
 def write_recipe(data, result, *, adapter=None, acknowledge=False, trace_id=None):
     from .services import get_plc_adapter
     from .plc_io import plc_io
     db, slot = plc_target(data)
-    values = plc_integer_values(result['robot_deviation'])
+    values = plc_recipe_values(result)
     if len(values) > 5:
         raise ValueError('PLC 每组仅有 5 项，最多允许写入 5 层，不能截断结果。')
     values = values + [0.0] * (5 - len(values))
@@ -305,7 +322,7 @@ def page(request):
         if action in ('write', 'rewrite_ng'):
             db, slot = plc_target(data)
             offset = 102 if slot == 1 else 122
-            sequence = plc_integer_values(result['robot_deviation'])
+            sequence = plc_recipe_values(result)
             sequence += [0] * (5-len(sequence))
             audit.update(rack_slot=slot, db=db, address_range=f'DB{db}.DBD{offset}～{offset+16}',
                          calculation=result, z_values={f'layer_delta_z{slot}_{i}': v for i,v in enumerate(sequence)})

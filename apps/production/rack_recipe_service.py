@@ -25,13 +25,13 @@ def _vision_readiness(recipe):
     from apps.vision.rack_rivet import recipe_summary
     summary = recipe_summary(recipe)
     roi_complete = summary['roi_complete']
-    template_ready = summary['template_ready']
+    template_ready = summary.get('template_ready', not summary.get('template_required', True))
     hand_eye_ready = bool(recipe.hand_eye_calibration_id or recipe.hand_eye_config)
     issues = list(summary['issues'])
     if not recipe.enabled:
         issues.append('3D定位配方已禁用')
-    if recipe.layer_no not in (1, 2, 3):
-        issues.append('当前3D定位算法仅支持第1～3层')
+    if recipe.layer_no not in (1, 2, 3, 4, 5):
+        issues.append('当前3D定位算法仅支持第1～5层')
     if not hand_eye_ready:
         issues.append('未关联手眼标定')
     return {

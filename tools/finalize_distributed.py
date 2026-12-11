@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from pathlib import Path
 from packaging_resources import is_visual_data, is_ui_asset, copy_resources
+from package_halcon import package_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.environ.get('DISTRIBUTED_OUTPUT', ROOT / 'delivery/full-dual'))
@@ -28,8 +29,13 @@ mapping = STAGE / 'plc_db_mapping.json'
 if mapping.is_file():
     shutil.copy2(mapping, agv / mapping.name)
 if not agv_only:
-    shutil.copytree(agv, external)
-    (external / 'AGVControl.exe').rename(external / 'ExternalControl.exe')
+    shutil.copytree(agv, external, ignore=shutil.ignore_patterns('AGVControl.exe', 'ExternalControl.exe'))
+    (agv / 'ExternalControl.exe').replace(external / 'ExternalControl.exe')
+else:
+    (agv / 'ExternalControl.exe').unlink()
+shutil.copy2(ROOT / 'licenses/agv-machine-license.json', agv / 'machine-license.json')
+shutil.copy2(ROOT / 'docs/machine-licensing.md', agv / '硬盘绑定与授权规则.md')
+shutil.copy2(ROOT / 'docs/four_layer_plc_fix.md', agv / '四层补偿修复说明.md')
 for folder, role in ([(agv, 'agv')] if agv_only else [(agv, 'agv'), (external, 'external')]):
     # New-install snapshots must not inherit a developer's trigger levels/jobs.
     # Field upgrades use --data-dir and retain their own durable state.
@@ -44,6 +50,7 @@ for folder, role in ([(agv, 'agv')] if agv_only else [(agv, 'agv'), (external, '
     for suffix in ('-wal', '-shm'):
         (folder / f'db.sqlite3{suffix}').unlink(missing_ok=True)
     executable_name = 'AGVControl.exe' if role == 'agv' else 'ExternalControl.exe'
+    package_runtime(folder, executable_name)
     (folder / '使用原数据启动.cmd').write_text(
         '@echo off\n'
         'if "%~1"=="" goto usage\n'
@@ -65,11 +72,17 @@ for folder, role in ([(agv, 'agv')] if agv_only else [(agv, 'agv'), (external, '
     (folder / 'agv_gateway.json').write_text(json.dumps(cfg, indent=2), encoding='utf-8')
     (folder / '部署说明.txt').write_text('''双机完整功能部署包
 
-两台电脑均包含完整的 PLC、视觉、MES、配方、数据库和管理功能；数据库独立，不自动同步。
+机器授权：AGVControl 为离线永久授权，绑定指定 AGV 硬盘，必须保留 EXE 同目录的 machine-license.json；使用 --data-dir 时授权仍从 EXE 目录读取。换硬盘需重新授权，修改 IP 或禁用 WiFi 不影响授权。授权无效时不会启动硬件或登记开机启动。ExternalControl 不绑定机器。两端 EXE 的角色已固定，不能通过改文件名或 deployment.json 互换。
+
+本次泡棉更新：2、3、4 层配方统一只检查左右是否存在泡棉，不检查料架定位、完整性或倒伏形态；保留连续多帧确认。检测页面显示左右标识框和各自 OK/NG，完整显示检测图像。升级后退出旧程序再启动本目录 EXE，并刷新浏览器。
+
+两台电脑均包含完整应用后端；数据库独立，不自动同步。外部电脑界面仅显示 MES，不显示本地绑定数据及其编辑、删除和手动封箱区域；配方和标定数据仍保留。
 AGV 电脑：复制 AGVControl 整个文件夹，双击 AGVControl.exe。
 外部电脑：复制 ExternalControl 整个文件夹，双击 ExternalControl.exe。
-完整软件页面均自动打开 http://127.0.0.1:8000。
+软件自动打开 http://127.0.0.1:8000；外部电脑首页跳转至 MES。
 首次部署：将文件夹放到固定位置，运行 EXE 即自动为当前 Windows 用户注册开机登录启动，无需另点启用脚本。
+首次启动前先运行“使用包内HALCON启动.cmd”，校验包内 HALCON 19.11 并永久保存当前 Windows 用户的 HALCONROOT、HALCONARCH 和运行库 PATH，无需管理员权限，同时启动程序。重启电脑后可直接运行 EXE。移动目录或更换 Windows 用户后需重新运行一次 CMD。
+HALCON 运行库位于 HALCON-19.11-Progress/bin/x64-win64/halcon.dll 和 bin/dotnet35/halcondotnet.dll；环境配置不解决许可证问题，目标电脑仍需有效许可证。
 之后开机登录该用户时自动启动 exe 并打开浏览器；无需管理员权限，不会修改 Windows 自动登录设置。
 移动目录后运行一次新位置的 EXE，自动更新启动路径。可在 Windows 启动应用中禁用；清理旧版启动项，避免同时启动旧版。
 外部软件同时启动 HTTP MES 网关，监听 0.0.0.0:8001。网关工作台在本机 http://127.0.0.1:8001。
@@ -95,7 +108,7 @@ PLC 地址以随包 plc_db_mapping.json 的当前激活配置和设备设置页�
 产品更新以扫码完成 DBX22.0 上升沿为准，触发后重新读取 DBB0 的22字节并锁定本次条码，不再比较字符串变化。等待对应料箱工作中上升沿绑定并上传；工作中信号可与扫码完成同时上升或晚于扫码完成。
 MES 手动封箱只提交人工补录且未失败的条码；已失败条码保留记录并等待人工处理，补录替代条码后再封箱。每次新扫码允许相同产品码再次绑定并独立上传MES；没有新扫码时，重复工作中信号不重发。空码/NoRead扫码清除待绑定资格，需重新有效扫码。产品主记录仍按条码唯一，同框重复扫码不增加唯一产品数量，换框绑定更新产品当前料框。
 封箱1/2上升沿分别锁定对应料框，调用MES第3接口；任务排队不改变条码归属。
-3D 工作台只显示机器人绝对 XYZ，不直接写入 PLC；自动生产使用对应层数的高度配方计算偏差，向配方指定 DB 的 DBD102/106/110/114/118 写入 5 项 REAL，向零取整后逐值回读确认。AGV监听在线时每0.5秒翻转 DB2.DBX70.0 心跳（False→True→False循环）；拍照和MES处理期间仍更新，PLC无需周期清零。除这些输出、泡棉结果 DBX96.1 和两路料架种类外，不读写其他反馈或锁定位。
+3D 工作台只显示机器人绝对 XYZ，不直接写入 PLC；自动生产使用对应层数的高度配方计算偏差，向配方指定 DB 的 DBD102/106/110/114/118 写入 5 项 REAL，向零取整后逐值回读确认。AGV监听在线且检测到外部电脑在线时，每0.5秒翻转 DB2.DBX70.0 心跳（False→True→False循环）；拍照和MES处理期间仍更新，PLC无需周期清零。若 AGV 检测到外部电脑不在线，则停止发送 PLC 心跳（清零并不再翻转），待外部电脑恢复在线后自动恢复心跳。除这些输出、泡棉结果 DBX96.1 和两路料架种类外，不读写其他反馈或锁定位。
 单路失败记录报警，不阻断独立视觉通道。MES结果不明时先核对，不重复提交。
 报警记录可展开详情，按单个年月日查询当天记录。NoRead 是扫码失败标记，不作为料框码提交 MES。
 独立输入采样在相机计算期间继续运行；PLC 读写仍串行，避免通信并发冲突。

@@ -163,6 +163,8 @@ def original_image(request):
 
 
 def validate_config(config, shape):
+    from .rivet_divider import validate
+    validate(config)
     if config.get('imageSize') != [shape[1], shape[0]]:
         raise ValueError('配置分辨率与当前原图不同，请重新加载原图')
     required_targets(config)

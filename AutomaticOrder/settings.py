@@ -49,6 +49,9 @@ DEBUG = env_bool('DJANGO_DEBUG', True)
 
 # Debug history is retained indefinitely unless cleanup is explicitly enabled.
 VISION_HISTORY_AUTO_CLEANUP = env_bool('VISION_HISTORY_AUTO_CLEANUP', False)
+# Rolling retention (hours) for intermediate 3D capture/workbench caches
+# (media/vision/rack_workbench and media/rvc_captures); <=0 disables cleanup.
+VISION_CACHE_RETENTION_HOURS = float(os.environ.get('VISION_CACHE_RETENTION_HOURS', '48') or '48')
 
 ALLOWED_HOSTS = env_list(
     'DJANGO_ALLOWED_HOSTS',
@@ -88,6 +91,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'AutomaticOrder.deployment_ui.ExternalPresentationMiddleware',
     'django.middleware.security.SecurityMiddleware',
     "whitenoise.middleware.WhiteNoiseMiddleware",         # 加这一行
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -99,6 +103,7 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'AutomaticOrder.urls'
+MES_ONLY_UI = env_bool('AUTOMATIC_ORDER_MES_ONLY', False)
 
 TEMPLATES = [
     {
@@ -108,6 +113,7 @@ TEMPLATES = [
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
+                'AutomaticOrder.deployment_ui.context',
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
@@ -209,7 +215,7 @@ AUTOMATIC_ORDER = {
     # MES 相关配置
     # 甲方 YFPO MES：南京服务地址；工厂、产线按实际业务配置
     'MES_BASE_URL': 'http://10.252.165.162/MESService/BaseService.svc?singleWsdl',
-    'MES_TIMEOUT': int(os.environ.get('MES_TIMEOUT', 8)),
+    'MES_TIMEOUT': int(os.environ.get('MES_TIMEOUT', 20)),
     'MES_TOKEN': os.environ.get('MES_TOKEN', ''),
     # MES 协议：rest=内部 REST 客户端（默认）；soap=延锋 YFPO WCF(SOAP)，地址填写 WSDL URL，SOAPAction 和服务端点由 WSDL 解析
     'MES_PROTOCOL': 'soap',

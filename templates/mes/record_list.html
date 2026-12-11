@@ -4,6 +4,7 @@
 {% block page_class %}mes-simple page-full-width{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'mes/records.css' %}?v=20261204-binding-recovery">{% endblock %}
 {% block content %}
+{% if not mes_only_ui %}
 <section class="mes-local" aria-labelledby="bindings-title">
   <div class="mes-section-heading"><h2 id="bindings-title">本地绑定数据</h2></div>
   <div class="mes-toolbar">
@@ -51,7 +52,9 @@
   </table></div>
   <div class="mes-table-footer"><span>共 {{ binding_page.paginator.count }} 条 · 每页 10 条</span><nav aria-label="绑定数据分页">{% if binding_page.has_previous %}<a href="?keyword={{ keyword|urlencode }}&seal_status={{ seal_status|urlencode }}&page={{ binding_page.previous_page_number }}">上一页</a>{% endif %}<span>{{ binding_page.number }} / {{ binding_page.paginator.num_pages }} 页</span>{% if binding_page.has_next %}<a href="?keyword={{ keyword|urlencode }}&seal_status={{ seal_status|urlencode }}&page={{ binding_page.next_page_number }}">下一页</a>{% endif %}</nav></div>
 </section>
+{% endif %}
 {% include 'mes/communication.html' with show_manual_interfaces=True %}
+{% if not mes_only_ui %}
 
 <dialog id="binding-dialog" aria-labelledby="binding-dialog-title">
   <form id="binding-form" method="post" action="{% url 'mes:local_binding_save' %}">
@@ -93,5 +96,6 @@
 </dialog>
 
 <dialog id="binding-delete-dialog" aria-labelledby="binding-delete-title"><form id="binding-delete-form" method="post" action="{% url 'mes:local_binding_save' %}">{% csrf_token %}<input type="hidden" name="id"><input type="hidden" name="operation" value="delete"><h2 id="binding-delete-title">删除本地绑定</h2><p>确定删除料框 <strong id="binding-delete-rack"></strong> 的本地绑定？</p><p class="mes-description">删除后无法恢复，不会删除 MES 数据或生产任务。</p><p class="mes-form-error" role="alert"></p><div class="mes-dialog-actions"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="submit" class="btn mes-delete-button">确认删除</button></div></form></dialog>
+{% endif %}
 {% endblock %}
-{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261124-response-only" defer></script><script src="{% static 'mes/records.js' %}?v=20261204-binding-recovery"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'mes/communication.js' %}?v=20261210-mes-timeout" defer></script><script src="{% static 'mes/manual_interfaces.js' %}"></script>{% if not mes_only_ui %}<script src="{% static 'mes/records.js' %}?v=20261205-mes-only"></script>{% endif %}{% endblock %}

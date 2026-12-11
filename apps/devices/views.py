@@ -60,7 +60,7 @@ def api_plc_monitor(request):
     adapter = None
     error = ''
     try:
-        adapter = get_plc_adapter()
+        adapter = get_plc_adapter(read_only=True)
         for row in rows:
             try:
                 row['value'] = adapter.read_point(row['name'])
@@ -111,7 +111,8 @@ def api_device_health(request):
         data['inputs'] = {
             'fresh': fresh, 'running': running, 'error': sample.get('error', ''),
             'checked_at': sample.get('checked_at'),
-            'values': {name: sample.get('values', {}).get(name) for name in names} if fresh else {},
+            'values': {name: sample.get('values', {}).get(name) for name in names},
+            'warnings': sample.get('warnings', {}),
         }
         if request.GET.get('process') == '1':
             from .process_snapshot import enabled, inspection_snapshot
@@ -666,7 +667,7 @@ def api_plc_read(request):
 
         adapter = None
         try:
-            adapter = get_plc_adapter()
+            adapter = get_plc_adapter(read_only=True)
             value = adapter.read_point(point_name)
             return JsonResponse({
                 'success': True,

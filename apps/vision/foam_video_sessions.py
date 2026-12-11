@@ -14,9 +14,9 @@ from .foam_selection import current_selection, debug_selection
 
 def profile_path(foam_algorithm='rack_2_3'):
     import os
-    if foam_algorithm not in ('rack_2_3', 'rack_4'):
+    if foam_algorithm not in ('rack_2_3', 'rack_4', 'rack_5'):
         raise ValueError('无效的泡棉算法')
-    if foam_algorithm == 'rack_4':
+    if foam_algorithm in ('rack_4', 'rack_5'):
         override = getattr(settings, 'FOAM_FOUR_LAYER_PROFILE', None) or os.environ.get('FOAM_FOUR_LAYER_PROFILE')
         if override:
             return Path(override)

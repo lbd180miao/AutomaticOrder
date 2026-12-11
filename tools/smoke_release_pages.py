@@ -45,6 +45,9 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
     db = sqlite3.connect(data / 'db.sqlite3')
     with db:
         db.execute('UPDATE devices_device SET enabled=0, address=?', ('127.0.0.1',))
+        for table in ('vision_plcvisiondefaults', 'vision_racklocationrecipe'):
+            db.execute(f'UPDATE {table} SET log_dir=?, history_3d_dir=?, video_2d_dir=?',
+                       tuple(str(data / name) for name in ('logs', 'history_3d', 'video_2d')))
     db.close()
     env = dict(os.environ, AUTOMATIC_ORDER_REGISTER_STARTUP='false', RVC_CAMERA_AUTO_START='false',
                DM_CAMERA_AUTO_CONNECT='false', FOAM_STREAM_AUTO_START='false', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
@@ -70,6 +73,27 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                 time.sleep(.5)
             else:
                 raise RuntimeError(f'{role} startup failed: {data}')
+            mes_page = http.get(base + '/mes/records/', timeout=5)
+            assert mes_page.status_code == 200 and 'MES 接口测试' in mes_page.text
+            home = http.get(base + '/', timeout=5, allow_redirects=False)
+            if role == 'ExternalControl':
+                assert home.headers['Location'] == '/mes/records/'
+                for forbidden in ('本地绑定数据', 'binding-dialog', 'mes/records.js', 'aria-label="设备设置"', '>视觉</a>', '>检测</a>'):
+                    assert forbidden not in mes_page.text, forbidden
+                assert 'mes/manual_interfaces.js' in mes_page.text
+            else:
+                assert '本地绑定数据' in mes_page.text
+            if role == 'ExternalControl':
+                assert mes_page.headers['X-AutomaticOrder-UI'] == 'external-mes-only-v2'
+                assert 'no-store' in mes_page.headers['Cache-Control']
+                for old_path in ('/devices/status/', '/devices/settings/', '/vision/recipes/', '/vision/rack-locator/', '/devices/robot-trajectory-recipe/'):
+                    redirected = http.get(base + old_path, timeout=5, allow_redirects=False)
+                    assert redirected.status_code == 302 and redirected.headers['Location'] == '/mes/records/', old_path
+                manual_js = http.get(base + '/static/mes/manual_interfaces.js', timeout=5)
+                assert manual_js.status_code == 200 and 'mes-api-form' in manual_js.text
+                report[role] = {'mes_only_ui': True, 'no_local_database_ui': True, 'old_pages_redirect': True, 'no_store': True}
+                print('PASS frozen MES-only pages:', role, flush=True)
+                continue
             assert 'device-foam-live' in response.text
             points_page = http.get(base + '/devices/plc-points/', timeout=5)
             assert points_page.status_code == 200
@@ -123,7 +147,9 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                 assert [saved['rack_recipe_id'], saved['rack_recipe_2_id']] == [recipe['id']] * 2
 
             workbench = http.get(base + '/vision/rack-locator/', timeout=5)
-            assert workbench.status_code == 200 and 'value="4"' in workbench.text
+            assert workbench.status_code == 200
+            for control in ('dp-panel', 'dp-divider-enabled', 'dp-divider-slot', 'dp-canvas'):
+                assert f'id="{control}"' in workbench.text, control
             invalid = http.get(base + '/vision/api/vision/3d/recipes/?layer_no=bad', timeout=5)
             assert invalid.status_code == 400 and not invalid.json()['success']
             js = http.get(base + '/static/devices/foam_live_status.js', timeout=5)

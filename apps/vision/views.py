@@ -1701,6 +1701,9 @@ def _serialize_3d_recipe(recipe):
     payload['rivet_template'] = recipe_summary(recipe)
     payload['foam_algorithm'] = recipe.foam_algorithm
     payload['foam_color'] = recipe.foam_color
+    from .rivet_divider import pixel_fields
+    payload.update(pixel_fields(recipe))
+    payload['divider_enabled'] = bool((recipe.roi_config or {}).get('cloud_center_config', {}).get('divider_enabled', False))
     payload['foam_duration_seconds'] = recipe.foam_duration_seconds
     try:
         payload['resolved_history_3d_dir'] = str(resolve_history_3d_dir(recipe))
@@ -2029,8 +2032,8 @@ def api_vision_3d_recipes(request):
                     raise ValueError('配方编号必须为有效正整数')
                 qs = qs.filter(id=int(recipe_id))
             if layer_no not in (None, ''):
-                if not layer_no.isdecimal() or not 0 <= int(layer_no) <= 3:
-                    raise ValueError('检测层号必须为 0 至 3 的整数')
+                if not layer_no.isdecimal() or not 0 <= int(layer_no) <= 5:
+                    raise ValueError('检测层号必须为 0 至 5 的整数')
                 qs = qs.filter(layer_no=int(layer_no))
         except ValueError as exc:
             return _api3d_error(exc)
@@ -2111,6 +2114,9 @@ def api_vision_3d_recipes(request):
                     setattr(recipe, field, value)
                 from .rack_rivet import sync_recipe_layers
                 sync_recipe_layers(recipe)
+                if 'divider_enabled' in data:
+                    from .rivet_divider import set_enabled
+                    set_enabled(recipe, data['divider_enabled'], data.get('divider_pixels'), data.get('divider_image_size'))
                 recipe.save()
                 if new_history_3d_dir is not None or new_video_2d_dir is not None or new_log_dir is not None:
                     update_global_storage_paths(
@@ -2155,17 +2161,20 @@ def api_vision_3d_recipes(request):
                 return _api3d_error('请填写副本配方名称')
             if not rack_no:
                 return _api3d_error('请填写副本料架号')
-            if layer_count not in (2, 3, 4):
-                return _api3d_error('料架层数只能是 2、3 或 4')
+            if layer_count not in (2, 3, 4, 5):
+                return _api3d_error('料架层数只能是 2、3、4 或 5')
 
             with transaction.atomic():
                 recipe = deepcopy(source)
                 recipe.pk = None
                 recipe.id = None
                 recipe._state.adding = True
-                default_foam_algo = (
-                    'rack_4' if layer_count == 4 and source.layer_count != 4 else source.foam_algorithm
-                )
+                if layer_count == 5 and source.layer_count != 5:
+                    default_foam_algo = 'rack_5'
+                elif layer_count == 4 and source.layer_count != 4:
+                    default_foam_algo = 'rack_4'
+                else:
+                    default_foam_algo = source.foam_algorithm
                 recipe.foam_algorithm = validate_algorithm(data.get('foam_algorithm', default_foam_algo))
                 recipe.foam_color = validate_color(data.get('foam_color', source.foam_color))
                 recipe.foam_duration_seconds = validate_duration_seconds(
@@ -2191,6 +2200,9 @@ def api_vision_3d_recipes(request):
                         setattr(recipe, field, _as_int(data[field], getattr(recipe, field)))
                 from .rack_rivet import sync_recipe_layers
                 sync_recipe_layers(recipe)
+                if 'divider_enabled' in data:
+                    from .rivet_divider import set_enabled
+                    set_enabled(recipe, data['divider_enabled'], data.get('divider_pixels'), data.get('divider_image_size'))
                 recipe.save(force_insert=True)
                 if explicit_history_3d is not None or explicit_video_2d is not None or explicit_log is not None:
                     update_global_storage_paths(
@@ -2223,17 +2235,18 @@ def api_vision_3d_recipes(request):
             data.get('reference_feature_config') or {},
         )
         layer_count = _as_int(data.get('layer_count'), 3)
-        if layer_count not in (2, 3, 4) or not 1 <= layer_no <= layer_count:
-            return _api3d_error('料架层数必须为 2、3 或 4，检测层号不能超过层数')
+        if layer_count not in (2, 3, 4, 5) or not 1 <= layer_no <= layer_count:
+            return _api3d_error('料架层数必须为 2、3、4 或 5，检测层号不能超过层数')
         reference = None
         explicit_history_3d = validate_history_3d_dir(data['history_3d_dir']) if 'history_3d_dir' in data else None
         explicit_video_2d = validate_video_2d_dir(data['video_2d_dir']) if 'video_2d_dir' in data else None
         explicit_log = validate_log_dir(data['log_dir']) if 'log_dir' in data else None
         with transaction.atomic():
+            default_foam_algo = 'rack_5' if layer_count == 5 else 'rack_4' if layer_count == 4 else 'rack_2_3'
             recipe = RackLocationRecipe.objects.create(
                 **_validated_3d_limits(data),
                 foam_algorithm=validate_algorithm(
-                    data.get('foam_algorithm', 'rack_4' if layer_count == 4 else 'rack_2_3')
+                    data.get('foam_algorithm', default_foam_algo)
                 ),
                 foam_color=validate_color(data.get('foam_color', 'gray')),
                 foam_duration_seconds=validate_duration_seconds(
@@ -2262,6 +2275,10 @@ def api_vision_3d_recipes(request):
                 },
                 enabled=_as_bool(data.get('enabled'), True),
             )
+            if 'divider_enabled' in data:
+                from .rivet_divider import set_enabled
+                set_enabled(recipe, data['divider_enabled'], data.get('divider_pixels'), data.get('divider_image_size'))
+                recipe.save(update_fields=['roi_config', 'updated_at'])
             if explicit_history_3d is not None or explicit_video_2d is not None or explicit_log is not None:
                 update_global_storage_paths(
                     history_3d_dir=explicit_history_3d,

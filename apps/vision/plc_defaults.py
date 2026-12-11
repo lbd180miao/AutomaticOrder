@@ -95,19 +95,26 @@ def api_plc_defaults(request):
                          **storage})
 
 
+def clear_recipe_for_rack_slot(rack_slot):
+    """Clear the selected automatic recipe for a rack slot so an unresolved rack cannot reuse a stale recipe."""
+    slot = validate_slot(rack_slot)
+    field = 'rack_recipe' if slot == 1 else 'rack_recipe_2'
+    PlcVisionDefaults.objects.update_or_create(pk=1, defaults={field: None})
+
+
 def select_recipe_for_rack_type(rack_type, rack_slot):
     """Select the unique enabled layer recipe for the rack whose barcode was read."""
     from apps.mes.rack_types import layer_count
     slot = validate_slot(rack_slot)
     layers = layer_count(rack_type)
     field = 'rack_recipe' if slot == 1 else 'rack_recipe_2'
-    candidates = list(RackLocationRecipe.objects.filter(enabled=True, layer_count=layers)[:2]) if layers in (2, 3, 4) else []
+    candidates = list(RackLocationRecipe.objects.filter(enabled=True, layer_count=layers)[:2]) if layers in (2, 3, 4, 5) else []
     if len(candidates) != 1:
         # Never leave a stale recipe selected after a different rack was scanned.
         PlcVisionDefaults.objects.update_or_create(pk=1, defaults={field: None})
         if len(candidates) > 1:
             raise ValueError(f'{layers}层存在多个已启用的3D配方，请只保留一个启用配方')
-        raise ValueError(f'料框类型「{rack_type}」没有对应的已启用2/3/4层3D配方')
+        raise ValueError(f'料框类型「{rack_type}」没有对应的已启用2/3/4/5层3D配方')
     recipe = candidates[0]
     PlcVisionDefaults.objects.update_or_create(pk=1, defaults={field: recipe})
     return recipe

@@ -59,13 +59,22 @@
     }
   }
   async function request(url, body) {
-    const response = await fetch(url, {method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]')?.value || ''},
-      body: JSON.stringify(body)});
-    let data;
-    try { data = await response.json(); } catch (_) {
-      throw new Error(`接口未返回有效 JSON（HTTP ${response.status}）：${url}。请检查服务端错误日志。`);
-    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    let response, data;
+    try {
+      response = await fetch(url, {method: 'POST', signal: controller.signal,
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]')?.value || ''},
+        body: JSON.stringify(body)});
+      const text = await response.text();
+      try { data = JSON.parse(text); } catch (_) {
+        throw new Error(`后台未返回有效数据（HTTP ${response.status}）。请查看运行终端；本次操作是否完成尚未确认。`);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') throw new Error('后台超过120秒未返回结果。请检查运行终端；计算可能仍在执行，不要连续重复提交。');
+      if (error instanceof TypeError) throw new Error(`无法连接后台 ${location.origin}，服务可能已停止、重启或连接中断。请检查启动终端和端口；当前配置草稿仍保留，保存结果尚未确认。`);
+      throw error;
+    } finally { clearTimeout(timer); }
     if (!response.ok || !data.success) {
       const error = new Error([data.errorCode, data.errorMessage || data.error].filter(Boolean).join('：'));
       error.stage = data.stage; error.code = data.errorCode;
@@ -73,16 +82,52 @@
     }
     return data;
   }
+  let dividerDrawing = false, dividerFirst = null;
+  function dividerChanged() {
+    state.result = null; state.evaluation = null;
+    edited();
+  }
+  $('dp-divider-enabled').addEventListener('change', () => {
+    if (!state.config) return;
+    state.config.divider_enabled = $('dp-divider-enabled').checked;
+    dividerChanged();
+  });
+  $('dp-divider-slot').addEventListener('change', () => { dividerDrawing=false; dividerFirst=null; draw(); });
+  $('dp-divider-draw').addEventListener('click', () => {
+    dividerDrawing=true; dividerFirst=null;
+    status('请在当前原图点击分割线的两个端点（不能为竖线）；完成后保存配方。');
+  });
+  $('dp-divider-clear').addEventListener('click', () => {
+    if (!state.config) return;
+    delete (state.config.divider_lines || {})[$('dp-divider-slot').value];
+    dividerDrawing=false; dividerFirst=null; dividerChanged();
+  });
+  canvas.addEventListener('click', event => {
+    if (!dividerDrawing || !state.config || state.busy || state.capturing) return;
+    const rect=canvas.getBoundingClientRect();
+    const point=[Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))];
+    if (!dividerFirst) { dividerFirst=point; status('请点击第二个端点'); return; }
+    if (Math.abs(point[0]-dividerFirst[0])<.01) { status('分割线不能为竖线，请重新点击第二个端点'); return; }
+    state.config.divider_lines ||= {};
+    state.config.divider_lines[$('dp-divider-slot').value]=[...dividerFirst,...point];
+    dividerDrawing=false; dividerFirst=null; dividerChanged();
+  });
   function refresh() {
     for (const id of ['dp-save-recipe', 'dp-draft-status']) $(id).hidden = single();
     panel.querySelectorAll('#dp-camera-results thead tr th:first-child').forEach(th => {th.textContent = '铆钉';});
     $('dp-empty').querySelector('small').textContent = '自动识别铆钉并输出本次机器人 XYZ，无需模板';
     $('dp-debug-rack-slot').disabled = state.busy || state.capturing || state.dirty;
-    $('dp-mode-help').textContent = '全图识别并显示所有达到 HALCON 阈值的铆钉，不限制层数或排数。3D 触发1／左侧料架取下排，3D 触发2／右侧料架取上排；所选排从左到右：两层配方取前1个、三层取前2个、四层取前3个，编号 P1、P2…。';
+    $('dp-mode-help').textContent = '全图识别并显示所有达到 HALCON 阈值的铆钉，不限制层数或排数。3D 触发1／左侧料架取下排，3D 触发2／右侧料架取上排；所选排从左到右：两层配方取前1个、三层取前2个、四层取前3个、五层取前4个，编号 P1、P2…。';
+    if (state.config?.divider_enabled) $('dp-mode-help').textContent = '分割线模式：触发1使用料架1线下方，触发2使用料架2线上方；按配方从左到右取前1／2／3／4个。';
     $('dp-save-recipe').disabled = state.busy || state.capturing;
     $('dp-save-recipe').textContent = saveFeedback === '正在保存…' ? '正在保存…' : '保存配方';
     $('dp-draft-status').textContent = saveFeedback || (state.dirty ? '配方修改未保存' : state.config ? `料架${state.config.rack_slot} · 全图识别 · ${state.config.selected_row === 'top' ? '取上排' : '取下排'}` : '请先载入图像');
     $('dp-evaluate').disabled = state.busy || state.capturing;
+    for (const id of ['dp-divider-enabled','dp-divider-slot','dp-divider-draw','dp-divider-clear']) $(id).disabled = !state.config || state.busy || state.capturing;
+    $('dp-divider-enabled').checked = !!state.config?.divider_enabled;
+    const lines=state.config?.divider_lines || {};
+    $('dp-divider-info').textContent = `料架1：${lines['1']?'已画线':'未画线'}；料架2：${lines['2']?'已画线':'未画线'}。画线或切换开关后请保存配方。`;
+
 
   }
 
@@ -134,6 +179,13 @@
     if (!state.image) return;
     ctx.drawImage(state.image, 0, 0);
     const unit = canvas.width / (canvas.getBoundingClientRect().width || canvas.width);
+    const line = state.config?.divider_lines?.[$('dp-divider-slot').value];
+    if (line) {
+      const [x1,y1,x2,y2]=line;
+      ctx.save(); ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2*unit; ctx.setLineDash([10*unit,6*unit]);
+      const yAt=x=> (y1+(x-x1)*(y2-y1)/(x2-x1))*canvas.height;
+      ctx.beginPath(); ctx.moveTo(0,yAt(0)); ctx.lineTo(canvas.width,yAt(1)); ctx.stroke(); ctx.restore();
+    }
     const detection = state.result?.two_d_detection;
     const matches = detection?.matches || Object.values(detection?.rows || {}).flat();
     matches.forEach((p, index) => {
@@ -197,6 +249,7 @@
     state.dirty = false; state.redraw = false;
     state.image = img; state.config = data.config; savedConfig = clone(data.config);
     state.config.rack_layers = data.config.rack_layers;
+    $('dp-divider-slot').value=String(state.config.rack_slot);
     state.centerPreview = null;
     state.selected = 0; state.result = null; state.evaluation = null; state.teachToken = null; state.reference = data.reference;
     state.prepared = {image_token: data.image_token, cloud_token: data.cloud_token, recipe_id: selectedRecipe, frame: snapshot.pointcloud_token};
@@ -252,6 +305,7 @@
       : '计算未通过：' + (data.error_message || data.result?.errorMessage || '请查看检测详情')));
   }));
   function invalidateFrame() {
+    dividerDrawing=false; dividerFirst=null;
     state.centerPreview = null;
     saveFeedback = '';
     state.dirty = false; state.redraw = false;

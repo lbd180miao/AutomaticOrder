@@ -10,25 +10,31 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">AutomaticBoxing</div>
+    <div class="brand">{% if mes_only_ui %}MES 外部电脑{% else %}AutomaticBoxing{% endif %}</div>
     <nav class="main-nav" aria-label="主导航">
       {% with path=request.path %}
+      {% if mes_only_ui %}
+      <a href="{% url 'mes:record_list' %}" class="active">MES</a>
+      {% else %}
       <a href="{% url 'devices:status' %}" class="{% if request.resolver_match.view_name != 'devices:robot_trajectory_recipe' and request.resolver_match.view_name != 'devices:log_records' %}{% if '/devices/' in path or '/workflow/' in path or path == '/' %}active{% endif %}{% endif %}">检测</a>
       <a href="{% url 'vision:task_list' %}" class="{% if '/vision/' in path and request.resolver_match.view_name != 'vision:task_history' %}active{% endif %}">视觉</a>
       <a href="{% url 'mes:record_list' %}" class="{% if '/mes/' in path %}active{% endif %}">MES</a>
       <a href="{% url 'vision:task_history' %}" class="{% if request.resolver_match.view_name == 'vision:task_history' %}active{% endif %}">视觉历史记录</a>
       <a href="{% url 'devices:log_records' %}" class="{% if request.resolver_match.view_name == 'devices:log_records' %}active{% endif %}">日志记录</a>
       <a href="{% url 'devices:robot_trajectory_recipe' %}" class="{% if request.resolver_match.view_name == 'devices:robot_trajectory_recipe' %}active{% endif %}">机器人轨迹配方</a>
+      {% endif %}
       {% endwith %}
     </nav>
     <div class="topbar-status" aria-label="系统状态">
       <time class="topbar-clock" id="system-clock" aria-label="系统时间"></time>
+      {% if not mes_only_ui %}
       <a href="{% url 'devices:settings' %}" class="settings-button{% if request.resolver_match.url_name == 'settings' and request.resolver_match.app_name == 'devices' %} active{% endif %}" aria-label="设备设置" title="设备设置">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M9.5 3h5l.6 2.5 2 1.2 2.5-.7 2.5 4.3-1.9 1.7v2l1.9 1.7-2.5 4.3-2.5-.7-2 1.2-.6 2.5h-5l-.6-2.5-2-1.2-2.5.7L1.9 15.7 3.8 14v-2l-1.9-1.7L4.4 6l2.5.7 2-1.2L9.5 3Z" transform="translate(0 -1) scale(1 .96)"/>
           <circle cx="12" cy="12" r="3"/>
         </svg>
       </a>
+      {% endif %}
     </div>
   </header>
   <main class="page {% block page_class %}{% endblock %}">

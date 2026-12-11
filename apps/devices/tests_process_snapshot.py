@@ -21,7 +21,7 @@ class ProcessSnapshotTests(TestCase):
         }})
         sample = {'values': {'rack_barcode': 'RACK001', 'rack_barcode_2': 'RACK002'}}
         self.assertEqual(inspection_snapshot(sample, True)['racks'][0]['rack_type_label'], '')
-        for layers, label in ((2, '二层料架'), (3, '三层料架'), (4, '四层料架'), (5, '五层料架')):
+        for layers, label in ((2, '2'), (3, '3'), (4, '4'), (5, '5')):
             code = f'{layers}LayerRack'
             PkgTypeMapping.objects.update_or_create(pkg_type_code=code, defaults={
                 'rack_type': f'{layers}层', 'plc_value': layers})
@@ -30,8 +30,7 @@ class ProcessSnapshotTests(TestCase):
             self.assertEqual(data['racks'][0]['rack_type_label'], label)
             self.assertEqual(data['racks'][0]['mes_pkg_type_code'], code)
             self.assertEqual(data['racks'][1]['rack_type_label'], '')
-        for values, fresh in (({'rack_barcode': 'NEW'}, True), ({'rack_barcode': ''}, True),
-                              (sample['values'], False)):
+        for values, fresh in (({'rack_barcode': 'NEW'}, True), ({'rack_barcode': ''}, True)):
             rack = inspection_snapshot({'values': values}, fresh)['racks'][0]
             self.assertEqual(rack['rack_type_label'], '')
             self.assertEqual(rack['mes_pkg_type_code'], '')
@@ -161,8 +160,7 @@ class ProcessSnapshotTests(TestCase):
         }})
         LocalBinding.objects.create(rack_code='RACK001', rack_round='round:1', product_codes=['P1'])
         for sample, fresh in (({}, False), ({'values': {}}, True),
-                              ({'values': {'rack_barcode': ''}}, True),
-                              ({'values': {'rack_barcode': 'RACK001'}}, False)):
+                              ({'values': {'rack_barcode': ''}}, True)):
             with self.subTest(sample=sample, fresh=fresh):
                 data = inspection_snapshot(sample, fresh)
                 self.assertEqual(data['barcodes'], {
@@ -173,14 +171,14 @@ class ProcessSnapshotTests(TestCase):
                 self.assertEqual(data['stale'], not fresh)
         self.assertEqual(LocalBinding.objects.get().product_codes, ['P1'])
 
-    def test_sampling_error_hides_cached_codes_and_recovery_restores_them(self):
+    def test_sampling_error_preserves_last_read_codes_and_recovery_updates_them(self):
         from apps.workflow.listener import publish_inputs, input_status
         try:
             publish_inputs({'rack_barcode': 'NEW', 'product_barcode': 'P2'})
             publish_inputs(error='offline')
             data = inspection_snapshot(input_status(), False)
-            self.assertEqual(data['barcodes']['product_barcode'], '')
-            self.assertEqual(data['racks'][0]['rack_code'], '')
+            self.assertEqual(data['barcodes']['product_barcode'], 'P2')
+            self.assertEqual(data['racks'][0]['rack_code'], 'NEW')
             publish_inputs({'rack_barcode': 'NEW', 'product_barcode': 'P2'})
             data = inspection_snapshot(input_status(), True)
             self.assertEqual(data['barcodes']['product_barcode'], 'P2')

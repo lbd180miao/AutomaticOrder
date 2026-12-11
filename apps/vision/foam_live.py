@@ -41,6 +41,7 @@ class LiveFoamRuntime:
         self._completion_reset_pending = False
         self.trigger_phase = 'waiting'
         self.trigger_value = None
+        self.trigger_received_at = None
         self.recording_source = 'DB2.DBX210.4 0→1'
         self.recording_path = ''
         self.recording_duration = None
@@ -51,6 +52,7 @@ class LiveFoamRuntime:
         self._last_plc_passed = None
         self._last_plc_sync_at = 0.0
         self._last_init_retry_at = 0.0
+        self._last_warm_retry_at = -10.0
         self._cached_selection = None
         self._selection_checked_at = 0.0
         from apps.devices.repeated_events import RepeatedEvents
@@ -111,6 +113,7 @@ class LiveFoamRuntime:
                     self.generation += 1
                     self.trigger_pending.clear()
                     self.trigger_phase = 'waiting'
+                    self.trigger_received_at = None
                     self.recording_source = 'DB2.DBX210.4 0→1'
                     self.recording_duration = None
                     self.result = self.image = None
@@ -244,6 +247,8 @@ class LiveFoamRuntime:
                 self.trigger_pending.clear()
                 self.trigger_phase = 'waiting'
                 self.trigger_value = None
+                self.trigger_received_at = None
+                self._last_warm_retry_at = -10.0
                 self.changed.clear()
                 self.latest = self.result = self.image = None
                 self.preview = None
@@ -290,6 +295,7 @@ class LiveFoamRuntime:
                 reset_generation = self.generation
                 self.trigger_pending.clear()
                 self.trigger_phase = 'waiting'
+                self.trigger_received_at = None
                 self.recording_source = 'DB2.DBX210.4 0→1'
                 self.recording_duration = None
                 self.result = self.image = None
@@ -308,6 +314,7 @@ class LiveFoamRuntime:
         from apps.devices.adapters.camera import CameraAdapter
         adapter = CameraAdapter()
         index = 0
+        was_manual = False
         try:
             while not self.halt.is_set():
                 from apps.devices.plc_position_debug import DebugBusy
@@ -317,6 +324,9 @@ class LiveFoamRuntime:
                 except DebugBusy:
                     self.halt.wait(.02)
                     continue
+                if was_manual and not manual:
+                    adapter.stop_grabbing()
+                was_manual = manual
                 from .foam_trigger_video import cleanup_recordings, record_and_analyze
                 from .recipe_paths import configured_video_2d_dirs
                 if time.monotonic() >= self.cleanup_at:
@@ -333,9 +343,23 @@ class LiveFoamRuntime:
                         close_old_connections()
                         self._last_init_retry_at = time.monotonic()
                         self._refresh_selection_after_recipe_change()
+                    if (not self.trigger_pending.is_set()
+                            and self.trigger_phase not in ('recording', 'analyzing')
+                            and not CameraAdapter.is_worker_warm()
+                            and time.monotonic() >= self._last_warm_retry_at + 5.0):
+                        try:
+                            adapter.warm_worker(
+                                'CAM-INSPECT-FOAM-01', 'FOAM_INSPECTION',
+                                continuous=True, halt_event=self.halt,
+                            )
+                            self._audit('standby', 'warm', '2D 自动触发空闲热待命', '保持海康相机进程与设备就绪（未启流，0 带宽占用）',
+                                        '下次 210.4 触发将跳过 1~2 秒冷启动延迟')
+                        except Exception as exc:
+                            self._last_warm_retry_at = time.monotonic()
+                            if not self.halt.is_set():
+                                self._audit('standby', 'retry', str(exc), '2D 相机热待命预热暂未就绪',
+                                            '不影响触发监听；5 秒后重试热待命', 'WARN')
                     if not self.trigger_pending.wait(.1):
-                        if CameraAdapter._worker is not None:
-                            CameraAdapter.close_worker()
                         continue
                     with self.lock:
                         if not self.trigger_pending.is_set() or self.trigger_phase != 'recording':
@@ -348,6 +372,7 @@ class LiveFoamRuntime:
                         close_old_connections()
                         record_and_analyze(self, adapter, generation)
                     except Exception as exc:
+                        self._last_warm_retry_at = time.monotonic()
                         with self.lock:
                             if generation == self.generation:
                                 self.error = f'2D 触发检测失败：{exc}'
@@ -702,6 +727,7 @@ class LiveFoamRuntime:
         self.recording_path = ''
         self.recording_duration = None
         self.recording_source = source
+        self.trigger_received_at = time.monotonic()
         self.trigger_phase = 'recording'
         self._completion_reset_pending = source != '手动录制按钮'
         if self._completion_reset_pending:
@@ -724,18 +750,23 @@ class LiveFoamRuntime:
                 or (time.monotonic() - self.preview_at > 2
                     and not (not manual and self.trigger_phase == 'analyzing'))
             )
+            # The main detection card must show the exact analyzed frame with
+            # side boxes. Never put old result polygons on a newer raw frame.
+            annotated = not stale and self.result is not None and self.image is not None
+            from apps.devices.adapters.camera import CameraAdapter
             return {'running':running,'stopping':self.halt.is_set() and any(t.is_alive() for t in self.threads),
                     'trigger_phase':self.trigger_phase, 'trigger_value':self.trigger_value,
+                    'camera_standby_warm':CameraAdapter.is_worker_warm(),
                     'manual_recording':self.recording_source == '手动录制按钮',
                     'recording_path':self.recording_path, 'recording_duration':self.recording_duration,
                     'configured_duration':self.configured_duration,
                     'configured_video_dir':self.configured_video_dir, 'manual':manual,
                     'selection':copy.deepcopy(self.selection),
                     'error':self.error,'processing_error':self.processing_error,'plc_error':self.plc_error,'result':None if stale else copy.deepcopy(self.result),
-                    'image':None if preview_stale else self.preview,
+                    'image':self.image if annotated else None if preview_stale else self.preview,
                     'result_image':None if stale else self.image,
                     'processing_fps':self.processing_fps if not stale else 0,
-                    'preview_stale':preview_stale,
+                    'preview_stale':False if annotated else preview_stale,
                     'stale':stale,'age_seconds':age,
                     'ng_event':self.ng_event,'generation':self.generation}
 

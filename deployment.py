@@ -1,6 +1,7 @@
 """Per-computer startup role, shared by the complete deployment executable."""
 import json
 import os
+import sys
 from urllib.parse import urlsplit
 
 
@@ -35,12 +36,14 @@ def configure(directory, *, executable=None):
         adjacent = executable.parent / path.name
         if expected_role is None and adjacent != path and adjacent.is_file():
             expected_role = _read_role_config(adjacent)['role']
+    expected_role = getattr(sys, '_automatic_order_build_role', None) or expected_role
     if not path.is_file():
         if expected_role is not None:
             raise ValueError(f'Missing {path}; the {expected_role} deployment cannot start without its role configuration')
         return {}
     config = _read_role_config(path)
     role = config['role']
+    os.environ['AUTOMATIC_ORDER_MES_ONLY'] = 'true' if role == 'external' else 'false'
     if expected_role is not None and role != expected_role:
         raise ValueError(f'{path} role must be {expected_role} for this executable')
     if not (directory / 'agv_gateway.json').is_file():
@@ -65,13 +68,22 @@ def configure(directory, *, executable=None):
     return config
 
 
+_active_gateway = None
+
+
+def active_gateway():
+    return _active_gateway
+
+
 def start_gateway(directory):
+    global _active_gateway
     import threading
     from waitress import create_server
     from mes_gateway_project.gateway import Gateway
     app = Gateway(directory)
     # Bind synchronously: a port conflict must fail startup visibly.
     server = create_server(app, host='0.0.0.0', port=int(app.config.get('port', 8001)), threads=8)
+    _active_gateway = app
     threading.Thread(target=app.worker, daemon=True, name='local-mes-worker').start()
     threading.Thread(target=server.run, daemon=True, name='local-mes-http').start()
     return server

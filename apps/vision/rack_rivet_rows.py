@@ -26,23 +26,30 @@ def recipe_config(recipe, config=None, *, rack_slot=None, image_size=None):
                   rack_layers=result.get('rack_layers', recipe.layer_count))
     if image_size is not None:
         result['imageSize'] = list(image_size)
-    return result
+    from .rivet_divider import with_defaults
+    return with_defaults(result)
 
-def detect_rows(gray, rack_layers=4, options=None, selected_row='top'):
+def detect_rows(gray, rack_layers=4, options=None, selected_row='top', divider_config=None):
     # Recognition is independent of the PLC's fixed row/point assignment.
     options = dict(options or {}, halcon_num_matches=0)
     hits = detect_halcon(gray, options=options)
     matches = [dict(hit, name=f'R{index}') for index, hit in enumerate(
         sorted(hits, key=lambda p: (p['v'], p['u'])), 1)]
     try:
-        if isinstance(rack_layers, bool) or rack_layers not in (2, 3, 4):
-            raise ValueError('料架层数必须为 2、3 或 4')
+        eligible = hits
+        divider = bool(divider_config and divider_config.get('divider_enabled'))
+        if divider:
+            from .rivet_divider import filter_hits
+            eligible = filter_hits(hits, divider_config, gray.shape)
+            options['require_both_rows'] = False
+        if isinstance(rack_layers, bool) or rack_layers not in (2, 3, 4, 5):
+            raise ValueError('料架层数必须为 2、3、4 或 5')
         # Establish full rows before taking the recipe's leftmost prefix.
         # Otherwise a two-point recipe can select the two highest-score matches
-        # rather than the first two physical rivets on a four-layer rack image.
-        for detected_layers in range(4, rack_layers - 1, -1):
-            result = _select_rows(gray, hits, detected_layers, options, selected_row)
-            if result['success'] or (detected_layers == 4 and len(hits) >= 6):
+        # rather than the first two physical rivets on a four- or five-layer rack image.
+        for detected_layers in range(5, rack_layers - 1, -1):
+            result = _select_rows(gray, eligible, detected_layers, options, selected_row)
+            if result['success'] or (detected_layers == 4 and len(eligible) >= (3 if divider else 6)):
                 # Never bypass a failed three-point line check by reducing a
                 # four-layer image to two-point pairs (always collinear).
                 break
@@ -63,8 +70,8 @@ def _select_rows(gray, hits, rack_layers=4, options=None, selected_row='top'):
     options = dict(DEFAULTS, **(options or {}))
     if selected_row not in ('top', 'bottom'):
         raise ValueError('未知铆钉排')
-    if isinstance(rack_layers, bool) or rack_layers not in (2, 3, 4):
-        raise ValueError('料架层数必须为 2、3 或 4')
+    if isinstance(rack_layers, bool) or rack_layers not in (2, 3, 4, 5):
+        raise ValueError('料架层数必须为 2、3、4 或 5')
     row_size = rack_layers - 1
     height, width = gray.shape
     line_tolerance = float(options.get('row_line_tolerance_px', 10.)) * min(width/1440., height/1080.)
@@ -79,15 +86,21 @@ def _select_rows(gray, hits, rack_layers=4, options=None, selected_row='top'):
     triples = []
     for points in itertools.combinations(candidates, row_size):
         error = spacing_error = 0.
-        if row_size == 3:
-            left, middle, right = points
+        if row_size >= 3:
+            left, right = points[0], points[-1]
             dx, dy = right['u']-left['u'], right['v']-left['v']
             length = max(float(np.hypot(dx, dy)), 1e-6)
-            error = abs(dx*(middle['v']-left['v'])-dy*(middle['u']-left['u']))/length
+            error = max(
+                abs(dx*(mid['v']-left['v'])-dy*(mid['u']-left['u']))/length
+                for mid in points[1:-1]
+            )
             if error > line_tolerance:
                 continue
-            spacing_error = abs(np.hypot(middle['u']-left['u'], middle['v']-left['v'])
-                                - np.hypot(right['u']-middle['u'], right['v']-middle['v']))/length
+            gaps = [
+                float(np.hypot(b['u']-a['u'], b['v']-a['v']))
+                for a, b in zip(points, points[1:])
+            ]
+            spacing_error = (max(gaps)-min(gaps))/length
         radius = max(float(np.mean([p['radius_px'] for p in points])), 1.)
         score = sum(p['ranking_score'] for p in points)
         if options['geometry_enabled']:

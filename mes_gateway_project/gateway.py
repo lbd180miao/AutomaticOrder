@@ -22,6 +22,40 @@ else:
     from communication import CommunicationMixin, schema, event
 
 ACTIONS = {'SELF_TEST', 'GET_RACK_RECIPE', 'UPLOAD_PRODUCT_BARCODE', 'UPLOAD_BOXING_RESULT'}
+MES_TIMEOUT_MIN = 8
+MES_TIMEOUT_MAX = 35
+DEFAULT_MES_TIMEOUT = 20
+
+
+def parse_mes_timeout(value, *, default=None):
+    if value is None or value == '':
+        if default is not None:
+            return default
+        raise ValueError(f'MES 响应超时必须在 {MES_TIMEOUT_MIN} 至 {MES_TIMEOUT_MAX} 秒之间')
+    if isinstance(value, bool):
+        raise ValueError(f'MES 响应超时必须在 {MES_TIMEOUT_MIN} 至 {MES_TIMEOUT_MAX} 秒之间')
+    if isinstance(value, int):
+        timeout = value
+    elif isinstance(value, str):
+        text = value.strip()
+        if text.lower().endswith('s'):
+            text = text[:-1].strip()
+        if not text.isdigit():
+            raise ValueError(f'MES 响应超时必须在 {MES_TIMEOUT_MIN} 至 {MES_TIMEOUT_MAX} 秒之间')
+        timeout = int(text)
+    else:
+        raise ValueError(f'MES 响应超时必须在 {MES_TIMEOUT_MIN} 至 {MES_TIMEOUT_MAX} 秒之间')
+    if not MES_TIMEOUT_MIN <= timeout <= MES_TIMEOUT_MAX:
+        raise ValueError(f'MES 响应超时必须在 {MES_TIMEOUT_MIN} 至 {MES_TIMEOUT_MAX} 秒之间')
+    return timeout
+
+
+def configured_mes_timeout(config):
+    raw = (config or {}).get('mes_timeout', DEFAULT_MES_TIMEOUT)
+    try:
+        return parse_mes_timeout(raw, default=DEFAULT_MES_TIMEOUT)
+    except ValueError:
+        return DEFAULT_MES_TIMEOUT
 
 
 class Gateway(CommunicationMixin):
@@ -31,11 +65,10 @@ class Gateway(CommunicationMixin):
         self.config = json.loads((self.directory / 'gateway.json').read_text(encoding='utf-8-sig'))
         if len(self.config.get('token', '')) < 24:
             raise ValueError('网关 token 至少需要 24 个字符')
-        self.client = client or YfpoSoapMesClient(
-            base_url=self.config['mes_url'], factory_code=self.config['factory_code'],
-            prod_line_code=self.config['prod_line_code'], timeout=self.config.get('mes_timeout', 8),
-            authorization=self.config.get('mes_authorization', ''),
-            custom_headers=self.config.get('mes_headers', {}))
+        self._custom_client = client is not None
+        self._config_lock = threading.Lock()
+        timeout = configured_mes_timeout(self.config)
+        self.client = client or self._build_client(self.config, timeout=timeout)
         self.wake = threading.Event()
         self.last_agv = None
         self._schema_lock = threading.Lock()
@@ -43,6 +76,62 @@ class Gateway(CommunicationMixin):
         with self.db() as db:
             db.execute("UPDATE tasks SET state='unknown', result=? WHERE state='running'",
                        (json.dumps({'success': False, 'error': '网关执行期间重启，MES 结果需人工核对'}, ensure_ascii=False),))
+
+    @staticmethod
+    def _build_client(config, *, timeout=None):
+        return YfpoSoapMesClient(
+            base_url=config['mes_url'], factory_code=config['factory_code'],
+            prod_line_code=config['prod_line_code'],
+            timeout=configured_mes_timeout(config) if timeout is None else timeout,
+            authorization=config.get('mes_authorization', ''),
+            custom_headers=config.get('mes_headers', {}))
+
+    def _write_config_file(self, new_config):
+        temporary = self.directory / ('gateway-' + uuid.uuid4().hex + '.tmp')
+        try:
+            temporary.write_text(json.dumps(new_config, ensure_ascii=False, indent=2), encoding='utf-8')
+            temporary.replace(self.directory / 'gateway.json')
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _apply_client_config(self, previous_config, new_config):
+        timeout = configured_mes_timeout(new_config)
+        if self._custom_client:
+            if hasattr(self.client, 'set_timeout'):
+                self.client.set_timeout(timeout)
+            elif hasattr(self.client, 'timeout'):
+                self.client.timeout = timeout
+            return
+        connection_keys = ('mes_url', 'factory_code', 'prod_line_code', 'mes_authorization', 'mes_headers')
+        if all(previous_config.get(k) == new_config.get(k) for k in connection_keys) and hasattr(self.client, 'set_timeout'):
+            self.client.set_timeout(timeout)
+        else:
+            self.client = self._build_client(new_config, timeout=timeout)
+
+    def timeout_config(self):
+        with self._config_lock:
+            timeout = configured_mes_timeout(self.config)
+        return {
+            'success': True,
+            'mes_timeout': timeout,
+            'mes_timeout_min': MES_TIMEOUT_MIN,
+            'mes_timeout_max': MES_TIMEOUT_MAX,
+            'mes_timeout_default': DEFAULT_MES_TIMEOUT,
+        }
+
+    def update_timeout(self, raw_timeout):
+        timeout = parse_mes_timeout(raw_timeout)
+        with self._config_lock:
+            previous = dict(self.config)
+            new = {**self.config, 'mes_timeout': timeout}
+            self._write_config_file(new)
+            self.config = new
+            self._apply_client_config(previous, new)
+        return {
+            'success': True,
+            'mes_timeout': timeout,
+            'message': f'MES 响应超时已保存为 {timeout}s，立即生效',
+        }
 
     @contextmanager
     def db(self):
@@ -173,8 +262,17 @@ class Gateway(CommunicationMixin):
                     return reply('403 Forbidden', {'error': '请求来源不正确'})
                 if path == '/local/config':
                     if env['REQUEST_METHOD'] == 'GET':
-                        return reply('200 OK', {k: self.config.get(k, '') for k in
-                            ['mes_url','factory_code','prod_line_code','mes_timeout']})
+                        with self._config_lock:
+                            cfg_snapshot = dict(self.config)
+                        return reply('200 OK', {
+                            'mes_url': cfg_snapshot.get('mes_url', ''),
+                            'factory_code': cfg_snapshot.get('factory_code', ''),
+                            'prod_line_code': cfg_snapshot.get('prod_line_code', ''),
+                            'mes_timeout': configured_mes_timeout(cfg_snapshot),
+                            'mes_timeout_min': MES_TIMEOUT_MIN,
+                            'mes_timeout_max': MES_TIMEOUT_MAX,
+                            'mes_timeout_default': DEFAULT_MES_TIMEOUT,
+                        })
                     if env['REQUEST_METHOD'] == 'POST':
                         size = int(env.get('CONTENT_LENGTH') or 0)
                         if not 0 < size <= 16384:
@@ -183,20 +281,24 @@ class Gateway(CommunicationMixin):
                         address = str(body.get('mes_url', '')).strip()
                         if urlparse(address).scheme not in {'http','https'} or not urlparse(address).hostname:
                             raise ValueError('请输入有效 MES HTTP/HTTPS 地址')
-                        timeout = int(body.get('mes_timeout', 8))
-                        if not 1 <= timeout <= 120:
-                            raise ValueError('超时范围为 1 至 120 秒')
-                        new = {**self.config, 'mes_url':address, 'mes_timeout':timeout,
-                               'factory_code':str(body.get('factory_code','')).strip(),
-                               'prod_line_code':str(body.get('prod_line_code','')).strip()}
-                        if not new['factory_code'] or not new['prod_line_code']:
-                            raise ValueError('工厂编码和产线编码不能为空')
-                        if body.get('mes_authorization'):
-                            new['mes_authorization'] = str(body['mes_authorization'])
-                        temporary = self.directory / ('gateway-' + uuid.uuid4().hex + '.tmp')
-                        temporary.write_text(json.dumps(new,ensure_ascii=False,indent=2),encoding='utf-8')
-                        temporary.replace(self.directory / 'gateway.json')
-                        return reply('200 OK', {'success':True,'message':'配置已保存，重启网关后生效；空白认证保留原值'})
+                        timeout = parse_mes_timeout(body.get('mes_timeout', DEFAULT_MES_TIMEOUT))
+                        with self._config_lock:
+                            previous = dict(self.config)
+                            new = {**self.config, 'mes_url':address, 'mes_timeout':timeout,
+                                   'factory_code':str(body.get('factory_code','')).strip(),
+                                   'prod_line_code':str(body.get('prod_line_code','')).strip()}
+                            if not new['factory_code'] or not new['prod_line_code']:
+                                raise ValueError('工厂编码和产线编码不能为空')
+                            if body.get('mes_authorization'):
+                                new['mes_authorization'] = str(body['mes_authorization'])
+                            self._write_config_file(new)
+                            self.config = new
+                            self._apply_client_config(previous, new)
+                        return reply('200 OK', {
+                            'success': True,
+                            'mes_timeout': timeout,
+                            'message': f'配置已保存并立即生效（MES 超时 {timeout}s）；空白认证保留原值',
+                        })
                 if path == '/local/query' and env['REQUEST_METHOD'] == 'POST':
                     size = int(env.get('CONTENT_LENGTH') or 0)
                     if not 0 < size <= 4096:
@@ -283,6 +385,17 @@ class Gateway(CommunicationMixin):
             if path == '/api/communication/events' and env['REQUEST_METHOD'] == 'GET':
                 after = parse_qs(env.get('QUERY_STRING', '')).get('after', ['0'])[0]
                 return reply('200 OK', self.communication_events_since(after))
+            if path == '/api/communication/config':
+                if env['REQUEST_METHOD'] == 'GET':
+                    return reply('200 OK', self.timeout_config())
+                if env['REQUEST_METHOD'] == 'POST':
+                    length = int(env.get('CONTENT_LENGTH') or 0)
+                    if not 0 < length <= 16384:
+                        raise ValueError('请求大小不合法')
+                    body = json.loads(env['wsgi.input'].read(length))
+                    if not isinstance(body, dict):
+                        raise ValueError('请求必须是 JSON 对象')
+                    return reply('200 OK', self.update_timeout(body.get('mes_timeout')))
             if path in ('/api/communication/mode', '/api/communication/reply') and env['REQUEST_METHOD'] == 'POST':
                 length = int(env.get('CONTENT_LENGTH') or 0)
                 if not 0 < length <= 16384:

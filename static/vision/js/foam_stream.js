@@ -12,7 +12,8 @@
   const setText=(id,value)=>{const el=$(id);if(el&&el.textContent!==value)el.textContent=value;};
   const recipeId=()=>selectedRecipe?Number(selectedRecipe):null;
   const durationLabel=r=>r?.foam_duration_seconds?` · ${r.foam_duration_seconds}秒`:'';
-  const recipeLabel=r=>`${r.recipe_name} · ${r.foam_algorithm==='rack_4'?'四层':'二/三层'} · ${r.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(r)}`;
+  const algoLabel=a=>a==='rack_5'?'五层':a==='rack_4'?'四层':'二/三层';
+  const recipeLabel=r=>`${r.recipe_name} · ${algoLabel(r.foam_algorithm)} · ${r.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(r)}`;
   function updateRecipeHint(){
     $('recipe').disabled=recipeBusy||opening;
     $('recipe-hint').textContent=mode==='live'&&!manual
@@ -20,7 +21,7 @@
       : '此处选择仅用于调试；退出相机调试后，自动恢复使用默认视觉配方。';
   }
   const waitForFrame=async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,20));};
-  const labels={NORMAL:'正常展开',FALLEN:'泡棉 NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'};
+  const labels={NORMAL:'有泡棉 OK',FALLEN:'泡棉 NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'};
   const clock=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}`;
   function error(message='') { setText('error',message); $('error').hidden=!message; }
   async function request(path, body, method='POST') {
@@ -45,7 +46,7 @@
     const r=data.result;
     const selection=data.selection||r;
     if(selection?.foam_color){
-      setText('profile-name',`${selection.recipe_name} · ${selection.foam_algorithm==='rack_4'?'四层':'二/三层'} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(selection)}`);
+      setText('profile-name',`${selection.recipe_name} · ${algoLabel(selection.foam_algorithm)} · ${selection.foam_color==='white'?'白色':'灰色'}泡棉${durationLabel(selection)}`);
       const key=`${selection.recipe_id}:${selection.foam_algorithm}:${selection.foam_color}:${selection.foam_duration_seconds||''}`;
       if(config.selectionKey&&config.selectionKey!==key)resetDisplay();
       config.selectionKey=key;
@@ -60,14 +61,22 @@
     if($('verdict').className!==verdictClass)$('verdict').className=verdictClass;
     const missing=Object.values(r.sides||{}).some(s=>s.defect_type==='MISSING');
     setText('verdict-text',isNg(r.state)?(missing?'NG · 检出缺棉':'NG · 泡棉异常'):'OK');
-    setText('verdict-reason',r.state==='NORMAL'?'左右泡棉均通过多帧确认。':r.state==='UNKNOWN'?'未确认左右两边均有泡棉，判为 NG。':'检测到缺棉或完全倒伏，判为 NG。');
+    const isEarlySingle=['earliest_stable_frame','first_frame_only'].includes(r.window?.policy);
+    const selectedFrameNo=(r.window?.selected_frame_id ?? r.frame_id ?? 0)+1;
+    const skippedCount=Array.isArray(r.window?.skipped_frames)?r.window.skipped_frames.length:0;
+    const normalReason=isEarlySingle
+      ? (skippedCount>0
+        ? `已跳过 ${skippedCount} 帧异常首帧，采用第 ${selectedFrameNo} 帧判定，左右均检测到泡棉。`
+        : `最早稳态帧判定（第 ${selectedFrameNo} 帧），左右均检测到泡棉。`)
+      : '左右泡棉均通过多帧确认。';
+    setText('verdict-reason',r.state==='NORMAL'?normalReason:r.state==='UNKNOWN'?'未确认左右两边均有泡棉，判为 NG。':r.detection_mode==='presence_only'?'至少一侧未检测到泡棉，判为 NG。':'检测到缺棉或完全倒伏，判为 NG。');
     for(const side of ['left','right']) {
       const s=r.sides[side];if(!s)continue;
       const visual=s.state;
-      setText(side,isNg(visual)&&s.defect_type==='MISSING'?'缺棉 NG':r.foam_algorithm==='rack_4'?`${{NORMAL:'OK',FALLEN:'NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'}[visual]}`:labels[s.state]||'未识别 NG');
+      setText(side,isNg(visual)&&s.defect_type==='MISSING'?'缺棉 NG':(r.foam_algorithm==='rack_4'||r.foam_algorithm==='rack_5')?`${{NORMAL:'OK',FALLEN:'NG',UNKNOWN:'未识别 NG',NG:'泡棉 NG'}[visual]}`:labels[s.state]||'未识别 NG');
       setText(`${side}-detail`,s.state==='UNKNOWN'&&s.observation!=='UNKNOWN'?`${labels[s.observation]}，确认 ${s.votes}/3 帧`:s.reason||'等待确认');
     }
-    setText('view',r.registration.status==='REGISTERED'?`${r.registration.view==='far'?'远端':r.registration.view==='near'?'近端':r.registration.view} · 已定位`:'定位不足');
+    setText('view',r.registration.status==='NOT_REQUIRED'?'左右泡棉有无检测 · 无需料架定位':r.registration.status==='REGISTERED'?`${r.registration.view==='far'?'远端':r.registration.view==='near'?'近端':r.registration.view} · 已定位`:'定位不足');
     setText('latency',`${r.elapsed_ms.toFixed(1)} ms`);
     const now=performance.now();if(previousFrameAt&&playing)setText('fps',`${(1000/(now-previousFrameAt)).toFixed(1)} fps`);previousFrameAt=now;
     if(mode==='video'&&metadata){setText('time',`${clock(r.timestamp)} / ${clock(metadata.duration)}`);$('seek').value=r.frame_id;setText('frame',`第 ${r.frame_id+1} 帧`);}
@@ -161,7 +170,10 @@
         :'暂无有效检测结果，请检查相机连接、配方及算法状态';
       invalidateLive(reason);
     }else{
-      setText('fps',effectiveManual?`${data.processing_fps.toFixed(1)} fps`:'录像逐帧分析');
+      const f0Ms=data.result?.timing?.trigger_to_frame0_ms;
+      const frameNo=(data.result?.window?.selected_frame_id ?? data.result?.frame_id ?? 0)+1;
+      const triggerSummary=f0Ms!=null?`首帧 ${f0Ms} ms · 第 ${frameNo} 帧`:'最早稳态帧分析';
+      setText('fps',effectiveManual?`${data.processing_fps.toFixed(1)} fps`:triggerSummary);
     }
     if(!showImage) {
       if(!$('image').hidden)$('image').hidden=true;

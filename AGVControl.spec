@@ -64,7 +64,7 @@ pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
-    a.scripts,
+    [*a.scripts[:-1], ('frozen_agv_role', str(Path('tools/frozen_agv_role.py').resolve()), 'PYSOURCE'), a.scripts[-1]],
     [],
     exclude_binaries=True,
     name='AGVControl',
@@ -80,8 +80,16 @@ exe = EXE(
     entitlements_file=None,
     contents_directory='.',
 )
+external_exe = EXE(
+    pyz,
+    [*a.scripts[:-1], ('frozen_external_role', str(Path('tools/frozen_external_role.py').resolve()), 'PYSOURCE'), a.scripts[-1]],
+    [], exclude_binaries=True, name='ExternalControl', debug=False,
+    bootloader_ignore_signals=False, strip=False, upx=False, console=True,
+    disable_windowed_traceback=False, contents_directory='.',
+)
 coll = COLLECT(
     exe,
+    external_exe,
     a.binaries,
     a.datas,
     strip=False,

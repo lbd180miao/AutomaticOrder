@@ -32,7 +32,7 @@ def transform_points(measurement, context, config):
         converted.append({'name': point['name'], 'success': xyz is not None,
                           'xyz': xyz, 'status': point.get('status', '')})
     count = sum(p['success'] for p in converted)
-    minimum = 2 if config.get('rack_layers') == 4 else len(names)
+    minimum = len(names)
     success = bool(measurement.get('success') and count >= minimum)
     return {'success': success, 'coordinateSystem': 'robot_base', 'unit': 'mm',
             'output_mode': OUTPUT_MODE, 'points': converted,

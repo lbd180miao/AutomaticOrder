@@ -34,12 +34,16 @@ try {
     $env:FOAM_STREAM_AUTO_START = 'false'
     & $Python -c "import PyInstaller, django; print('Build dependencies available')"
     if ($LASTEXITCODE -ne 0) { throw 'Missing build dependencies' }
+    & $Python -c "import sys; sys.path.insert(0, 'tools'); from package_halcon import runtime_source; print('HALCON runtime:', runtime_source())"
+    if ($LASTEXITCODE -ne 0) { throw 'Missing HALCON deployment runtime' }
     & $Python manage.py check
     if ($LASTEXITCODE -ne 0) { throw 'Django configuration check failed' }
     & $Python manage.py makemigrations --check --dry-run
     if ($LASTEXITCODE -ne 0) { throw 'Model changes require migrations before packaging' }
     & $Python -m unittest rvc_service.test_reconnect
     if ($LASTEXITCODE -ne 0) { throw '3D camera reconnection regression checks failed' }
+    & $Python -m unittest tests_machine_license
+    if ($LASTEXITCODE -ne 0) { throw 'Machine license checks failed' }
     & $Python tools/run_packaging_tests.py
     if ($LASTEXITCODE -ne 0) { throw 'Rivet and dual-default regression checks failed' }
 
@@ -77,7 +81,7 @@ try {
     & $Python tools/verify_rivet_release.py $Output
     if ($LASTEXITCODE -ne 0) { throw 'Packaged rivet/default-routing regressions failed' }
 
-    & $Python tools/smoke_release_pages.py @auditArgs
+    & $Python tools/smoke_licensed_release.py @auditArgs
     if ($LASTEXITCODE -ne 0) { throw 'Packaged page startup verification failed' }
     Set-Content -LiteralPath (Join-Path $Output 'BUILD_SUCCESS.txt') -Value "Verified complete deployment: $(Get-Date -Format o)" -Encoding UTF8
     Write-Host "BUILD SUCCESS: $Output" -ForegroundColor Green

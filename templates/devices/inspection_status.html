@@ -9,6 +9,7 @@
     </ul>
     <dl class="inspection-plc-values">
       <div><dt>产品条码</dt><dd data-point="product_barcode">—</dd></div>
+      <div><dt>2D 泡棉视觉检测触发</dt><dd data-plc-input="foam_trigger">—</dd></div>
 {% if not show_process %}      <div><dt>料框码 1</dt><dd data-point="rack_barcode">—</dd></div>{% endif %}
 {% if not show_process %}      <div><dt>料框码 2</dt><dd data-point="rack_barcode_2">—</dd></div>{% endif %}
 {% if not show_process %}      <div><dt>料箱 1 工作中</dt><dd data-point="rack_working">—</dd></div>{% endif %}
@@ -20,14 +21,7 @@
       <div title="{{ plc_point_meta.scan_complete.address|default:'DB2.DBX164.0' }} · Bool；False → True 时读取本次产品条码"><dt>扫码完成（{{ plc_point_meta.scan_complete.offset_text|default:'164.0' }}）</dt><dd data-point="scan_complete">—</dd></div>
     </dl>
     <div class="plc-monitor" data-url="{% url 'devices:api_plc_monitor' %}">
-      <details data-plc-direction="IN">
-        <summary>读取PLC数据</summary>
-        <table class="plc-monitor-table"><thead><tr><th>点位名称</th><th>当前值</th></tr></thead><tbody data-plc-monitor-values>
-          {% for name, point in plc_point_meta.items %}{% if point.direction == 'IN' and not point.shown_in_primary %}
-          <tr><td>{{ point.description }}</td><td data-plc-value>—</td></tr>
-          {% endif %}{% endfor %}
-        </tbody></table>
-      </details>
+      <div data-plc-direction="IN" hidden></div>
       <details data-plc-direction="OUT">
         <summary>写进PLC数据</summary>
         <table class="plc-monitor-table"><thead><tr><th>点位名称</th><th>当前值</th></tr></thead><tbody data-plc-monitor-values>

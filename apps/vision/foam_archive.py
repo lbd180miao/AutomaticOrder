@@ -11,6 +11,7 @@ from django.forms.models import model_to_dict
 
 from django.utils import timezone
 from .history_cycle import publish
+from .history_2d_paths import create_record_directory
 
 
 def root():
@@ -49,6 +50,14 @@ def save_image(image, prefix, *args, **kwargs):
 
 def record_directory(result_id, created_at=None):
     result_id = int(result_id)
+    search_root = root()
+    if created_at is not None:
+        local = timezone.localtime(created_at)
+        search_root = search_root / local.strftime('%Y/%Y%m/%Y%m%d')
+    if search_root.is_dir():
+        matched = next(search_root.glob(f'**/{result_id}.json'), None)
+        if matched is not None:
+            return matched.parent
     if created_at is not None:
         stamp = timezone.localtime(created_at).strftime('%Y-%m-%d_%H-%M-%S_%f')
         folder = root() / f'{stamp}_{result_id}'
@@ -79,9 +88,8 @@ def archive(result, data):
     record = model_to_dict(result)
     record['created_at'] = result.created_at
     record['failure_reason'] = result.failure_reason
-    stamp = timezone.localtime(result.created_at).strftime('%Y-%m-%d_%H-%M-%S_%f')
-    destination = root() / f'{stamp}_{result.pk}'
-    with tempfile.TemporaryDirectory(dir=destination.parent.parent) as staging:
+    destination = create_record_directory(root(), result.created_at, result.is_passed)
+    with tempfile.TemporaryDirectory(dir=root().parent) as staging:
         folder = Path(staging)
         saved = False
         for key, kind in [('original_image', 'original'), ('result_image', 'result')]:
@@ -99,6 +107,7 @@ def archive(result, data):
         record['images_saved'] = saved
         (folder / f'{result.pk}.json').write_text(
             json.dumps(record, ensure_ascii=False, indent=2, cls=DjangoJSONEncoder), encoding='utf-8')
+        destination.rmdir()  # publish atomically replaces the reserved empty folder.
         publish(folder, destination)
 
 

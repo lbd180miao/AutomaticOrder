@@ -118,20 +118,22 @@ class MockHandEyeProvider(HandEyeProvider):
 
 
 class MockRobotPoseProvider(RobotPoseProvider):
-    """模拟机器人位姿：三层预设拍照位（Z=600/900/1200），无旋转。"""
+    """模拟机器人位姿：五层预设拍照位（Z=600/900/1200/1500/1800），无旋转。"""
 
     def __init__(self):
         self._mock_poses = {
             1: {'X': 1000.0, 'Y': 500.0, 'Z': 600.0, 'RX': 0.0, 'RY': 0.0, 'RZ': 0.0},
             2: {'X': 1000.0, 'Y': 500.0, 'Z': 900.0, 'RX': 0.0, 'RY': 0.0, 'RZ': 0.0},
             3: {'X': 1000.0, 'Y': 500.0, 'Z': 1200.0, 'RX': 0.0, 'RY': 0.0, 'RZ': 0.0},
+            4: {'X': 1000.0, 'Y': 500.0, 'Z': 1500.0, 'RX': 0.0, 'RY': 0.0, 'RZ': 0.0},
+            5: {'X': 1000.0, 'Y': 500.0, 'Z': 1800.0, 'RX': 0.0, 'RY': 0.0, 'RZ': 0.0},
         }
 
     def get_robot_pose_dict(self, layer_no: int, recipe_id: Optional[int] = None) -> Dict[str, float]:
         if layer_no not in self._mock_poses:
             raise CoordinateTransformError(
                 EC.ROBOT_POSE_MISSING,
-                f"不支持的层号: {layer_no}（Mock 仅提供 1/2/3 层）",
+                f"不支持的层号: {layer_no}（Mock 仅提供 1/2/3/4/5 层）",
                 {'layer_no': layer_no},
             )
         logger.info(f"[MOCK] 返回第 {layer_no} 层模拟机器人位姿")

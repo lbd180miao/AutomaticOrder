@@ -360,7 +360,7 @@ class SystemBugRegressionTests(TestCase):
             self.assertEqual(float(recipe.max_offset_x),25)
 
     def test_list_rejects_invalid_filters_as_json(self):
-        for key,values in [('layer_no',['bad','-1','4','1.5']),('id',['bad','-1','0','999999999999999999999999'])]:
+        for key,values in [('layer_no',['bad','-1','6','1.5']),('id',['bad','-1','0','999999999999999999999999'])]:
             for value in values:
                 response=self.client.get('/vision/api/vision/3d/recipes/',{key:value})
                 self.assertEqual(response.status_code,400)
@@ -394,7 +394,7 @@ class WhiteBackgroundRegressionTests(SimpleTestCase):
             for i,t in enumerate([0,.2,.4,.6]):
                 result=detector.process(frame,timestamp=t,frame_id=i)
                 self.assertEqual(result['state'],UNKNOWN)
-            self.assertEqual(result['registration']['status'],'REGISTERED')
+            self.assertEqual(result['registration']['status'],'NOT_REQUIRED')
 
 
 class RecoveryRegressionTests(TestCase):

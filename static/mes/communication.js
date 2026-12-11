@@ -102,16 +102,18 @@
  $('comm-filter').addEventListener('input',records);$('comm-refresh').addEventListener('click',refresh);$('comm-close-record').addEventListener('click',()=>$('comm-record-dialog').close());
  $('comm-record-dialog').addEventListener('close',()=>document.documentElement.classList.remove('comm-detail-open'));
  const configForm=$('comm-config-form');
+ const timeoutLabel=$('comm-mes-timeout-label');
+ const timeoutSelect=configForm.elements.namedItem('mes_timeout');
  $('comm-config-open').addEventListener('click',async()=>{
   $('comm-config-dialog').showModal();$('comm-config-feedback').textContent='正在读取配置…';
   configForm.querySelector('[type=submit]').disabled=true;
-  try{const response=await fetch(root.dataset.configUrl,{cache:'no-store'});const answer=await response.json();if(!response.ok||!answer.success)throw Error(answer.error||'读取失败');configForm.elements.namedItem('gateway_url').value=answer.gateway_url;configForm.elements.namedItem('token').value='';configForm.elements.namedItem('token').required=!answer.token_configured;$('comm-config-feedback').textContent=answer.token_configured?'已配置认证，留空即可保留。':'请填写配对认证。';configForm.querySelector('[type=submit]').disabled=false;}
+  try{const response=await fetch(root.dataset.configUrl,{cache:'no-store'});const answer=await response.json();if(!response.ok||!answer.success)throw Error(answer.error||'读取失败');configForm.elements.namedItem('gateway_url').value=answer.gateway_url;configForm.elements.namedItem('token').value='';configForm.elements.namedItem('token').required=!answer.token_configured;if(timeoutLabel)timeoutLabel.hidden=!answer.mes_timeout_configurable;if(timeoutSelect&&answer.mes_timeout_configurable){const t=Number(answer.mes_timeout);timeoutSelect.value=String(Number.isInteger(t)&&t>=8&&t<=35?t:20);}$('comm-config-feedback').textContent=answer.token_configured?'已配置认证，留空即可保留。':'请填写配对认证。';configForm.querySelector('[type=submit]').disabled=false;}
   catch(e){$('comm-config-feedback').textContent=e.message;}
  });
  $('comm-config-close').addEventListener('click',()=>$('comm-config-dialog').close());
  configForm.addEventListener('submit',async event=>{
   event.preventDefault();const button=configForm.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;
-  try{const response=await fetch(root.dataset.configUrl,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':root.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify({gateway_url:configForm.elements.namedItem('gateway_url').value,token:configForm.elements.namedItem('token').value})});const answer=await response.json();if(!response.ok||!answer.success)throw Error(answer.error||'保存失败');configForm.elements.namedItem('token').value='';configForm.elements.namedItem('token').required=false;$('comm-config-feedback').textContent=answer.message;await refresh();}
+  try{const payload={gateway_url:configForm.elements.namedItem('gateway_url').value,token:configForm.elements.namedItem('token').value};if(timeoutLabel&&!timeoutLabel.hidden&&timeoutSelect)payload.mes_timeout=Number(timeoutSelect.value);const response=await fetch(root.dataset.configUrl,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':root.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify(payload)});const answer=await response.json();if(!response.ok||!answer.success)throw Error(answer.error||'保存失败');configForm.elements.namedItem('token').value='';configForm.elements.namedItem('token').required=false;if(timeoutSelect&&answer.mes_timeout!==undefined)timeoutSelect.value=String(answer.mes_timeout);$('comm-config-feedback').textContent=answer.message;await refresh();}
   catch(e){$('comm-config-feedback').textContent=e.message;}
   finally{button.disabled=false;}
  });

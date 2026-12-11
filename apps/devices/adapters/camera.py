@@ -74,12 +74,25 @@ class CameraAdapter(BaseDeviceAdapter):
                 worker.kill()
                 worker.wait(timeout=5)
 
-    def _persistent_capture(self, command, payload, result_path):
-        cls = type(self)
+    @classmethod
+    def is_worker_warm(cls):
+        with cls._capture_lock:
+            return cls._worker is not None and cls._worker.poll() is None
+
+    @staticmethod
+    def _worker_payload_key(payload):
         key_payload = {k: v for k, v in payload.items() if k != 'result_path'}
         feature = Path(payload['feature_file'])
         key_payload['feature_mtime'] = feature.stat().st_mtime_ns if feature.is_file() else None
-        key = json.dumps(key_payload, sort_keys=True)
+        return json.dumps(key_payload, sort_keys=True)
+
+    def _persistent_capture(self, command, payload, result_path, *, request_extra=None, timeout=30, halt_event=None):
+        cls = type(self)
+        key = cls._worker_payload_key(payload)
+        action = (request_extra or {}).get('action')
+        request = {'result_path': str(result_path)}
+        if request_extra:
+            request.update(request_extra)
         for attempt in range(2):
             if cls._worker is None or cls._worker.poll() is not None or cls._worker_key != key:
                 cls.close_worker()
@@ -93,15 +106,20 @@ class CameraAdapter(BaseDeviceAdapter):
                 cls._worker_key = key
             worker = cls._worker
             try:
-                worker.stdin.write(json.dumps({'result_path': str(result_path)}) + '\n')
+                worker.stdin.write(json.dumps(request) + '\n')
                 worker.stdin.flush()
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
+                    if halt_event is not None and halt_event.is_set():
+                        cls.close_worker()
+                        raise RuntimeError('相机请求已取消')
                     if result_path.is_file():
                         result = json.loads(result_path.read_text(encoding='utf-8'))
                         if not result.get('success'):
                             cls.close_worker()
                             raise RuntimeError(result.get('error', '相机取图失败'))
+                        if action in ('warmup', 'stop_grabbing'):
+                            return result
                         value = result['image_path']
                         if isinstance(value, dict) and value.get('shared_memory'):
                             from multiprocessing.shared_memory import SharedMemory
@@ -117,7 +135,7 @@ class CameraAdapter(BaseDeviceAdapter):
                     time.sleep(0.01)
                 else:
                     cls.close_worker()
-                    raise RuntimeError('相机捕获超时(30秒)，采集进程已重置')
+                    raise RuntimeError(f'相机捕获超时({timeout}秒)，采集进程已重置')
             except (BrokenPipeError, OSError, ValueError):
                 pass
             cls.close_worker()
@@ -344,7 +362,7 @@ class CameraAdapter(BaseDeviceAdapter):
                     import sys
                     sys.stderr.write(f'Warning: Failed to close camera: {close_exc}\n')
 
-    def acquire_frame(self, camera_code, task_type, *, continuous=False):
+    def _build_stream_payload(self, *, continuous=True):
         config = getattr(settings, 'AUTOMATIC_ORDER', {}).get('HIK_CAMERA', {})
         output = Path(settings.MEDIA_ROOT) / 'hik_captures'
         output.mkdir(parents=True, exist_ok=True)
@@ -357,13 +375,72 @@ class CameraAdapter(BaseDeviceAdapter):
                        format=config.get('FORMAT', 'PNG'), quality=config.get('QUALITY', 5),
                        sdk_lib_dir=str(config.get('SDK_LIB_DIR') or ''), raw_frame=True,
                        continuous=continuous)
-        result_path = output / ('.raw_' + uuid.uuid4().hex + '.json')
         command = ([sys.executable, '--hik-capture'] if getattr(sys, 'frozen', False)
                    else [sys.executable, '-m', 'apps.devices.adapters.hik_capture_worker'])
+        return command, payload, output
+
+    def warm_worker(self, camera_code, task_type, *, continuous=True, halt_event=None):
+        """Open the persistent worker and device in hot standby without GigE streaming."""
+        cls = type(self)
+        command, payload, output = self._build_stream_payload(continuous=continuous)
+        key = cls._worker_payload_key(payload)
+        with cls._capture_lock:
+            if cls._worker is not None and cls._worker.poll() is None and cls._worker_key == key:
+                return {'success': True, 'warmed': True, 'already_warm': True}
+            result_path = output / ('.warm_' + uuid.uuid4().hex + '.json')
+            try:
+                return self._persistent_capture(
+                    command, payload, result_path,
+                    request_extra={'action': 'warmup'}, timeout=15, halt_event=halt_event,
+                )
+            finally:
+                result_path.unlink(missing_ok=True)
+
+    def stop_grabbing(self):
+        """Stop active GigE streaming while keeping the camera worker hot in standby."""
+        cls = type(self)
+        with cls._capture_lock:
+            worker = cls._worker
+            if worker is None or worker.poll() is not None:
+                return False
+            output = Path(settings.MEDIA_ROOT) / 'hik_captures'
+            output.mkdir(parents=True, exist_ok=True)
+            result_path = output / ('.stop_' + uuid.uuid4().hex + '.json')
+            try:
+                worker.stdin.write(json.dumps({
+                    'action': 'stop_grabbing',
+                    'result_path': str(result_path),
+                }) + '\n')
+                worker.stdin.flush()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if result_path.is_file():
+                        result = json.loads(result_path.read_text(encoding='utf-8'))
+                        if result.get('success'):
+                            return True
+                        break
+                    if worker.poll() is not None:
+                        break
+                    time.sleep(0.01)
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+            finally:
+                result_path.unlink(missing_ok=True)
+            cls.close_worker()
+            return False
+
+    def acquire_frame(self, camera_code, task_type, *, continuous=False, clear_buffer=False):
+        command, payload, output = self._build_stream_payload(continuous=continuous)
+        result_path = output / ('.raw_' + uuid.uuid4().hex + '.json')
         with type(self)._capture_lock:
             try:
                 if type(self)._stream_active and not continuous:
                     raise RuntimeError('2D 相机连续检测运行中，请在视频工作台查看画面或先停止连续检测')
+                if clear_buffer:
+                    return self._persistent_capture(
+                        command, payload, result_path,
+                        request_extra={'clear_buffer': True},
+                    )
                 return self._persistent_capture(command, payload, result_path)
             finally:
                 result_path.unlink(missing_ok=True)

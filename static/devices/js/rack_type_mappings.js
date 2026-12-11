@@ -8,7 +8,7 @@
   let pending = false;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
   function report(message, error = false) { feedback.textContent = message; feedback.classList.toggle('is-error', error); }
-  const layerCount = value => ({'两层':2, '三层':3, '五层':5}[value] ?? String(value || '').replace(/层$/, ''));
+  const layerCount = value => ({'两层':2, '三层':3, '四层':4, '五层':5}[value] ?? String(value || '').replace(/层$/, ''));
   function render() {
     const filtered = items.filter(row => row.pkg_type_code.toLowerCase().includes(query.value.trim().toLowerCase()));
     document.getElementById('mapping-count').textContent = `${filtered.length} 条映射`;
@@ -19,8 +19,8 @@
     if (!response.ok) throw new Error('映射库读取失败，请刷新重试');
     const data = await response.json();
     items = data.items;
-    const standard = ['2LayerRack', '3LayerRack', '5LayerRack'];
-    items.sort((a,b) => (standard.includes(a.pkg_type_code) ? standard.indexOf(a.pkg_type_code) : 4) - (standard.includes(b.pkg_type_code) ? standard.indexOf(b.pkg_type_code) : 4));
+    const standard = ['2LayerRack', '3LayerRack', '4LayerRack', '5LayerRack'];
+    items.sort((a,b) => (standard.includes(a.pkg_type_code) ? standard.indexOf(a.pkg_type_code) : standard.length) - (standard.includes(b.pkg_type_code) ? standard.indexOf(b.pkg_type_code) : standard.length));
     document.getElementById('mapping-target').textContent = `${data.target} · ${data.data_type}`;
     render();
   }

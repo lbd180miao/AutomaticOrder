@@ -31,7 +31,7 @@ CODE_SEAL_GEN_BIN     = '20260803'
 RACK_STATUS_LABELS    = {1: '可用', 0: '禁用', 2: '隔离', 9: '不可用'}
 
 
-def _make_zeep_client(wsdl_url: str, timeout: int = 8,
+def _make_zeep_client(wsdl_url: str, timeout: int = 20,
                       authorization: str = '', custom_headers: dict | None = None):
     """
     创建 zeep Client：
@@ -59,7 +59,7 @@ class YfpoSoapMesClient(MesClient):
     """对接 YFPO MES BaseService.svc 的 zeep SOAP 客户端。"""
 
     def __init__(self, base_url: str, factory_code: str, prod_line_code: str, *,
-                 timeout: int = 8,
+                 timeout: int = 20,
                  soap_action: str = '',          # zeep 自动读 WSDL，此参数保留但不使用
                  content_type: str = '',         # zeep 自动设置，此参数保留但不使用
                  authorization: str = '',

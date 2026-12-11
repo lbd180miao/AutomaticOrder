@@ -30,8 +30,7 @@ def local_snapshot():
         pkg_type_code = binding.mes_pkg_type_code if binding and binding.rack_code else ''
         mapping = PkgTypeMapping.objects.filter(pkg_type_code=pkg_type_code).first() if pkg_type_code else None
         layers = layer_count(mapping.rack_type) if mapping else None
-        type_label = ({2: '二层料架', 3: '三层料架', 4: '四层料架', 5: '五层料架'}.get(
-            layers, f'{layers}层料架') if layers else pkg_type_code)
+        type_label = str(layers) if layers else pkg_type_code
         products = list(binding.product_items) if binding else []
         # Show accepted scans immediately, including rack-less scans still queued
         # for local staging. Binding status remains owned by the stored record.
@@ -67,9 +66,9 @@ def local_snapshot():
 def inspection_snapshot(sample, fresh):
     """One display snapshot; live observations never create business bindings."""
     data = local_snapshot()
-    values = sample.get('values', {}) if fresh else {}
+    values = sample.get('values', {})
     for name in data['barcodes']:
-        # Persisted rounds are business history, not a current PLC reading.
+        # Retain the last actual reading across transport/decode errors.
         data['barcodes'][name] = values.get(name) or ''
     for rack in data['racks']:
         suffix = '_2' if rack['slot'] == 2 else ''

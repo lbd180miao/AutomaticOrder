@@ -66,6 +66,10 @@ def _parse_record(meta_path):
         error=data.get('error', ''),
         frame_count=data.get('frame_count'),
         recorded_fps=recorded_fps,
+        capture_seconds=data.get('capture_seconds'),
+        analysis_policy=data.get('analysis_policy'),
+        selected_frame_id=data.get('selected_frame_id'),
+        trigger_to_frame0_ms=data.get('trigger_to_frame0_ms'),
         result_detail=result_detail,
         available=video.is_file() and not video.is_symlink(),
         video_path=str(video.resolve()),
@@ -77,7 +81,7 @@ def _parse_record(meta_path):
 def recordings(query_date=None):
     rows = []
     for folder in configured_video_2d_dirs():
-        for path in folder.glob('foam_trigger_*.json'):
+        for path in folder.rglob('foam_trigger_*.json'):
             if not NAME.fullmatch(path.stem) or path.is_symlink():
                 continue
             try:
@@ -99,7 +103,8 @@ def resolve_record(token):
         roots = {folder.resolve() for folder in configured_video_2d_dirs()}
         if (path.suffix != '.avi' or not NAME.fullmatch(path.stem)
                 or path.is_symlink() or meta_path.is_symlink()
-                or path.parent.resolve() not in roots
+                or not any(path.resolve().is_relative_to(root) for root in roots)
+                or not any(meta_path.resolve().is_relative_to(root) for root in roots)
                 or not (path.is_file() or meta_path.is_file())):
             raise ValueError
         return path, meta_path

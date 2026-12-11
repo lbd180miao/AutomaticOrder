@@ -50,10 +50,11 @@ def robot_point_difference(current, reference, context):
     if (reference or {}).get('version') == 'rivet_relative_v1':
         raise ValueError('旧参考点模板不能用于横杆坐标补偿，请重新示教')
     names = tuple(p['name'] for p in ((reference or {}).get('measurement') or {}).get('points', []))
-    if names not in (('P1',), ('P1', 'P2'), ('P1', 'P2', 'P3')):
-        raise ValueError('标准模板横杆点必须为 P1、P1/P2 或 P1/P2/P3')
+    if names not in (('P1',), ('P1', 'P2'), ('P1', 'P2', 'P3'), ('P1', 'P2', 'P3', 'P4')):
+        raise ValueError('标准模板横杆点必须为 P1、P1/P2、P1/P2/P3 或 P1/P2/P3/P4')
 
-    partial = (reference or {}).get('config', {}).get('rack_layers') == 4
+    rack_layers = (reference or {}).get('config', {}).get('rack_layers')
+    partial = rack_layers in (4, 5)
     from .rack_rivet import resolve_point_xyz
     ref_measurement = reference['measurement']
     standard_valid = {p['name'] for p in ref_measurement['points']
@@ -61,7 +62,8 @@ def robot_point_difference(current, reference, context):
     active = [p['name'] for p in (current or {}).get('points', [])
               if resolve_point_xyz(p, current) is not None and p['name'] in standard_valid]
     if partial and len(active) < 2:
-        raise ValueError('四层料架至少需要两个模板与当前帧均有效的同编号铆钉')
+        layer_label = '五层' if rack_layers == 5 else '四层'
+        raise ValueError(f'{layer_label}料架至少需要两个模板与当前帧均有效的同编号铆钉')
     selected = tuple(n for n in names if n in active) if partial else names
 
     def points(measurement):

@@ -108,7 +108,7 @@ class AutomaticRowsTests(TestCase):
             self.assertEqual(result['pixels'],[None,None,None])
             sampler.assert_not_called()
 
-    def test_geometry_is_scored_without_absolute_pixel_gates(self):
+    def test_geometry_accepts_tilt_but_rejects_noncollinear_rows(self):
         scenarios = [
             [(50,100),(500,180),(1050,260),(130,450),(580,530),(1130,610)],
             [(300,300),(800,350),(1300,300),(300,500),(800,500),(1300,500)],
@@ -121,6 +121,10 @@ class AutomaticRowsTests(TestCase):
                     cv2.circle(image,(x,y),15,180,-1)
                     cv2.circle(image,(x,y),6,35,-1)
                 result = detect_rows(image)
+                if centers[1] == (800,350):
+                    self.assertFalse(result['success'],result)
+                    self.assertEqual(result['rows'], {})
+                    continue
                 self.assertTrue(result['success'],result)
                 actual = result['rows']['top']+result['rows']['bottom']
                 self.assertEqual(len({(p['u'],p['v']) for p in actual}),6)

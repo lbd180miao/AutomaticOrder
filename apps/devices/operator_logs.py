@@ -111,7 +111,7 @@ def local_message(row):
     context = row.context if isinstance(row.context, dict) else {}
     cause, action, outcome = plain(row.cause), plain(row.action), plain(row.outcome)
     if code.startswith('foam.decision.') and not code.endswith('.ended'):
-        message = ('检测到泡棉倒伏，本次判定不合格。' if row.level == 'ERROR' else
+        message = ('未确认左右均有泡棉，本次判定不合格。' if row.level == 'ERROR' else
                    '暂时无法判断泡棉状态，正在等待清晰、稳定的图像。' if row.level == 'WARN' else
                    '本次泡棉检测正常。')
         if context.get('raw_state') == 'UNKNOWN' and context.get('effective_result') == 'OK':
@@ -122,7 +122,7 @@ def local_message(row):
             names = {'left': '左侧', 'right': '右侧', 'front': '前侧', 'back': '后侧'}
             fallen = [names.get(name, '检测区域') for name, info in sides.items() if info.get('state') == 'FALLEN']
             if fallen:
-                message += '倒伏位置：' + '、'.join(fallen) + '。'
+                message += '未通过区域：' + '、'.join(fallen) + '。'
             from .failure_reasons import failure_reason, diagnostic_text
             reason = failure_reason(data, '')
             if reason:

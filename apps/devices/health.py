@@ -1,5 +1,6 @@
 """Per-process, single-flight heartbeat snapshots; no production writes."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 import threading
@@ -138,6 +139,71 @@ def _run(key, spec):
             close_old_connections()
 
 
+def _external_spec():
+    from apps.mes.remote_client import config as gateway_config
+    try:
+        gateway_address = str(gateway_config()['gateway_url']).strip()
+        if not gateway_address:
+            raise ValueError('empty gateway_url')
+        spec = dict(kind='external', name='外部电脑', address=gateway_address)
+    except (OSError, ValueError, KeyError):
+        spec = dict(kind='external', name='外部电脑', address='192.168.3.10:8001',
+                    blocked='unconfigured', reason='未配置外部电脑通信地址或认证，请检查 agv_gateway.json')
+    spec['simulated'] = False
+    return spec
+
+
+def is_agv_deployment():
+    """Return True when running as the AGV computer role paired with an external PC."""
+    build_role = getattr(sys, '_automatic_order_build_role', None)
+    if build_role in ('agv', 'external'):
+        return build_role == 'agv'
+    if getattr(settings, 'MES_ONLY_UI', False):
+        return False
+    path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'deployment.json'
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            if isinstance(data, dict):
+                return data.get('role') == 'agv'
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+def external_status(*, trigger_probe=True):
+    """Return the latest non-blocking online status of the paired external computer."""
+    spec = _external_spec()
+    key = json.dumps(spec, sort_keys=True)
+    with _lock:
+        entry = _entries.setdefault(key, dict(running=False, completed=0, checked_at=None, last_online=None))
+        age = time.monotonic() - entry['completed']
+        if trigger_probe and not entry['running'] and (entry['completed'] == 0 or age >= INTERVAL):
+            entry['running'] = True
+            threading.Thread(target=_run, args=(key, spec), daemon=True).start()
+        result = dict(entry.get('result') or {'state': 'offline', 'detail': '尚未检测到设备，后台持续检测中'})
+        if entry['completed'] and age > STALE_AFTER:
+            result.update(state='offline', detail='设备心跳已超时，已判定离线，后台持续检测中')
+        return {
+            'name': spec['name'],
+            'kind': 'external',
+            'address': spec['address'] or '未配置',
+            'checked_at': entry['checked_at'],
+            'last_online': entry['last_online'],
+            **result,
+        }
+
+
+def external_heartbeat_gate(*, trigger_probe=True):
+    """Return (allowed, detail) for sending host -> PLC heartbeat on this computer."""
+    if not is_agv_deployment():
+        return True, ''
+    status = external_status(trigger_probe=trigger_probe)
+    if status.get('state') == 'online':
+        return True, ''
+    return False, str(status.get('detail') or '外部电脑不在线')
+
+
 def snapshot():
     conf = settings.AUTOMATIC_ORDER
     plcs = Device.objects.filter(device_type='PLC').order_by('code')
@@ -157,13 +223,7 @@ def snapshot():
         specs[0].update(blocked='disabled', reason='PLC 已在设备配置中禁用')
     elif (plc.protocol or 'S7').upper() not in ('S7', 'S7COMM'):
         specs[0].update(blocked='unconfigured', reason=f'不支持的 PLC 协议：{plc.protocol}，需要 S7')
-    from apps.mes.remote_client import config as gateway_config
-    try:
-        gateway_address = gateway_config()['gateway_url']
-        specs.append(dict(kind='external', name='外部电脑', address=gateway_address))
-    except (OSError, ValueError, KeyError):
-        specs.append(dict(kind='external', name='外部电脑', address='192.168.3.10:8001',
-                          blocked='unconfigured', reason='未配置外部电脑通信地址或认证，请检查 agv_gateway.json'))
+    specs.append(_external_spec())
     rows = []
     with _lock:
         for spec in specs:

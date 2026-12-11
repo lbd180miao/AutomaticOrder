@@ -17,8 +17,17 @@ INVALID_EMPTY_PLACEHOLDERS = {
     '-', '--', '——', 'UNDEFINED', 'VOID', 'BLANK', '?', '???',
 }
 
+# PLC 料框码重置关键字集合（统一转大写比较；扫码前重置用，不提交 MES）
+RACK_RESET_KEYWORDS = {'', 'NOREAD', 'ABCD', '空料架'}
+
 # 字符集正则表达式：仅允许字母、数字、下划线、中划线
 BARCODE_PATTERN = re.compile(r'^[A-Za-z0-9_-]+$')
+
+
+def is_rack_reset_keyword(raw_code: Optional[str]) -> bool:
+    """判断料框码是否为 PLC 重置/无效关键字（空、NoRead、ABCD、空料架）。"""
+    code = (str(raw_code or '')).strip()
+    return not code or code.upper() in RACK_RESET_KEYWORDS
 
 
 class BarcodeErrorType:
@@ -55,12 +64,12 @@ def validate_rack_barcode(
     """
     code = (str(raw_code or '')).strip()
 
-    # 1. 空码校验
-    if not code or code.upper() in INVALID_EMPTY_PLACEHOLDERS:
+    # 1. 空码 / 重置关键字校验
+    if not code or code.upper() in INVALID_EMPTY_PLACEHOLDERS or code.upper() in RACK_RESET_KEYWORDS:
         return BarcodeValidationResult(
             is_valid=False,
             error_type=BarcodeErrorType.EMPTY,
-            error_message='料框码不能为空或无效占位符（如 0、NULL、EMPTY、N/A 等）',
+            error_message='料框码不能为空或无效/重置占位符（如 ABCD、NoRead、0、NULL、EMPTY、N/A 等）',
             cleaned_code='',
         )
 

@@ -1,0 +1,11 @@
+{
+  "payload": {
+    "version": 1,
+    "product": "AutomaticOrder",
+    "role": "agv",
+    "expires": null,
+    "disk_sha256": "40b015cccd4a81799739b7f9c555190537d4dec7ac0612ba596f649dcf6bddd5",
+    "issued_at": "2026-12-09T02:46:17.947488+00:00"
+  },
+  "signature": "QGanmKaVrjhYOAXbTVEqs9gcYeEMKJU0b1BxFLlSQo5KN13u69IeAawIpLHUZeGe82YRH2UyTKbEuCdy9Ki6BA=="
+}

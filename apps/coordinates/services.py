@@ -25,7 +25,7 @@ class CoordinateWorkbenchService:
         [0.0, 0.0, 1.0, 120.0],
         [0.0, 0.0, 0.0, 1.0],
     ]
-    POSE_Z = {1: 600.0, 2: 900.0, 3: 1200.0}
+    POSE_Z = {1: 600.0, 2: 900.0, 3: 1200.0, 4: 1500.0, 5: 1800.0}
     DISPLAY_LIMIT = 1500
 
     def __init__(self, seed=20260702):
@@ -365,9 +365,9 @@ class CoordinateWorkbenchService:
         try:
             layer_no = int(value)
         except (TypeError, ValueError) as exc:
-            raise CoordinateWorkbenchError('INVALID_LAYER', '层号必须是 1、2 或 3') from exc
-        if layer_no not in (1, 2, 3):
-            raise CoordinateWorkbenchError('INVALID_LAYER', '层号必须是 1、2 或 3')
+            raise CoordinateWorkbenchError('INVALID_LAYER', '层号必须是 1～5 的整数') from exc
+        if layer_no not in (1, 2, 3, 4, 5):
+            raise CoordinateWorkbenchError('INVALID_LAYER', '层号必须是 1～5 的整数')
         return layer_no
 
     @staticmethod

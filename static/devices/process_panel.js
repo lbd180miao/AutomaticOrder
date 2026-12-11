@@ -12,7 +12,11 @@
       unassigned.replaceChildren(...pending.map(product => {
         const row = document.createElement('div');
         row.className = 'process-unbound';
-        row.textContent = `${product.code} · 未绑定：${product.reason}`;
+        const code = document.createElement('span');
+        code.textContent = product.code;
+        const state = document.createElement('small');
+        state.textContent = `未绑定成功：${product.reason || '尚未确定所属料框'}`;
+        row.append(code, state);
         return row;
       }));
       for (const rack of data.racks || []) {
@@ -38,7 +42,7 @@
             if (!product.bound) {
               const reason = (rack.product_errors || {})[product.code] ||
                 (rack.error && rack.error.includes(product.code) ? rack.error : '') ||
-                (rack.rack_code ? '尚未收到 MES 绑定成功确认' : '无有效料框码，仅本机暂存');
+                (rack.rack_code ? '尚未收到 MES 绑定成功确认' : '等待 PLC 料框码，当前工作轮次内到码后自动绑定');
               state.textContent += `：${reason}`;
             }
             li.append(state);
@@ -48,8 +52,11 @@
         list.scrollTop = scroll;
         card.dataset.round = rack.round;
         const error = card.querySelector('[data-process-error]');
-        error.textContent = rack.error || '';
-        error.hidden = !rack.error;
+        // Quantity validation still blocks sealing, but is not a barcode's
+        // binding failure. Show binding results on the individual rows above.
+        const message = rack.error || '';
+        error.textContent = message.includes('绑定数量不足') ? '' : message;
+        error.hidden = !error.textContent;
       }
       previous = signature;
   });

@@ -292,7 +292,7 @@ class RemoteMesClient(MesClient):
             if data['gateway_state'] in {'pending', 'accepted', 'waiting_manual', 'running'}:
                 raise RemotePending(task_id)
             return data
-        deadline = time.monotonic() + float(config().get('wait_seconds', 20))
+        deadline = time.monotonic() + float(config().get('wait_seconds', 45))
         while time.monotonic() < deadline:
             data = result(task_id)
             if data['gateway_state'] in {'succeeded', 'failed', 'unknown'}:

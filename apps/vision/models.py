@@ -72,7 +72,11 @@ class RackLocationRecipe(TimeStampedModel):
 
     recipe_name = models.CharField(max_length=128, unique=True)
     foam_algorithm = models.CharField('2D 泡棉算法', max_length=16, default='rack_2_3',
-        choices=(('rack_2_3', '二/三层料架'), ('rack_4', '四层料架（半倾倒正常）')))
+        choices=(
+            ('rack_2_3', '二/三层料架（仅检查左右有无泡棉）'),
+            ('rack_4', '四层料架（仅检查左右有无泡棉）'),
+            ('rack_5', '五层料架（仅检查左右有无泡棉）'),
+        ))
     foam_color = models.CharField('泡棉颜色', max_length=8, default='gray',
                                   choices=(('gray', '灰色'), ('white', '白色')))
     foam_duration_seconds = models.PositiveSmallIntegerField(

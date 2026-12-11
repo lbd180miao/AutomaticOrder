@@ -1,0 +1,24 @@
+<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="/static/devices/status.css"><body class="inspection-page"><input name="csrfmiddlewaretoken" value="test"><article class="inspection-card" data-inspection="foam" id="device-foam-live" data-url="/vision/api/foam/stream/live/" data-control="/vision/api/foam/stream/live/control/">
+  <header class="foam-live-heading"><h2>2D 泡棉触发检测</h2><strong class="inspection-verdict" data-foam="verdict" hidden></strong></header>
+  <p class="foam-live-state" data-foam="connection" role="status"></p>
+  <p data-foam="error" class="foam-live-error" role="alert" hidden></p>
+  <div class="inspection-picture foam-live-picture">
+    <img data-foam="image" hidden alt="2D 相机实时泡棉检测画面">
+    <span data-foam="empty">暂无相机画面</span>
+  </div>
+  <footer>
+    <details class="inspection-details" data-foam="details">
+    <summary>查看详情</summary>
+    <p data-foam="no-data">暂无检测数据</p>
+    <div class="foam-live-sides" data-foam="sides" hidden><span>左侧 <strong data-foam="left">未确认</strong></span><span>右侧 <strong data-foam="right">未确认</strong></span></div>
+    <p data-foam="detail">等待 210.4 上升沿，按配方检测时间录制后分析本次录像。</p>
+    <small data-foam="metrics">暂无有效帧</small>
+    <small>DB2.DBX210.4 触发 · 录像保留两天 · 自动模式回写 DB2.DBX96.1</small>
+    <div class="foam-live-actions">
+      <a href="/vision/foam-inspector/" class="btn btn-secondary">连续检测工作台</a>
+      <button type="button" class="btn btn-secondary" data-foam="reset">清除当前结果</button>
+    </div>
+    </details>
+  </footer>
+</article>
+<script src="/static/devices/foam_live_status.js"></script></body></html>

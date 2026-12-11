@@ -21,7 +21,7 @@
           "bit": 0
         },
         "position_trigger": {
-          "offset": 210,
+          "offset": 68,
           "bit": 3
         },
         "foam_trigger": {
@@ -45,7 +45,7 @@
           "bit": 0
         },
         "position_trigger_2": {
-          "offset": 211,
+          "offset": 69,
           "bit": 1
         },
         "heartbeat": {
@@ -59,6 +59,14 @@
         "product_mes_upload_success": {
           "offset": 70,
           "bit": 4
+        },
+        "rack_done": {
+          "offset": 70,
+          "bit": 5
+        },
+        "rack_result": {
+          "offset": 70,
+          "bit": 6
         },
         "position_done": {
           "offset": 71,
@@ -75,6 +83,14 @@
         "foam_ok": {
           "offset": 96,
           "bit": 1
+        },
+        "mes_upload_done": {
+          "offset": 96,
+          "bit": 2
+        },
+        "mes_upload_success": {
+          "offset": 96,
+          "bit": 3
         },
         "rack_type_code": {
           "offset": 98,
@@ -185,6 +201,14 @@
           "offset": 70,
           "bit": 4
         },
+        "rack_done": {
+          "offset": 70,
+          "bit": 5
+        },
+        "rack_result": {
+          "offset": 70,
+          "bit": 6
+        },
         "position_done": {
           "offset": 71,
           "bit": 1
@@ -200,6 +224,14 @@
         "foam_ok": {
           "offset": 96,
           "bit": 1
+        },
+        "mes_upload_done": {
+          "offset": 96,
+          "bit": 2
+        },
+        "mes_upload_success": {
+          "offset": 96,
+          "bit": 3
         },
         "rack_type_code": {
           "offset": 98,

@@ -2,12 +2,12 @@
   const panel = document.getElementById('inspection-status');
   if (!panel) return;
   const monitor = panel.querySelector('.plc-monitor');
-  monitor?.querySelectorAll('details').forEach(details => {
+  monitor?.querySelectorAll('[data-plc-direction]').forEach(details => {
     let timer;
     let busy = false;
     const list = details.querySelector('[data-plc-monitor-values]');
     const rackCells = details.dataset.plcDirection === 'OUT'
-      ? [...panel.querySelectorAll('[data-rack-compensation]')] : [];
+      ? [...panel.querySelectorAll('[data-rack-compensation]')] : [...panel.querySelectorAll('[data-plc-input]')];
     async function refresh() {
       if ((!details.open && !rackCells.length) || busy) return;
       busy = true;
@@ -18,14 +18,16 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         rackCells.forEach(cell => {
-          const point = data.points.find(item => item.name === cell.dataset.rackCompensation);
+          const point = data.points.find(item => item.name === (cell.dataset.rackCompensation || cell.dataset.plcInput));
           const error = point?.error || (!point ? '点位数据不可用' : '');
-          cell.textContent = error ? '● 读取不可用' : point.value == null ? '—' : String(point.value);
+          cell.textContent = error ? '● 读取不可用' : point.value == null ? '—'
+            : typeof point.value === 'boolean' ? (point.value ? 'TRUE · 1' : 'FALSE · 0') : String(point.value);
           cell.title = error;
           cell.classList.toggle('plc-monitor-error', Boolean(error));
+          cell.classList.toggle('is-working', point?.value === true && !error);
         });
-        list.replaceChildren(...data.points.filter(point => !point.shown_in_primary &&
-          !rackCells.some(cell => cell.dataset.rackCompensation === point.name)).map(point => {
+        list?.replaceChildren(...data.points.filter(point => !point.shown_in_primary &&
+          !rackCells.some(cell => (cell.dataset.rackCompensation || cell.dataset.plcInput) === point.name)).map(point => {
           const row = document.createElement('tr');
           const label = document.createElement('td');
           label.textContent = point.description;
@@ -41,7 +43,7 @@
           return row;
         }));
       } catch (error) {
-        [...list.querySelectorAll('[data-plc-value]'), ...rackCells].forEach(cell => {
+        [...(list?.querySelectorAll('[data-plc-value]') || []), ...rackCells].forEach(cell => {
           cell.textContent = '● 读取不可用';
           cell.classList.add('plc-monitor-error');
           cell.classList.remove('is-working');
@@ -60,6 +62,7 @@
   const labels = {online: '在线', offline: '离线', degraded: '离线', checking: '检测中', unknown: '状态未知', disabled: '已禁用', unconfigured: '未配置', simulated: '模拟模式'};
   function render(data) {
     const plcDevice = (data.devices || []).find(item => item.kind === 'plc');
+    const externalDevice = (data.devices || []).find(item => item.kind === 'external');
     const heartbeat = data.heartbeat || {};
     const heartbeatCell = panel.querySelector('[data-heartbeat]');
     if (heartbeatCell) {
@@ -91,6 +94,11 @@
         text = '监听未启动';
         stateAttr = 'stopped';
         tip += '；后台 PLC 监听服务未运行';
+      } else if (status === 'external_offline') {
+        text = '未发送（外部离线）';
+        stateAttr = 'external-offline';
+        const reason = heartbeat.detail || externalDevice?.detail || '';
+        tip += '；检测到外部电脑不在线，已停止发送 PLC 心跳' + (reason ? `：${reason}` : '');
       } else {
         text = heartbeat.age != null ? `未更新（${heartbeat.age}s）` : '未更新';
         stateAttr = 'stale';
@@ -114,20 +122,22 @@
     const inputs = data.inputs || {};
     panel.querySelectorAll('[data-point]').forEach(cell => {
       const isBarcode = ['product_barcode', 'rack_barcode', 'rack_barcode_2'].includes(cell.dataset.point);
-      const value = isBarcode && inputs.fresh && data.process
-        ? data.process.barcodes?.[cell.dataset.point]
-        : inputs.fresh ? inputs.values?.[cell.dataset.point] : null;
-      cell.title = isBarcode && !inputs.fresh ? 'PLC 数据未实时更新' : '';
+      const value = inputs.values?.[cell.dataset.point];
+      cell.title = inputs.warnings?.[cell.dataset.point] ||
+        (!inputs.fresh ? 'PLC 数据未实时更新，保留最后一次成功读取值' : '');
+      if (value == null) return;
       const isWorking = cell.dataset.point.startsWith('rack_working');
       const isTrigger = ['scan_complete', 'position_trigger', 'position_trigger_2', 'boxing_trigger', 'boxing_trigger_2'].includes(cell.dataset.point);
       const active = value === true || value === 1 || value === '1' || value === 'True' || value === 'true';
       const inactive = value === false || value === 0 || value === '0' || value === 'False' || value === 'false';
-      cell.textContent = value == null || value === '' ? '—'
+      const text = value === '' ? '—'
         : isTrigger ? (active ? 'TRUE · 高电平' : inactive ? 'FALSE · 等待上升沿' : '未知')
         : isWorking ? (active ? '是' : inactive ? '否' : '未知') : String(value);
+      if (cell.textContent !== text) cell.textContent = text;
       cell.classList.toggle('is-working', (isWorking || isTrigger) && active);
     });
-    if (data.process) document.dispatchEvent(new CustomEvent('inspection-process', {detail: data.process}));
+    if (data.process && inputs.fresh && !Object.keys(inputs.warnings || {}).length)
+      document.dispatchEvent(new CustomEvent('inspection-process', {detail: data.process}));
   }
   async function poll() {
     try {

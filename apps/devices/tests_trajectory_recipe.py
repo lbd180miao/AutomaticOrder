@@ -16,6 +16,109 @@ from apps.vision.rack_absolute import transform_points
 
 
 class HeightRecipeTests(TestCase):
+    def test_algorithm_selection_is_saved_per_layer_and_reaches_both_plc_regions(self):
+        for layers in (2, 3, 4):
+            for algorithm, top_expected in (('formula', 85), ('adjacent', 115)):
+                standard = [200+500*i for i in range(layers+1)]
+                actual = standard.copy()
+                actual[-2] -= 85
+                actual[-1] += 30
+                data = {'calculation_algorithm': algorithm, 'plc_db': 2,
+                        'photo_shifts': {'1': '467', '2': '467'},
+                        'rows_bottom_up': [[str(x),str(y),str(x-467) if 0<i<layers else '']
+                            for i,(x,y) in enumerate(zip(actual,standard))]}
+                with self.subTest(layers=layers, algorithm=algorithm):
+                    response = self.client.post('/devices/robot-trajectory-recipe/',
+                        {**data, 'action': 'save'}, content_type='application/json')
+                    self.assertEqual(response.status_code, 200)
+                    page = self.client.get('/devices/robot-trajectory-recipe/')
+                    self.assertEqual(page.context['initial']['calculation_algorithm'], algorithm)
+                    self.assertEqual(page.context['recipes_by_layers'][str(layers)]['calculation_algorithm'], algorithm)
+                    for slot, offset in ((1,102),(2,122)):
+                        snapshot = self.snapshot(slot)
+                        snapshot['recipe_config']['rack_layers'] = layers
+                        snapshot['robot_result']['points'] = [
+                            {'name': f'P{i}', 'success': True, 'xyz': [0,0,actual[layers-i]-467]}
+                            for i in range(1,layers)]
+                        result = trajectory.production_rack_values(snapshot, slot)
+                        self.assertEqual(result['z_compensations'][layers-1], top_expected)
+                        for action in ('calculate','rewrite_ng'):
+                            adapter = PLCAdapter(MemoryPLCTransport())
+                            with patch('apps.devices.services.get_plc_adapter', return_value=adapter):
+                                response = self.client.post('/devices/robot-trajectory-recipe/',
+                                    {**data,'rack_slot':slot,'action':action}, content_type='application/json')
+                            self.assertEqual(response.status_code,200,response.content)
+                            self.assertEqual(response.json()['result']['robot_deviation'][-1], top_expected)
+                            if action == 'rewrite_ng':
+                                self.assertEqual(response.json()['written']['values'][layers-1],top_expected)
+                        adapter = PLCAdapter(MemoryPLCTransport())
+                        written = trajectory.write_recipe({**data,'rack_slot':slot}, result['trajectory_calculation'], adapter=adapter)
+                        self.assertEqual(written['values'][layers-1],top_expected)
+                        self.assertEqual(written['offsets'][layers-1],offset+4*(layers-1))
+        recipes = trajectory.layer_recipes(RobotTrajectory.objects.get().values)
+        self.assertEqual([recipes[str(n)]['calculation_algorithm'] for n in (2,3,4)], ['adjacent']*3)
+        data['calculation_algorithm'] = 'formula'
+        self.client.post('/devices/robot-trajectory-recipe/',{**data,'action':'save'},content_type='application/json')
+        recipes = trajectory.layer_recipes(RobotTrajectory.objects.get().values)
+        self.assertEqual([recipes[str(n)]['calculation_algorithm'] for n in (2,3,4)], ['adjacent','adjacent','formula'])
+
+    def test_legacy_algorithm_defaults_to_formula_and_unknown_algorithm_is_rejected(self):
+        self.assertEqual(trajectory.normalize(self.data)['calculation_algorithm'], 'formula')
+        self.assertEqual(trajectory.compute(trajectory.normalize(self.data))['calculation_algorithm'], 'formula')
+        self.assertContains(self.client.get('/devices/robot-trajectory-recipe/'), '算法2：叠加计算')
+        for value in ('bad', None, 2, []):
+            for action in ('save','calculate','rewrite_ng'):
+                with patch('apps.devices.trajectory_recipe.write_recipe') as write:
+                    response = self.client.post('/devices/robot-trajectory-recipe/',
+                        {**self.data,'calculation_algorithm':value,'action':action},content_type='application/json')
+                    self.assertEqual(response.status_code,400)
+                    write.assert_not_called()
+
+    def test_four_layer_85_reaches_automatic_and_manual_plc_for_both_racks(self):
+        from apps.workflow.station_service import StationWorkflowService, ExistingVisionGateway
+        data = {'plc_db': 2, 'photo_shifts': {'1': '467', '2': '467'},
+                'rows_bottom_up': [['200','200',''], ['700','700','233'],
+                    ['1200','1200','733'], ['1615','1700','1148'], ['2200','2200','']]}
+        record = RobotTrajectory.objects.get()
+        record.values = data
+        record.save()
+        adapter = PLCAdapter(MemoryPLCTransport())
+        adapter._ensure_connected()
+        for slot, offset, other in ((1,102,122), (2,122,102)):
+            with self.subTest(slot=slot):
+                snapshot = self.snapshot(slot)
+                snapshot['recipe_config']['rack_layers'] = 4
+                snapshot['robot_result']['points'] = [
+                    {'name': f'P{i}', 'success': True, 'xyz': [0,0,z]}
+                    for i,z in enumerate((1148,733,233),1)]
+                result = trajectory.production_rack_values(snapshot, slot)
+                self.assertEqual(result['trajectory_calculation']['robot_deviation'][-1], 85)
+                self.assertEqual(result['z_compensations'], [0,0,-85,85,0])
+                task = VisionTask.objects.create(job_id=f'top-85-{slot}', status='SUCCESS')
+                future = Future()
+                future.set_result(ExistingVisionGateway._extract_position_values(result))
+                service = object.__new__(StationWorkflowService)
+                service.vision = ExistingVisionGateway(service=object())
+                service._position_futures = {task.job_id: future}
+                service.plc = adapter
+                service._accept = Mock(return_value={'position_job_id': task.job_id, 'data': {'rack_slot': slot}})
+                service._save_io = Mock(); service._set_phase = Mock()
+                service._write = Mock(side_effect=lambda name, value, offset: adapter.write_point(name, value))
+                cycle = SimpleNamespace(pk=1, io_state={}, save=Mock())
+                other_before = adapter.transport.read(2,other,20)
+                with patch('apps.workflow.station_service.record'), patch('apps.workflow.station_service.event'):
+                    self.assertTrue(service._position_trigger(cycle, {}))
+                self.assertEqual(struct.unpack('>5f', adapter.transport.read(2,offset,20)), (0,0,-85,85,0))
+                self.assertEqual(adapter.transport.read(2,other,20), other_before)
+                adapter.transport.write(2,offset,struct.pack('>5f', *([999]*5)))
+                with patch('apps.devices.services.get_plc_adapter', return_value=adapter):
+                    response = self.client.post('/devices/robot-trajectory-recipe/',
+                        {**data, 'rack_slot': slot, 'action': 'rewrite_ng'}, content_type='application/json')
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()['written']['values'], [0,0,-85,85,0])
+                adapter._ensure_connected()
+                self.assertEqual(struct.unpack('>f', adapter.transport.read(2,offset+12,4))[0], 85)
+
     def setUp(self):
         self.data = {'photo_shift': '0', 'plc_db': 2, 'rack_slot': 1,
                      'rows_bottom_up': [['0','0',''], ['99','100',''],
@@ -144,12 +247,20 @@ class HeightRecipeTests(TestCase):
                                 {'name': f'P{i}', 'success': True, 'xyz': [0,0,actual[layers-i]-50]}
                                 for i in range(1,layers)]
                             result = trajectory.production_rack_values(snapshot,slot)
-                            self.assertEqual(result['z_compensations'], padded)
+                            self.assertEqual(result['z_compensations'], expected + [0]*(5-layers))
                             calculation = result['trajectory_calculation']
                             self.assertEqual(calculation['reference_top'], reference)
                             self.assertEqual(calculation['standard_pitch'], pitch)
                             self.assertEqual(calculation['recipe_correction'], [0]*layers)
                             adapter = PLCAdapter(MemoryPLCTransport())
+                            adapter._ensure_connected()
+                            adapter.transport.write(2, offset, struct.pack('>5f', *([999]*5)))
+                            automatic = trajectory.write_recipe(
+                                {**data, 'rack_slot': slot},
+                                {'robot_deviation': result['z_compensations']}, adapter=adapter)
+                            self.assertEqual(automatic['values'], expected + [0]*(5-layers))
+                            self.assertEqual(list(struct.unpack('>5f', adapter.transport.read(2, offset, 20))),
+                                             expected + [0]*(5-layers))
                             for action in ('calculate','rewrite_ng'):
                                 with patch('apps.devices.services.get_plc_adapter',return_value=adapter):
                                     response = self.client.post('/devices/robot-trajectory-recipe/',
@@ -398,7 +509,7 @@ class HeightRecipeTests(TestCase):
                 with self.subTest(revision=revision, slot=slot):
                     other_before = adapter.transport.read(2, other_offset, 20)
                     shift = int(shifts[str(slot)])
-                    expected = (shift - 1, 2, -shift - 1, 0, 0)
+                    expected = (shift - 1, 2, -1-shift, 0, 0)
                     with patch('apps.devices.plc_position_debug._capture_position', return_value=self.snapshot(slot)):
                         from .plc_position_debug import capture_position
                         result = capture_position(1, 1, is_production=True, rack_slot=slot)

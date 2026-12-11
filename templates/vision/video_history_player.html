@@ -25,7 +25,7 @@
     <h2>录制时长 / 检测结果</h2>
     <p>
       {{ record.duration|default_if_none:"—" }} 秒
-      {% if record.frame_count != None %}<span class="muted">（{{ record.frame_count }} 帧{% if record.recorded_fps %} · {{ record.recorded_fps }} fps{% endif %}）</span>{% endif %}
+      {% if record.frame_count != None %}<span class="muted">（{{ record.frame_count }} 帧{% if record.recorded_fps %} · {{ record.recorded_fps }} fps{% endif %}{% if record.selected_frame_id != None %} · 选用第 {{ record.selected_frame_id|add:1 }} 帧{% endif %}{% if record.trigger_to_frame0_ms != None %} · 首帧 {{ record.trigger_to_frame0_ms }} ms{% endif %}）</span>{% endif %}
       &nbsp;
       {% if record.result_level == 'ok' %}<span class="badge badge-ok">{{ record.result }}</span>
       {% elif record.result_level == 'fail' %}<span class="badge badge-fail">{{ record.result }}</span>

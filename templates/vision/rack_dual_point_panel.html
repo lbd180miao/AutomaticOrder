@@ -13,6 +13,13 @@
     <span id="dp-draft-status" role="status"></span>
   </div>
 
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+    <label><input type="checkbox" id="dp-divider-enabled"> 当前配方启用分割线</label>
+    <label>编辑分割线 <select id="dp-divider-slot"><option value="1">料架1（触发1取线下）</option><option value="2">料架2（触发2取线上）</option></select></label>
+    <button type="button" id="dp-divider-draw">画分割线</button>
+    <button type="button" id="dp-divider-clear">清除此线</button>
+    <span id="dp-divider-info">在原图点击两个点画线，再保存配方。关闭后使用原上下排规则。</span>
+  </div>
   <!-- 状态行 -->
   <div id="dp-status" role="status"
        style="padding:8px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;white-space:pre-wrap;margin-bottom:10px;">

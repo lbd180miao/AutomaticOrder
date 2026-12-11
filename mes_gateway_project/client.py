@@ -46,7 +46,7 @@ class HttpMesClient(MesClient):
       失败响应 (4xx/5xx 或 success=false): { "success": false, "error": "..." }
     """
 
-    def __init__(self, base_url: str, timeout: int = 8, token: str = None):
+    def __init__(self, base_url: str, timeout: int = 20, token: str = None):
         self.base_url = base_url.rstrip('/') + '/'
         self.timeout = timeout
         self.token = token

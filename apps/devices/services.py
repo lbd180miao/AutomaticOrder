@@ -18,7 +18,7 @@ def get_device_adapter(**kwargs):
     raise RuntimeError(f'未配置真实设备适配器：{device_type}')
 
 
-def get_plc_adapter():
+def get_plc_adapter(*, read_only=False):
     """返回真实 S7 PLC 适配器。"""
     device = Device.objects.filter(
         device_type=DeviceType.PLC, enabled=True,
@@ -30,7 +30,7 @@ def get_plc_adapter():
     if (device.protocol or 'S7').upper() not in {'S7', 'S7COMM'}:
         raise RuntimeError(f'DB2 Worker 当前仅支持 S7，现配置为 {device.protocol}')
     config = device.configuration or {}
-    return PLCAdapter(
+    adapter = PLCAdapter(
         address=device.address,
         rack=config.get('rack', 0),
         slot=config.get('slot', 1),
@@ -38,6 +38,8 @@ def get_plc_adapter():
         heartbeat_interval=config.get('heartbeat_interval', 1),
         audit_heartbeat=False,
     )
+    adapter.transport.read_only = read_only
+    return adapter
 
 
 class DeviceService:

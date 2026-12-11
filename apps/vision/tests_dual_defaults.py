@@ -98,7 +98,7 @@ class DualDefaultsTests(TestCase):
 
     def test_page_explains_automatic_selection_without_manual_defaults(self):
         response=self.client.get('/vision/recipes/')
-        self.assertContains(response,'自动选用对应的 2／3／4 层启用配方')
+        self.assertContains(response,'自动选用对应的 2／3／4／5 层启用配方')
         self.assertContains(response,'id="rp-auto-selection"')
         self.assertNotContains(response,'id="rp-default-1"')
         self.assertNotContains(response,'id="rp-default-2"')

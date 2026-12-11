@@ -61,6 +61,12 @@ const {chromium} = require(
         expectAttr: 'stopped',
       },
       {
+        devices: [{kind: 'plc', state: 'online', detail: 'ok'}, {kind: 'external', state: 'offline', detail: 'Connection refused'}],
+        heartbeat: {status: 'external_offline', fresh: false, value: false, address: 'DB2.DBX70.0', short_address: '70.0', detail: 'Connection refused'},
+        expectText: '未发送（外部离线）',
+        expectAttr: 'external-offline',
+      },
+      {
         devices: [{kind: 'plc', state: 'online', detail: 'ok'}],
         heartbeat: {status: 'stale', fresh: false, age: 3.2, address: 'DB2.DBX70.0', short_address: '70.0'},
         expectText: '未更新（3.2s）',

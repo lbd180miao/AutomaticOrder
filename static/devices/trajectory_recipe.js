@@ -14,7 +14,17 @@
   function loadShifts(recipe) {
     for (const slot of [1, 2]) $('rack-shift-' + slot).value = recipe.photo_shifts?.[slot] ?? recipe.photo_shift ?? '';
   }
+  function loadAlgorithm(recipe) {
+    $('rack-algorithm').value = recipe.calculation_algorithm || 'formula';
+    algorithmHint();
+  }
+  function algorithmHint() {
+    $('rack-algorithm-hint').textContent = $('rack-algorithm').value === 'adjacent'
+      ? '算法2：所有层均按相邻杆偏差相减。末层 =（顶部实际高度 − 顶部标准高度）−（P1实际高度 − P1标准高度）。'
+      : '算法1：末层 = P1标准高度 − P1实际高度；其余层按相邻杆偏差相减。';
+  }
   loadShifts(initial);
+  loadAlgorithm(initial);
   function status(text, error = false) { $('rack-status').textContent = text; $('rack-status').classList.toggle('error', error); }
   function invalidate() {
     revision++;
@@ -75,11 +85,11 @@
         if (saving || !form.reportValidity()) return;
         const rows = cache.slice(0, count+1).map((row, i) => [(i === 0 || i === count) ? row[0] : '', row[1], '']);
         for (const {i, input} of inputs) rows[i][0] = input.value;
-        const data = {...current, action: 'rewrite_ng', rack_slot: slot, rows_bottom_up: rows};
+        const data = {...current, action: 'rewrite_ng', rack_slot: slot, rows_bottom_up: rows, calculation_algorithm: $('rack-algorithm').value};
         saving = true;
         const buttons = document.querySelectorAll('#rack-ng button, [data-action="save"]');
         buttons.forEach(el => el.disabled = true);
-        const fields = document.querySelectorAll('#rack-layers, #rack-shift-1, #rack-shift-2, #rack-rows input, #rack-ng input');
+        const fields = document.querySelectorAll('#rack-layers, #rack-algorithm, #rack-shift-1, #rack-shift-2, #rack-rows input, #rack-ng input');
         fields.forEach(el => el.disabled = true);
         feedback.textContent = `正在计算并重写料架${slot} PLC…`;
         try {
@@ -97,15 +107,17 @@
     const n = Number($('rack-layers').value);
     if (!Number.isInteger(n) || n < 2 || n > 5) return status('层数须为 2～5 的整数。', true);
     if (n !== count) {
-      recipes[count] = {...current, rows_bottom_up: cache, photo_shifts: readShifts()};
+      recipes[count] = {...current, rows_bottom_up: cache, photo_shifts: readShifts(), calculation_algorithm: $('rack-algorithm').value};
       count = n;
-      current = recipes[n] || {...initial, rows_bottom_up: Array.from({length:n+1}, () => ['', '', '']), photo_shifts: {'1': '', '2': ''}, photo_shift: ''};
+      current = recipes[n] || {...initial, rows_bottom_up: Array.from({length:n+1}, () => ['', '', '']), photo_shifts: {'1': '', '2': ''}, photo_shift: '', calculation_algorithm: 'formula'};
       cache = current.rows_bottom_up.map(row => [...row]);
       loadShifts(current);
+      loadAlgorithm(current);
       render(); status(`当前为 ${n} 层配方，修改后请保存。`);
     }
   }
   $('rack-layers').onchange = apply;
+  $('rack-algorithm').onchange = () => { algorithmHint(); invalidate(); status('计算算法已修改，请保存当前层数配方。'); };
   $('rack-rows').oninput = event => {
     const el = event.target; if (!el.matches('input')) return;
     cache[+el.dataset.row][+el.dataset.col] = el.value; sync(); invalidate(); status('配方已修改，请保存。');
@@ -133,7 +145,7 @@
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
         body: JSON.stringify({...current, action: 'calculate', rack_slot: slot,
-          rows_bottom_up: cache.slice(0, count+1), photo_shifts: readShifts()})
+          rows_bottom_up: cache.slice(0, count+1), photo_shifts: readShifts(), calculation_algorithm: $('rack-algorithm').value})
       });
       const payload = await response.json();
       if (version !== revision) return;
@@ -142,7 +154,8 @@
       const fmt = value => String(Number(value.toFixed(6)));
       const details = $('rack-calculation-details');
       const caption = document.createElement('p');
-      caption.textContent = `Z${result.layer_count-1} = ${result.layer_count-1}号杆（铆钉1）标准位置 − 同杆直尺高度；拍照模式下直尺高度由拍照坐标加换算差值得到。其他层使用原始偏差。`;
+      const formulaTop = result.calculation_algorithm !== 'adjacent';
+      caption.textContent = formulaTop ? `Z${result.layer_count-1} = ${result.layer_count-1}号杆（铆钉1）标准位置 − 同杆直尺高度；拍照模式下直尺高度由拍照坐标加换算差值得到。其他层使用原始偏差。` : `算法2叠加计算：包括末层Z${result.layer_count-1}在内，全部使用实际层间距减标准层间距。`;
       const table = document.createElement('table');
       table.className = 'rack-detail-table';
       const header = document.createElement('tr');
@@ -154,11 +167,11 @@
         const x = result.calculated_heights, y = result.theoretical_heights;
         const actual = x[i] - x[i-1], standard = y[i] - y[i-1];
         const row = document.createElement('tr');
-        for (const text of [(i === result.layer_count ? `Z${i-1}（${i-1}号杆标准 − 直尺）` : `Z${i-1}（${i}号杆 − ${i-1}号杆）`),
+        for (const text of [(i === result.layer_count && formulaTop ? `Z${i-1}（${i-1}号杆标准 − 直尺）` : `Z${i-1}（${i}号杆 − ${i-1}号杆）`),
           `${fmt(x[i])} − ${fmt(x[i-1])} = ${fmt(actual)}`,
           `${fmt(y[i])} − ${fmt(y[i-1])} = ${fmt(standard)}`,
           `${fmt(actual)} − ${fmt(standard)} = ${fmt((result.base_robot_deviation || result.robot_deviation)[i-1])}`,
-          i === result.layer_count ? `${i-1}号杆：${fmt(y[i-1])} − ${fmt(x[i-1])} = ${fmt(result.robot_deviation[i-1])} mm` : '使用原始偏差',
+          i === result.layer_count && formulaTop ? `${i-1}号杆：${fmt(y[i-1])} − ${fmt(x[i-1])} = ${fmt(result.robot_deviation[i-1])} mm` : '使用原始偏差',
           `${fmt(result.robot_deviation[i-1])} mm / ${Math.trunc(result.robot_deviation[i-1])}`]) {
           const td = document.createElement('td'); td.textContent = text; row.append(td);
         }
@@ -183,7 +196,7 @@
     saving = true; button.disabled = true;
     const version = revision, savedLayers = count;
     // Preserve saved routing settings when editing the recipe parameters.
-    const data = {...current, action: 'save', rows_bottom_up: cache.slice(0, count+1), photo_shifts: readShifts()};
+    const data = {...current, action: 'save', rows_bottom_up: cache.slice(0, count+1), photo_shifts: readShifts(), calculation_algorithm: $('rack-algorithm').value};
     status('正在保存配方…');
     try {
       const response = await fetch(location.pathname, {method:'POST', headers:{'Content-Type':'application/json', 'X-CSRFToken':document.querySelector('[name=csrfmiddlewaretoken]').value}, body:JSON.stringify(data)});

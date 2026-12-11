@@ -420,7 +420,7 @@ class BarcodeDecodeResilienceTests(TestCase):
         try:
             self.assertIsNone(sampler.error)
             sample = sampler.drain()[-1]
-            self.assertEqual(sample['product_barcode'], '')
+            self.assertIsNone(sample['product_barcode'])
             self.assertEqual(sample['rack_barcode'], 'AS123123')
             self.assertEqual(sample['rack_barcode_2'], 'AS234234')
             self.assertTrue(sample['position_trigger'])

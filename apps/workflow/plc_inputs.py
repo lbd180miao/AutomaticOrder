@@ -2,6 +2,8 @@
 from django.utils import timezone
 from uuid import uuid4
 
+from apps.core.barcode_validator import is_rack_reset_keyword, validate_rack_barcode
+
 EDGE_TRIGGERS = ('scan_complete', 'boxing_trigger', 'boxing_trigger_2')
 POSITION_TRIGGERS = ('position_trigger', 'position_trigger_2')
 STATE_BITS = ('rack_working', 'rack_working_2')
@@ -9,11 +11,15 @@ TRIGGERS = EDGE_TRIGGERS + POSITION_TRIGGERS + STATE_BITS
 
 
 def valid_barcode(value):
-    return bool(value) and value.casefold() != 'noread'
+    text = str(value or '').strip()
+    return bool(text) and text.casefold() != 'noread'
+
+
+def valid_rack_barcode(value):
+    return not is_rack_reset_keyword(value)
 
 
 def collect_events(observed, samples, *, initialize=False, scan_address=None):
-    from apps.core.barcode_validator import validate_rack_barcode
     from apps.devices.plc_db100 import format_db_address, get_active_profile
     profile = get_active_profile()
     if scan_address is None:
@@ -26,12 +32,22 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
         observed.pop('product_scan_at', None)
         observed.pop('product_scan_id', None)
     if initialize:
+        for slot, key in ((1, 'rack_working'), (2, 'rack_working_2')):
+            if not samples[0].get(key):
+                observed.pop(f'waiting_rack_products_{slot}', None)
+                observed.pop(f'local_stage_slot_round_{slot}', None)
         for name in EDGE_TRIGGERS + STATE_BITS:
             observed[name] = bool(samples[0].get(name))
         for name in POSITION_TRIGGERS:
             observed.setdefault(name, False)
     for sample in samples:
         now = timezone.now().isoformat()
+        # Deferred scans belong to their original working slot. A falling work
+        # signal ends that ownership; never bind them to the next rack's load.
+        for slot, key in ((1, 'rack_working'), (2, 'rack_working_2')):
+            if observed.get(key) and sample.get(key) is False:
+                observed.pop(f'waiting_rack_products_{slot}', None)
+                observed.pop(f'local_stage_slot_round_{slot}', None)
         working = [slot for slot, key in ((1, 'rack_working'), (2, 'rack_working_2')) if sample.get(key)]
         if working:
             observed['vision_rack_slot'] = working[0] if len(working) == 1 else 0
@@ -41,17 +57,42 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
             observed.pop('local_stage_round', None)
 
         for slot, field in ((1, 'rack_barcode'), (2, 'rack_barcode_2')):
-            code = str(sample.get(field) or '').strip()
-            if valid_barcode(code) and code != observed.get(field):
+            raw = sample.get(field)
+            if raw is None:
+                continue
+            code = str(raw).strip()
+            if is_rack_reset_keyword(code):
+                if observed.get(field):
+                    observed[field] = ''
+                    messages.append((
+                        'rack',
+                        f'AGV 从 PLC 读到料框{slot}重置关键字：{code or "空"}；已重置料框{slot}码，等待下次扫码，不查询 MES',
+                    ))
+                continue
+            waiting = observed.get(f'waiting_rack_products_{slot}', []) if slot in working else []
+            ready = waiting and validate_rack_barcode(code).is_valid
+            if code != observed.get(field) or ready:
                 observed[field] = code
-                observed[field + '_round'] = now + ':' + str(slot)
+                # Adopt the local staging round, preserving its stored products.
+                observed[field + '_round'] = (waiting[0]['rack_round'] if ready
+                                             else f'{now}:{uuid4().hex[:8]}:{slot}')
                 observed[f'process_round_{slot}'] = observed[field + '_round']
                 observed[f'process_code_{slot}'] = code
                 events.append({'trigger': 'rack_trigger', 'consumed': True,
-                                   'accepted_at': observed[field + '_round'].rsplit(':', 1)[0],
+                                   'accepted_at': now,
                                    'data': {'rack_barcode': code, 'rack_slot': slot,
                                             'rack_round': observed[field + '_round']}})
                 messages.append(('rack', f'AGV 从 PLC 读到料框{slot}码：{code or "空"}；有效新码进入 MES 查询队列'))
+                if ready:
+                    for staged in waiting:
+                        data = {**staged, 'rack_barcode': code,
+                                'rack_round': observed[field + '_round']}
+                        events.append({'trigger': 'mark_trigger', 'consumed': True,
+                                       'accepted_at': now, 'data': data,
+                                       'source_signal': 'rack_barcode_ready'})
+                    observed.pop(f'waiting_rack_products_{slot}', None)
+                    observed.pop(f'local_stage_slot_round_{slot}', None)
+                    messages.append(('mes', f'料框{slot}码已到达：{code}；补交本轮先到的 {len(waiting)} 个产品条码'))
 
         scan_rising = bool(sample.get('scan_complete')) and observed.get('scan_complete') is False
         working_became_true = [
@@ -75,7 +116,7 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
                 slot = working[0]
                 field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
                 live_rack = str(sample.get(field) or '').strip()
-                if valid_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid:
+                if valid_rack_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid:
                     scan_hint = f'；当前料箱 {slot} 工作中（true），立即执行料箱 {slot} 绑定'
                 else:
                     scan_hint = f'；当前料箱 {slot} 工作中（true）且无有效料框码，本机暂存到料框 {slot} 当前轮次'
@@ -114,7 +155,7 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
                 return False
             field = 'rack_barcode_2' if slot == 2 else 'rack_barcode'
             live_rack = str(sample.get(field) or '').strip()
-            has_valid_rack = valid_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid
+            has_valid_rack = valid_rack_barcode(live_rack) and validate_rack_barcode(live_rack).is_valid
             if has_valid_rack:
                 observed[f'process_round_{slot}'] = observed.get(field + '_round', '')
                 observed[f'process_code_{slot}'] = live_rack
@@ -142,10 +183,12 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
             if not local_round_prefix:
                 local_round_prefix = f'local:{now}:{uuid4().hex[:8]}'
                 observed['local_stage_round'] = local_round_prefix
+            stage_round = observed.setdefault(f'local_stage_slot_round_{slot}',
+                                              f'{local_round_prefix}:{uuid4().hex[:8]}:{slot}')
             data = {
                 'rack_slot': slot,
                 'rack_barcode': '',
-                'rack_round': f'{local_round_prefix}:{slot}',
+                'rack_round': stage_round,
                 'product_barcode': product,
                 'product_scan_at': observed['product_scan_at'],
                 'product_scan_id': observed['product_scan_id'],
@@ -154,6 +197,7 @@ def collect_events(observed, samples, *, initialize=False, scan_address=None):
             observed[f'process_code_{slot}'] = ''
             observed['product_pending'] = False
             _remember_process_product(slot, data['rack_round'])
+            observed.setdefault(f'waiting_rack_products_{slot}', []).append(dict(data))
             messages.append(('mes', f'[报警] 产品条码 {product} 未绑定：无有效料框 {slot} 码，仅本机暂存，不上传 MES'))
             events.append({'trigger': 'local_stage', 'source_signal': source_signal, 'data': data,
                            'consumed': True, 'accepted_at': timezone.now().isoformat()})

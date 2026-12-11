@@ -11,10 +11,10 @@
     const item = document.createElement(header ? 'th' : 'td'); item.textContent = text; row.appendChild(item); return item;
   }
   const validXYZ = values => Array.isArray(values) && values.length === 3 && values.every(Number.isFinite);
-  const isRivet = (result, reference) => [result, reference].some(item => item?.algorithm_version?.startsWith('rivet_') || item?.points?.some(p => p.name === 'P3'));
+  const isRivet = (result, reference) => [result, reference].some(item => item?.algorithm_version?.startsWith('rivet_') || item?.points?.some(p => p.name === 'P3' || p.name === 'P4'));
   const absolute = result => result?.output_mode === 'robot_absolute_xyz';
   const isLegacy = (result, reference) => [result, reference].some(item => item?.algorithm_version === 'rivet_relative_v1');
-  const pointLabel = (name, names) => `${name.slice(1)} 号 · ${names.length === 3 ? {P1:'上', P2:'中', P3:'下'}[name] : names.length === 2 ? {P1:'上', P2:'下'}[name] : ''}横杆`;
+  const pointLabel = (name, names) => `${name.slice(1)} 号 · ${names.length === 4 ? ({P1:'上1', P2:'中上', P3:'中下', P4:'下'}[name] || '') : names.length === 3 ? ({P1:'上', P2:'中', P3:'下'}[name] || '') : names.length === 2 ? ({P1:'上', P2:'下'}[name] || '') : ''}横杆`;
   const statuses = {DIRECT_LOOKUP: '二维直取坐标', ESTIMATED: '邻域估算坐标',
     OK_ESTIMATE: '表面估计通过', SPARSE_ESTIMATE: '稀疏点估计通过', CENTER_CONSENSUS_ESTIMATE: '中心一致估计通过',
     NO_DEPTH: '无有效深度', ONE_SIDED_SUPPORT: '中心单侧支撑',
@@ -30,7 +30,7 @@
   };
   function camera(body, result, reference, names) {
     body.replaceChildren();
-    const rivet = isRivet(result, reference) || names.includes('P3');
+    const rivet = isRivet(result, reference) || names.includes('P3') || names.includes('P4');
     if (!result || absolute(result)) {
       headers(body, ['铆钉', '本次相机 XYZ（mm）', '状态']);
       for (const name of names) {
@@ -71,7 +71,7 @@
   }
   function robotOffsets(robotBody, result, robot, names) {
     robotBody.replaceChildren();
-    const rivet = isRivet(result) || names.includes('P3');
+    const rivet = isRivet(result) || names.includes('P3') || names.includes('P4');
     if (!result || absolute(result)) {
       headers(robotBody, ['铆钉', 'X（mm）', 'Y（mm）', 'Z（mm）']);
       for (const name of names) {
@@ -85,7 +85,7 @@
     headers(robotBody, ['补偿位置', 'ΔX（mm）', 'ΔY（mm）', 'ΔZ（mm）']);
     const legacy = isLegacy(result);
     names.filter(name => !legacy || name !== 'P3').forEach((name, index) => {
-      const row = document.createElement('tr'); cell(row, rivet ? `${pointLabel(name, names)} · ${['A', 'B', 'C'][index]}` : `模板区域 ${index+1}`, true);
+      const row = document.createElement('tr'); cell(row, rivet ? `${pointLabel(name, names)} · ${['A', 'B', 'C', 'D'][index]}` : `模板区域 ${index+1}`, true);
       for (let axis=0; axis<3; axis++) cell(row, robot?.success && result?.registration?.quality_passed ? fmt(robot.offsets?.[index]?.[axis]) : '—');
       robotBody.appendChild(row);
     });
@@ -97,7 +97,7 @@
     headers(body, isAbsolute ? ['铆钉', '本次机器人 XYZ（mm）'] : ['铆钉', '标准 XYZ（mm）', '当前 XYZ（mm）', 'ΔXYZ（mm）']);
     const sourceNames = ((isAbsolute ? result : reference)?.points || []).map(point => point.name);
     const converted = robot?.coordinateSystem === 'robot_base' && robot?.unit === 'mm';
-    const rivet = isRivet(result, reference) || names.includes('P3');
+    const rivet = isRivet(result, reference) || names.includes('P3') || names.includes('P4');
     for (const name of names) {
       const index = sourceNames.indexOf(name);
       const row = document.createElement('tr');
@@ -118,7 +118,8 @@
     const result = data.result;
     const reference = data.reference?.measurement || result?.reference;
     const points = [...(reference?.points || []), ...(result?.points || [])];
-    let names = points.some(point => point.name === 'P3') ? ['P1', 'P2', 'P3'].filter(name => points.some(point => point.name === name)) : points.some(point => point.name === 'P2') ? ['P1', 'P2'] : ['P1'];
+    const present = ['P1', 'P2', 'P3', 'P4'].filter(name => points.some(point => point.name === name));
+    let names = present.length ? present : ['P1'];
     if (isLegacy(result, reference)) names = names.filter(name => name !== 'P3');
     camera(document.getElementById('dpXyzBody'), result, reference, names);
     robotOffsets(document.getElementById('dpRobotBody'), result, robot, names);
@@ -153,7 +154,7 @@
           : teaching ? [evaluation.teaching_reason, '铆钉坐标已计算，等待保存标准模板；本阶段尚未进行机器人坐标转换。请确认当前帧为标准位置，保存模板后再点击「开始计算」。'].filter(Boolean).join('；')
           : robot?.success === false ? (robot.errorMessage || '机器人坐标转换失败，接口未提供具体原因，请查看设备日志。')
           : evaluation?.is_success === false || evaluation?.locate_ok === false ? '偏差仅供诊断，本次补偿校验未通过，禁止作为有效补偿发送。'
-          : robot?.success ? ((rivet ? (names.includes('P3') && !isLegacy(result, reference) ? 'A/B/C 分别对应上/中/下横杆；前两组（A/B）可写入 PLC，第三组（C）仅本机保留。' : names.includes('P2') ? 'A 对应上横杆，B 对应下横杆；' : 'A 对应横杆，B 组清零；') + '正值沿机器人基坐标轴正方向。' : '') + (robot.same_pose_assumed ? '基准模板未保存拍照姿态，当前按相同拍照姿态计算。' : ''))
+          : robot?.success ? ((rivet ? (names.includes('P4') && !isLegacy(result, reference) ? 'A/B/C/D 分别对应 1～4 号横杆；' : names.includes('P3') && !isLegacy(result, reference) ? 'A/B/C 分别对应上/中/下横杆；前两组（A/B）可写入 PLC，第三组（C）仅本机保留。' : names.includes('P2') ? 'A 对应上横杆，B 对应下横杆；' : 'A 对应横杆，B 组清零；') + '正值沿机器人基坐标轴正方向。' : '') + (robot.same_pose_assumed ? '基准模板未保存拍照姿态，当前按相同拍照姿态计算。' : ''))
             : '本次未返回机器人坐标转换结果，请重新点击「开始计算」；若仍无结果，请查看设备日志。';
     const failed = !!evaluation && (result?.success === false || quality?.quality_passed === false
       || evaluation.is_success === false || evaluation.locate_ok === false || robot?.success === false);

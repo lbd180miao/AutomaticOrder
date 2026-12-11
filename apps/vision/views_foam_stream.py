@@ -28,13 +28,11 @@ def configuration(request):
         selection = {'recipe_id': None, 'recipe_name': '尚未自动匹配有效配方', 'foam_color': None,
                      'foam_duration_seconds': None, 'video_2d_dir': get_global_video_2d_dir_raw()}
         default_error = str(exc)
-    path = videos.profile_path(selection.get('foam_algorithm', 'rack_2_3'))
-    profile = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
     recipe_rows = list(RackLocationRecipe.objects.filter(enabled=True).order_by('recipe_name').values(
         'id', 'recipe_name', 'foam_algorithm', 'foam_color', 'foam_duration_seconds', 'video_2d_dir'))
     for row in recipe_rows:
         row['video_2d_dir'] = effective_video_2d_dir_raw(row)
-    return JsonResponse({'success':True,'ready':profile is not None,
+    return JsonResponse({'success':True,'ready':not bool(default_error),
         'profile_name': selection['recipe_name'],
         'scope': '手动调试使用顶部所选配方；自动运行使用当前工作料框按料框类型自动匹配的配方。',
         'default_error': default_error,

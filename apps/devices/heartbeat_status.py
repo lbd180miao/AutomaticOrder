@@ -30,6 +30,7 @@ def publish(value, address, *, interval=0.5, short_address=None):
             'interval': float(interval or 0.5),
             'toggle_count': _toggle_count,
             'state': 'active',
+            'detail': '',
             'error': '',
         }
 
@@ -45,6 +46,23 @@ def publish_paused(address=None, *, short_address=None):
             'short_address': short_address or _extract_short_address(addr) or prev.get('short_address', ''),
             'state': 'paused',
             'paused_at': time.monotonic(),
+            'detail': '',
+            'error': '',
+        }
+
+
+def publish_external_offline(address=None, *, short_address=None, detail=''):
+    global _sample
+    with _lock:
+        prev = dict(_sample)
+        addr = str(address or prev.get('address') or '')
+        _sample = {
+            **prev,
+            'value': False,
+            'address': addr,
+            'short_address': short_address or _extract_short_address(addr) or prev.get('short_address', ''),
+            'state': 'external_offline',
+            'detail': str(detail or ''),
             'error': '',
         }
 
@@ -63,6 +81,7 @@ def clear_paused(address=None, *, short_address=None):
             'address': addr,
             'short_address': short_address or _extract_short_address(addr) or prev.get('short_address', ''),
             'state': 'resuming',
+            'detail': '',
             'error': '',
         }
 
@@ -77,6 +96,7 @@ def publish_error(error, *, address=None, short_address=None):
             'address': addr,
             'short_address': short_address or _extract_short_address(addr) or prev.get('short_address', ''),
             'state': 'error',
+            'detail': '',
             'error': str(error or ''),
             'error_at': time.monotonic(),
         }
@@ -112,6 +132,8 @@ def snapshot(*, listener_running=None, plc_state=None,
         status = 'offline'
     elif listener_running is False:
         status = 'stopped'
+    elif state == 'external_offline':
+        status = 'external_offline'
     else:
         status = 'stale'
     address = sample.get('address') or default_address
