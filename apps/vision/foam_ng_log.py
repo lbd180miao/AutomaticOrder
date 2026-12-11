@@ -6,8 +6,15 @@ from django.conf import settings
 from django.utils import timezone
 
 
+def _db_path():
+    import param_storage
+    return param_storage.runtime_data_dir(settings.DATA_DIR) / 'foam_ng.sqlite3'
+
+
 def database():
-    db = sqlite3.connect(Path(settings.DATA_DIR) / 'foam_ng.sqlite3', timeout=10)
+    path = _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=10)
     db.execute('PRAGMA journal_mode=WAL')
     db.execute('PRAGMA busy_timeout=10000')
     db.execute('''CREATE TABLE IF NOT EXISTS ng_results (
@@ -26,7 +33,7 @@ def record(event_key, result):
 
 
 def recent(limit=300):
-    path = Path(settings.DATA_DIR) / 'foam_ng.sqlite3'
+    path = _db_path()
     if not path.is_file():
         return []
     db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)

@@ -44,18 +44,25 @@ def main(argv=None):
     args = parser.parse_args(argv)
     from pathlib import Path
     from instance_lock import acquire
+    import param_storage
     executable = Path(sys.executable).resolve() if getattr(sys, 'frozen', False) else None
-    directory = Path(args.data_dir or os.environ.get('AUTOMATIC_ORDER_DATA_DIR') or
-                     (executable.parent if executable else Path(__file__).parent)).resolve()
+    directory = param_storage.resolve_data_dir(
+        data_dir=args.data_dir,
+        base_dir=Path(__file__).parent,
+        executable=executable,
+    )
+    from deployment import configure, start_gateway
+    deployment = configure(directory, executable=executable)
     directory.mkdir(parents=True, exist_ok=True)
-    instance_handle = acquire(directory)
+    runtime_directory = param_storage.runtime_data_dir(directory)
+    runtime_directory.mkdir(parents=True, exist_ok=True)
+    instance_handle = acquire(runtime_directory)
     if executable:
         from startup_registration import register
         register(executable, directory)
-    if args.data_dir:
-        os.environ['AUTOMATIC_ORDER_DATA_DIR'] = os.path.abspath(args.data_dir)
-    from deployment import configure, start_gateway
-    deployment = configure(directory, executable=executable)
+    os.environ['AUTOMATIC_ORDER_DATA_DIR'] = str(directory)
+    if args.data_dir or os.environ.get('AUTOMATIC_ORDER_RUNTIME_DIR'):
+        os.environ['AUTOMATIC_ORDER_RUNTIME_DIR'] = str(runtime_directory)
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'AutomaticOrder.settings')
     import whitenoise.middleware  # Ensure PyInstaller includes this module.
     import django

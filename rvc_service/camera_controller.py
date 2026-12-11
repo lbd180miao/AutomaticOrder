@@ -169,9 +169,14 @@ class RvcCameraController:
         self._monitor_thread = None
         
         root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
-        if getattr(sys, "frozen", False) and not (root / "3d_SDK" / "rvc.json").exists():
-            root = Path(getattr(sys, "_MEIPASS", root))
-        self.config_path = Path(config_path) if config_path is not None else root / "3d_SDK" / "rvc.json"
+        if config_path is not None:
+            self.config_path = Path(config_path)
+        else:
+            import param_storage
+            fallback_root = root
+            if getattr(sys, "frozen", False) and not (root / "3d_SDK" / "rvc.json").exists():
+                fallback_root = Path(getattr(sys, "_MEIPASS", root))
+            self.config_path = param_storage.resolve_rvc_config_path(base_dir=fallback_root)
         self.unsupported_config_fields = []
         self._reload_config()
 

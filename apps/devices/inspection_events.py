@@ -177,8 +177,13 @@ def log_context(request):
     # Filter in each source before applying limits; historical dates are not
     # hidden by a newer day's messages. Full per-frame NG data is opt-in.
     pattern = '%' + query.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+    import param_storage
+    runtime_dir = param_storage.runtime_data_dir(settings.DATA_DIR)
+    data_dir = Path(settings.DATA_DIR)
     if category == '2d-ng' and level_filter in ('', 'ERROR'):
-        path = Path(settings.DATA_DIR) / 'foam_ng.sqlite3'
+        path = runtime_dir / 'foam_ng.sqlite3'
+        if not path.is_file() and runtime_dir != data_dir:
+            path = data_dir / 'foam_ng.sqlite3'
         if path.is_file():
             try:
                 with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
@@ -213,10 +218,18 @@ def log_context(request):
 
     if category in ('', 'all', 'mes', 'communication'):
         events = []
+        seen_paths = set()
         for filename in ('mes_outbox.sqlite3', 'gateway.sqlite3', 'remote_inspection_logs.sqlite3'):
-            path = Path(settings.DATA_DIR) / filename
-            if not path.is_file():
+            candidates = [runtime_dir / filename]
+            if runtime_dir != data_dir:
+                candidates.append(data_dir / filename)
+            path = next((candidate for candidate in candidates if candidate.is_file()), None)
+            if path is None:
                 continue
+            resolved_key = str(path.resolve())
+            if resolved_key in seen_paths:
+                continue
+            seen_paths.add(resolved_key)
             try:
                 with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
                     db.row_factory = sqlite3.Row

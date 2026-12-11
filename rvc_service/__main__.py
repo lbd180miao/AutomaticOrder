@@ -82,6 +82,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="采集文件保存目录，默认 项目根/media/rvc_captures",
     )
     parser.add_argument(
+        "--config",
+        default=os.environ.get("RVC_CAMERA_CONFIG_FILE", ""),
+        help="RVC 参数 JSON 路径，默认从参数目录自动解析 rvc.json",
+    )
+    parser.add_argument(
         "--no-auto-connect",
         action="store_true",
         default=not _env_bool("RVC_CAMERA_AUTO_CONNECT", True),
@@ -112,6 +117,7 @@ def main(argv=None) -> int:
     camera_ip = args.ip.strip() or None
     camera_sn = args.sn.strip() or None
 
+    config_path = Path(args.config).resolve() if getattr(args, "config", "") else None
     server = make_server(
         args.host,
         args.port,
@@ -120,6 +126,7 @@ def main(argv=None) -> int:
         camera_ip=camera_ip,
         camera_sn=camera_sn,
         camera_id=args.camera_id,
+        config_path=config_path,
     )
 
     # 退出时释放相机与 SDK，避免相机被死会话占用

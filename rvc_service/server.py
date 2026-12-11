@@ -178,8 +178,9 @@ def make_server(
     camera_ip: Optional[str] = None,
     camera_sn: Optional[str] = None,
     camera_id: Any = 0,
+    config_path: Optional[Path] = None,
 ) -> ThreadingHTTPServer:
-    controller = RvcCameraController()
+    controller = RvcCameraController(config_path=config_path)
     RvcRequestHandler.controller = controller
     RvcRequestHandler.default_output_dir = Path(output_dir)
 

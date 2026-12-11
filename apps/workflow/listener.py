@@ -318,7 +318,8 @@ def listener_stopping():
 
 def _start_thread_locked():
     global _thread, _atexit_registered
-    log_path = Path(settings.DATA_DIR) / 'logs' / 'plc-listener.log'
+    import param_storage
+    log_path = param_storage.runtime_data_dir(settings.DATA_DIR) / 'logs' / 'plc-listener.log'
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if not logger.handlers:
         handler = DailyLevelHandler(log_path.parent, log_path.name)

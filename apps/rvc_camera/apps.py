@@ -140,18 +140,28 @@ def _ensure_rvc_service(cfg):
         log_dir = ConfiguredLogDirectory(getattr(settings, "DATA_DIR", root), settings.DATABASES["default"]["NAME"])
         log_dir().mkdir(parents=True, exist_ok=True)
         from camera_network import DEFAULTS as CAMERA_DEFAULTS
+        import param_storage
+        data_dir = Path(getattr(settings, "DATA_DIR", root))
+        rvc_config = cfg.get('CONFIG_FILE') or param_storage.resolve_rvc_config_path(data_dir, root)
         cmd = ([sys.executable, '--rvc-service'] if getattr(sys, 'frozen', False)
                else [sys.executable, '-u', '-m', 'rvc_service']) + [
             '--host', '127.0.0.1', '--port', str(port),
             '--ip', cfg.get('CAMERA_IP', CAMERA_DEFAULTS['rvc_ip']),
             '--camera-id', str(cfg.get('CAMERA_ID', 0)),
+            '--config', str(rvc_config),
             '--parent-stdin',
         ]
         if cfg.get('CAMERA_SN'):
             cmd += ['--sn', cfg['CAMERA_SN'].strip()]
         if cfg.get('OUTPUT_DIR'):
             cmd += ['--output-dir', str(cfg['OUTPUT_DIR'])]
-        env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+        env = dict(
+            os.environ,
+            PYTHONUNBUFFERED='1',
+            PYTHONIOENCODING='utf-8',
+            AUTOMATIC_ORDER_DATA_DIR=str(data_dir),
+            RVC_CAMERA_CONFIG_FILE=str(rvc_config),
+        )
         kwargs = {}
         if sys.platform == 'win32':
             kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW

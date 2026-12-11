@@ -97,8 +97,14 @@ class CameraAdapter(BaseDeviceAdapter):
             if cls._worker is None or cls._worker.poll() is not None or cls._worker_key != key:
                 cls.close_worker()
                 startup = dict(payload, persistent_worker=True)
+                import param_storage
+                env_file = param_storage.resolve_hik_env_file(
+                    getattr(settings, 'DATA_DIR', settings.BASE_DIR),
+                    settings.BASE_DIR,
+                )
+                worker_cwd = str(env_file.parent) if getattr(sys, 'frozen', False) and env_file.is_file() else str(settings.BASE_DIR)
                 cls._worker = subprocess.Popen(
-                    command + [json.dumps(startup)], cwd=str(settings.BASE_DIR),
+                    command + [json.dumps(startup)], cwd=worker_cwd,
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     text=True, encoding='utf-8',
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
@@ -253,10 +259,16 @@ class CameraAdapter(BaseDeviceAdapter):
             finally:
                 result_path.unlink(missing_ok=True)
         command.append(json.dumps(payload))
+        import param_storage
+        env_file = param_storage.resolve_hik_env_file(
+            getattr(settings, 'DATA_DIR', settings.BASE_DIR),
+            settings.BASE_DIR,
+        )
+        worker_cwd = str(env_file.parent) if getattr(sys, 'frozen', False) and env_file.is_file() else str(settings.BASE_DIR)
         try:
             completed = subprocess.run(
                 command,
-                cwd=str(settings.BASE_DIR),
+                cwd=worker_cwd,
                 capture_output=True,
                 text=True,
                 encoding='utf-8',
@@ -368,7 +380,8 @@ class CameraAdapter(BaseDeviceAdapter):
         output.mkdir(parents=True, exist_ok=True)
         feature = config.get('FEATURE_FILE') or ''
         if feature and not Path(feature).is_absolute():
-            feature = str(Path(settings.BASE_DIR) / feature)
+            candidate = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / feature
+            feature = str(candidate if candidate.is_file() else (Path(settings.BASE_DIR) / feature))
         payload = dict(base_dir=str(settings.BASE_DIR), output_dir=str(output),
                        camera_ip=config.get('CAMERA_IP'), pc_ip=config.get('PC_IP'),
                        camera_serial=config.get('SERIAL_NUMBER'), feature_file=str(feature),
@@ -506,7 +519,8 @@ class CameraAdapter(BaseDeviceAdapter):
         if feature_file_value:
             feature_file = Path(feature_file_value)
             if not feature_file.is_absolute():
-                feature_file = Path(settings.BASE_DIR) / feature_file
+                candidate = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / feature_file
+                feature_file = candidate if candidate.is_file() else (Path(settings.BASE_DIR) / feature_file)
             feature_file = feature_file.resolve()
             if feature_file.suffix.lower() != '.mfs':
                 raise RuntimeError(f'HIK_CAMERA FEATURE_FILE must be an .mfs file: {feature_file}')
@@ -579,8 +593,11 @@ class CameraAdapter(BaseDeviceAdapter):
                     )
 
                 # Only prune the dedicated temporary acquisition directory.
-                cache_root = (Path(settings.BASE_DIR) / '2d_SDK' / 'pic' / '.camera_cache').resolve()
-                if output_dir == cache_root:
+                cache_roots = {(Path(settings.BASE_DIR) / '2d_SDK' / 'pic' / '.camera_cache').resolve()}
+                runtime_dir = getattr(settings, 'RUNTIME_DATA_DIR', None)
+                if runtime_dir is not None:
+                    cache_roots.add((Path(runtime_dir) / 'hik_cache').resolve())
+                if output_dir in cache_roots:
                     from apps.vision.foam_archive import prune
                     prune(output_dir, keep=3)
 

@@ -32,8 +32,12 @@ def main():
     release = args.release.resolve()
     data = ROOT / 'build' / ('camera-isolation-' + uuid.uuid4().hex[:8])
     data.mkdir(parents=True)
-    for name in ('db.sqlite3', 'deployment.json', 'agv_gateway.json'):
-        shutil.copy2(release / name, data / name)
+    seed = ROOT / 'build/distributed_seed'
+    for name in ('db.sqlite3', 'plc_db_mapping.json', 'agv_gateway.json', 'rvc.json', 'Env.json'):
+        src = (release / name) if (release / name).is_file() else (seed / name)
+        shutil.copy2(src, data / name)
+    for mfs_file in seed.glob('*.mfs'):
+        shutil.copy2(mfs_file, data / mfs_file.name)
     cfg = json.loads((data / 'agv_gateway.json').read_text())
     cfg['gateway_url'] = f'http://127.0.0.1:{free_port()}'
     (data / 'agv_gateway.json').write_text(json.dumps(cfg))

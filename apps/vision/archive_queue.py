@@ -67,7 +67,8 @@ def prepare(task, recipe, captured, metadata):
         layer=layer, metadata=metadata or {}, result={}))
     # Persist canonical references first; a crash while pinning is recoverable.
     VisionArchiveJob.objects.filter(task=task, status='WAITING').update(payload=payload)
-    spool = Path(settings.DATA_DIR) / '.3d-archive-spool' / str(task.pk)
+    import param_storage
+    spool = param_storage.runtime_data_dir(settings.DATA_DIR) / '.3d-archive-spool' / str(task.pk)
     spool.mkdir(parents=True, exist_ok=True)
     def pin(path, name):
         target = spool / name
@@ -112,7 +113,8 @@ def abandon_empty(task):
 def run_one():
     # OS releases this SQLite lock if a process exits. A live slow archive is
     # never stolen by another worker, unlike a fixed-time lease.
-    lock_path = Path(settings.DATA_DIR) / '.3d-archive-worker.sqlite3'
+    import param_storage
+    lock_path = param_storage.runtime_data_dir(settings.DATA_DIR) / '.3d-archive-worker.sqlite3'
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(lock_path, timeout=0.1)) as lock:
         try:
@@ -172,7 +174,8 @@ def run_one():
         job.save(update_fields=['status','package_path','error_message','next_attempt_at','elapsed_ms','updated_at'])
         if job.status == 'DONE':
             # Only remove owned pinned inputs after durable completion.
-            spool = Path(settings.DATA_DIR) / '.3d-archive-spool' / str(job.task_id)
+            import param_storage
+            spool = param_storage.runtime_data_dir(settings.DATA_DIR) / '.3d-archive-spool' / str(job.task_id)
             for name in ('pointcloud.npy','image2d.png','preview.jpg'):
                 (spool / name).unlink(missing_ok=True)
             if spool.is_dir():

@@ -8,7 +8,10 @@ from django.conf import settings
 
 @contextmanager
 def database():
-    db = sqlite3.connect(Path(settings.DATA_DIR) / 'remote_inspection_logs.sqlite3', timeout=10)
+    import param_storage
+    runtime_dir = param_storage.runtime_data_dir(settings.DATA_DIR)
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(runtime_dir / 'remote_inspection_logs.sqlite3', timeout=10)
     try:
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('PRAGMA busy_timeout=10000')

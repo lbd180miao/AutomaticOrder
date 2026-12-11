@@ -16,14 +16,8 @@ from datetime import datetime
 
 
 def data_directory(argv):
-    for index, value in enumerate(argv):
-        if value.startswith('--data-dir='):
-            return Path(value.split('=', 1)[1]).resolve()
-        if value == '--data-dir' and index + 1 < len(argv):
-            return Path(argv[index + 1]).resolve()
-    return Path(os.environ.get('AUTOMATIC_ORDER_DATA_DIR') or
-                (Path(sys.executable).parent if getattr(sys, 'frozen', False)
-                 else Path(__file__).parent)).resolve()
+    import param_storage
+    return param_storage.resolve_data_dir(argv=argv, base_dir=Path(__file__).parent)
 
 
 def run_logged(main, argv):

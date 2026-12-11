@@ -44,6 +44,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '3D camera reconnection regression checks failed' }
     & $Python -m unittest tests_machine_license
     if ($LASTEXITCODE -ne 0) { throw 'Machine license checks failed' }
+    & $Python -m unittest tests_param_storage
+    if ($LASTEXITCODE -ne 0) { throw 'External parameter storage checks failed' }
     & $Python tools/run_packaging_tests.py
     if ($LASTEXITCODE -ne 0) { throw 'Rivet and dual-default regression checks failed' }
 

@@ -155,13 +155,17 @@ def _external_spec():
 
 def is_agv_deployment():
     """Return True when running as the AGV computer role paired with an external PC."""
+    import param_storage
     build_role = getattr(sys, '_automatic_order_build_role', None)
     if build_role in ('agv', 'external'):
         return build_role == 'agv'
     if getattr(settings, 'MES_ONLY_UI', False):
         return False
-    path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'deployment.json'
-    if path.is_file():
+    path = param_storage.resolve_deployment_file(
+        getattr(settings, 'DATA_DIR', settings.BASE_DIR),
+        base_dir=settings.BASE_DIR,
+    )
+    if path is not None:
         try:
             data = json.loads(path.read_text(encoding='utf-8-sig'))
             if isinstance(data, dict):

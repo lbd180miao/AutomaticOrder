@@ -42,7 +42,8 @@ def active(state):
 @contextmanager
 def ownership(mode=None, *, scan=False, stopping=False, wait_timeout=0):
     # One byte remains locked even when the JSON payload is rewritten.
-    path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / 'plc_debug_ownership.json'
+    import param_storage
+    path = param_storage.runtime_data_dir(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / 'plc_debug_ownership.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     with _init_lock:
         if not path.exists() or path.stat().st_size == 0:

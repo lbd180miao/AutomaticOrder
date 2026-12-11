@@ -7,8 +7,16 @@ from django.conf import settings
 
 
 def enabled():
-    path = Path(settings.DATA_DIR) / 'deployment.json'
-    if path.is_file():
+    import sys
+    import param_storage
+    build_role = getattr(sys, '_automatic_order_build_role', None)
+    if build_role in ('agv', 'external'):
+        return build_role == 'agv'
+    path = param_storage.resolve_deployment_file(
+        getattr(settings, 'DATA_DIR', None),
+        base_dir=getattr(settings, 'BASE_DIR', None),
+    )
+    if path is not None:
         return json.loads(path.read_text(encoding='utf-8-sig')).get('role') == 'agv'
     return True  # Development / standalone AGV checkout.
 

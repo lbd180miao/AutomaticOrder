@@ -31,10 +31,21 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
     folder = release / role
     data = scratch / role
     data.mkdir()
-    for name in ('db.sqlite3', 'deployment.json', 'agv_gateway.json'):
-        shutil.copy2(folder / name, data / name)
-    if (folder / 'plc_db_mapping.json').is_file():
-        shutil.copy2(folder / 'plc_db_mapping.json', data / 'plc_db_mapping.json')
+    seed = ROOT / 'build/distributed_seed'
+    if role == 'AGVControl':
+        # AGV is a pure program package; verify it reads external params without
+        # needing deployment.json inside the parameter directory.
+        for name in ('db.sqlite3', 'plc_db_mapping.json', 'agv_gateway.json', 'rvc.json', 'Env.json'):
+            shutil.copy2(seed / name, data / name)
+        if (seed / 'camera_network.json').is_file():
+            shutil.copy2(seed / 'camera_network.json', data / 'camera_network.json')
+        for mfs_file in seed.glob('*.mfs'):
+            shutil.copy2(mfs_file, data / mfs_file.name)
+    else:
+        for name in ('db.sqlite3', 'deployment.json', 'agv_gateway.json'):
+            shutil.copy2(folder / name, data / name)
+        if (folder / 'plc_db_mapping.json').is_file():
+            shutil.copy2(folder / 'plc_db_mapping.json', data / 'plc_db_mapping.json')
     cfg = json.loads((data / 'agv_gateway.json').read_text())
     cfg['gateway_url'] = f'http://127.0.0.1:{port()}'
     (data / 'agv_gateway.json').write_text(json.dumps(cfg))
@@ -54,6 +65,16 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
     for key in ('DJANGO_DATABASE_PATH', 'AUTOMATIC_ORDER_DATA_DIR', 'DJANGO_MEDIA_ROOT'):
         env.pop(key, None)
     web = port()
+    if role == 'AGVControl':
+        # Verify missing external parameter folder fails fast without creating an empty DB.
+        missing_dir = scratch / 'missing-agv-params'
+        missing_check = subprocess.run(
+            [str(folder / 'AGVControl.exe'), '--data-dir', str(missing_dir), '--no-browser'],
+            env=env, cwd=folder, capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        assert missing_check.returncode != 0, 'AGV must reject missing parameter directory'
+        assert not (missing_dir / 'db.sqlite3').exists(), 'AGV must not create an empty db.sqlite3'
     with (data / 'console.log').open('wb') as log, requests.Session() as http:
         http.trust_env = False
         proc = subprocess.Popen([str(folder / (role + '.exe')), '--data-dir', str(data), '--port', str(web), '--no-browser'],

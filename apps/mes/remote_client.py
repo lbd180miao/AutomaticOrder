@@ -29,7 +29,10 @@ def config():
 
 @contextmanager
 def database():
-    db_path = (Path(settings.DATA_DIR) / 'mes_outbox.sqlite3').resolve()
+    import param_storage
+    runtime_dir = param_storage.runtime_data_dir(settings.DATA_DIR)
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    db_path = (runtime_dir / 'mes_outbox.sqlite3').resolve()
     connection = sqlite3.connect(db_path, timeout=20)
     connection.row_factory = sqlite3.Row
     connection.execute('PRAGMA busy_timeout=20000')

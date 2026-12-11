@@ -299,7 +299,10 @@ def cleanup_intermediate_caches(
 
 @contextmanager
 def locked_state():
-    path = Path(settings.DATA_DIR) / '.vision-history-cycle.sqlite3'
+    import param_storage
+    runtime_dir = param_storage.runtime_data_dir(settings.DATA_DIR)
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    path = runtime_dir / '.vision-history-cycle.sqlite3'
     with closing(sqlite3.connect(path, timeout=120)) as db:
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('PRAGMA busy_timeout=120000')

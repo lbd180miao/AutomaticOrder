@@ -48,7 +48,7 @@ for role in (('AGVControl',) if '--agv-only' in sys.argv else ('AGVControl', 'Ex
                'apps.mes.migrations.0012_localbinding_recovery_codes', 'apps.devices.models', 'apps.devices.urls',
                'apps.devices.migrations.0006_robottrajectory',
                'apps.devices.inspection_events', 'apps.devices.plc_position_debug', 'deployment',
-               'machine_license', 'license_public_key')
+               'param_storage', 'machine_license', 'license_public_key')
     for module in modules:
         code = archive.extract(module)
         source = ROOT / (module.replace('.', '/') + '.py')

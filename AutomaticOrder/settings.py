@@ -15,13 +15,12 @@ import sys
 from pathlib import Path
 
 from camera_network import DEFAULTS as CAMERA_NETWORK_DEFAULTS, load as load_camera_network
+import param_storage
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get(
-    'AUTOMATIC_ORDER_DATA_DIR',
-    Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else BASE_DIR,
-)).resolve()
+DATA_DIR = param_storage.resolve_data_dir(base_dir=BASE_DIR)
+RUNTIME_DATA_DIR = param_storage.runtime_data_dir(DATA_DIR)
 
 
 def env_bool(name, default=False):
@@ -184,7 +183,7 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 # whitenoise 静态存储
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 MEDIA_URL = '/media/'
-MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT', DATA_DIR / 'media')).resolve()
+MEDIA_ROOT = param_storage.default_media_root(DATA_DIR)
 
 # 现场图片入口保护，避免误传超大文件耗尽进程内存。
 VISION_MAX_UPLOAD_BYTES = int(os.environ.get('VISION_MAX_UPLOAD_BYTES', 128 * 1024 * 1024))
@@ -196,7 +195,7 @@ OFFLINE_DATA_PACKAGE_DIR = Path(
 )
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-FOAM_HISTORY_PACKAGE_DIR = DATA_DIR / '2d_SDK' / 'pic1'
+FOAM_HISTORY_PACKAGE_DIR = RUNTIME_DATA_DIR / '2d_SDK' / 'pic1'
 VISION_HISTORY_PACKAGE_DIR = Path('D:/上位机视觉记录/3D')
 
 # 3D 深度相机料架定位运行模式：'MOCK'（模拟，无需硬件）/ 'REAL'（真实相机+机器人）
@@ -237,20 +236,19 @@ AUTOMATIC_ORDER = {
         'apps.vision.rack_measurement.measure_rack_recipe',
     ),
     'HIK_CAMERA': {
-        'OUTPUT_DIR': Path(os.environ.get('HIK_CAMERA_OUTPUT_DIR', BASE_DIR / '2d_SDK' / 'pic' / '.camera_cache')),
-        'SDK_LIB_DIR': os.environ.get(
-            'HIK_CAMERA_SDK_LIB_DIR',
-            'C:/Program Files (x86)/Common Files/MVS/Runtime/Win64_x64',
-        ),
+        'OUTPUT_DIR': Path(os.environ.get(
+            'HIK_CAMERA_OUTPUT_DIR',
+            (RUNTIME_DATA_DIR / 'hik_cache')
+            if param_storage.is_external_params_dir(DATA_DIR)
+            else (BASE_DIR / '2d_SDK' / 'pic' / '.camera_cache'),
+        )),
+        'SDK_LIB_DIR': param_storage.load_hik_sdk_lib_dir(DATA_DIR, BASE_DIR),
         'CAMERA_IP': os.environ.get('HIK_CAMERA_IP', CAMERA_NETWORK_DEFAULTS['hik_ip']),
         'PC_IP': None,       # 设置为 None 启用自动检测
         'FORMAT': 'BMP',  # 使用 BMP 格式避免编码问题
         'SERIAL_NUMBER': os.environ.get('HIK_CAMERA_SERIAL_NUMBER', ''),
        #'SERIAL_NUMBER': 'DA0325408',
-        'FEATURE_FILE': Path(os.environ.get(
-            'HIK_CAMERA_FEATURE_FILE',
-            BASE_DIR / '2d_SDK' / 'MV-CS200-10GM_DA1512004.mfs',
-        )),
+        'FEATURE_FILE': param_storage.resolve_hik_feature_file(DATA_DIR, BASE_DIR),
         #'FEATURE_FILE': None,
 
 
@@ -292,6 +290,7 @@ AUTOMATIC_ORDER = {
         'POINTCLOUD_SCALE': float(os.environ.get('RVC_CAMERA_POINTCLOUD_SCALE', '1000.0')),
         'OUTPUT_DIR': Path(os.environ.get(
             'RVC_CAMERA_OUTPUT_DIR', MEDIA_ROOT / 'rvc_captures')),
+        'CONFIG_FILE': param_storage.resolve_rvc_config_path(DATA_DIR, BASE_DIR),
         'TIMEOUT': int(os.environ.get('RVC_CAMERA_TIMEOUT', '10')),
         'CAPTURE_TIMEOUT': int(os.environ.get('RVC_CAMERA_CAPTURE_TIMEOUT', '60')),
     },

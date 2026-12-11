@@ -9,6 +9,10 @@ from packaging_resources import is_visual_data, is_ui_asset, copy_resources
 from package_halcon import package_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import param_storage
+
 OUT = Path(os.environ.get('DISTRIBUTED_OUTPUT', ROOT / 'delivery/full-dual'))
 STAGE = ROOT / 'build/distributed_seed'
 agv = OUT / 'AGVControl'
@@ -37,40 +41,69 @@ shutil.copy2(ROOT / 'licenses/agv-machine-license.json', agv / 'machine-license.
 shutil.copy2(ROOT / 'docs/machine-licensing.md', agv / '硬盘绑定与授权规则.md')
 shutil.copy2(ROOT / 'docs/four_layer_plc_fix.md', agv / '四层补偿修复说明.md')
 for folder, role in ([(agv, 'agv')] if agv_only else [(agv, 'agv'), (external, 'external')]):
-    # New-install snapshots must not inherit a developer's trigger levels/jobs.
-    # Field upgrades use --data-dir and retain their own durable state.
-    with sqlite3.connect(folder / 'db.sqlite3') as db:
-        db.execute('PRAGMA foreign_keys=ON')
-        db.execute('DELETE FROM workflow_stationcycle')
-        db.execute('DELETE FROM devices_plclistenerlog')
-        db.execute('DELETE FROM devices_plclogwindow')
-        db.commit()
-        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-        db.execute('PRAGMA journal_mode=DELETE')
-    for suffix in ('-wal', '-shm'):
-        (folder / f'db.sqlite3{suffix}').unlink(missing_ok=True)
+    if role == 'agv':
+        # AGV is shipped as a pure program package without parameters so software
+        # updates never overwrite D:\上位机视觉记录\参数 on the AGV computer.
+        for relative in param_storage.AGV_EXCLUDED_PACKAGE_FILES:
+            (folder / relative).unlink(missing_ok=True)
+        for mfs_file in list(folder.glob('*.mfs')) + list((folder / '2d_SDK').glob('*.mfs') if (folder / '2d_SDK').is_dir() else []):
+            mfs_file.unlink(missing_ok=True)
+        for empty_dir in (folder / '2d_SDK', folder / '3d_SDK'):
+            if empty_dir.is_dir() and not any(empty_dir.iterdir()):
+                empty_dir.rmdir()
+    else:
+        # New-install snapshots for ExternalControl must not inherit developer logs/jobs.
+        with sqlite3.connect(folder / 'db.sqlite3') as db:
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('DELETE FROM workflow_stationcycle')
+            db.execute('DELETE FROM devices_plclistenerlog')
+            db.execute('DELETE FROM devices_plclogwindow')
+            db.commit()
+            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            db.execute('PRAGMA journal_mode=DELETE')
+        for suffix in ('-wal', '-shm'):
+            (folder / f'db.sqlite3{suffix}').unlink(missing_ok=True)
     executable_name = 'AGVControl.exe' if role == 'agv' else 'ExternalControl.exe'
     package_runtime(folder, executable_name)
-    (folder / '使用原数据启动.cmd').write_text(
-        '@echo off\n'
-        'if "%~1"=="" goto usage\n'
-        'if not exist "%~1\\db.sqlite3" goto usage\n'
-        f'"%~dp0{executable_name}" --data-dir "%~1"\n'
-        'exit /b %errorlevel%\n'
-        ':usage\n'
-        'echo Drag your OLD application data folder onto this CMD file.\n'
-        'echo The folder must contain db.sqlite3 and deployment.json.\n'
-        'pause\n', encoding='ascii')
+    if role == 'agv':
+        (folder / '使用原数据启动.cmd').write_text(
+            '@echo off\n'
+            'if "%~1"=="" goto usage\n'
+            'if not exist "%~1\\db.sqlite3" goto usage\n'
+            f'"%~dp0{executable_name}" --data-dir "%~1"\n'
+            'exit /b %errorlevel%\n'
+            ':usage\n'
+            'echo Drag a custom parameter folder onto this CMD file.\n'
+            'echo By default AGVControl.exe directly uses D:\\上位机视觉记录\\参数.\n'
+            'pause\n', encoding='utf-8-sig')
+    else:
+        (folder / '使用原数据启动.cmd').write_text(
+            '@echo off\n'
+            'if "%~1"=="" goto usage\n'
+            'if not exist "%~1\\db.sqlite3" goto usage\n'
+            f'"%~dp0{executable_name}" --data-dir "%~1"\n'
+            'exit /b %errorlevel%\n'
+            ':usage\n'
+            'echo Drag your OLD application data folder onto this CMD file.\n'
+            'echo The folder must contain db.sqlite3 and deployment.json.\n'
+            'pause\n', encoding='ascii')
     (folder / 'deployment.json').write_text(json.dumps({
         'role': role, 'plc_auto_start': role == 'agv', 'camera_auto_start': role == 'agv'
     }, indent=2), encoding='utf-8')
-    cfg = json.loads((STAGE / 'agv_gateway.json').read_text(encoding='utf-8'))
     if role == 'external':
+        cfg = json.loads((STAGE / 'agv_gateway.json').read_text(encoding='utf-8'))
         cfg['gateway_url'] = 'http://127.0.0.1:8001'
         shutil.copy2(STAGE / 'gateway.json', folder / 'gateway.json')
+        (folder / 'agv_gateway.json').write_text(json.dumps(cfg, indent=2), encoding='utf-8')
         (folder / 'MES网关工作台.url').write_text('[InternetShortcut]\nURL=http://127.0.0.1:8001/\n', encoding='utf-8')
-    (folder / 'agv_gateway.json').write_text(json.dumps(cfg, indent=2), encoding='utf-8')
     (folder / '部署说明.txt').write_text('''双机完整功能部署包
+
+AGV 参数外置（更新软件永不覆盖参数）：
+- AGVControl 为纯程序包，不包含 db.sqlite3、plc_db_mapping.json、camera_network.json、agv_gateway.json、rvc.json、*.mfs 或 Env.json。
+- AGVControl.exe 启动时默认直接读写本机 D:\\上位机视觉记录\\参数 目录下的全部参数，运行状态队列库（mes_outbox.sqlite3、foam_ng.sqlite3 等）自动保存在 D:\\上位机视觉记录\\运行数据。
+- 首次在新 AGV 电脑部署时，请先将准备好的参数文件夹复制到 D:\\上位机视觉记录\\参数，再启动 AGVControl.exe。若缺少必需参数文件，程序会明确提示并停止启动，不会创建空库误跑。
+- 以后升级 AGV 软件时，停掉旧程序后直接替换 AGVControl 文件夹并双击 AGVControl.exe，所有现场参数完整保留。
+- ExternalControl（外部电脑）保持程序目录内配置方式不变，打包时自动复用 AGV 参数目录中的配对 token。
 
 机器授权：AGVControl 为离线永久授权，绑定指定 AGV 硬盘，必须保留 EXE 同目录的 machine-license.json；使用 --data-dir 时授权仍从 EXE 目录读取。换硬盘需重新授权，修改 IP 或禁用 WiFi 不影响授权。授权无效时不会启动硬件或登记开机启动。ExternalControl 不绑定机器。两端 EXE 的角色已固定，不能通过改文件名或 deployment.json 互换。
 
@@ -129,9 +162,9 @@ AGV 随程序持续监听，旧环境变量中的关闭标记不能关闭 AGV �
 相机厂家驱动需在连接相机的电脑安装；完整复制文件夹，无需 Python。
 
 本次部署包仅按资源白名单保留当前连续检测和铆钉算法必需的标准模板（旧版 2D 原图与掩膜不随包交付），排除历史采集、诊断图片、点云、离线包和 SDK 示例。
-标定、配方、设备参数保留在数据库中，随包保留相机参数文件；视觉任务、检测结果、图像记录和料架测量历史已从打包快照清除。
+AGV 端参数（数据库标定/配方/轨迹/映射、PLC 点位、相机 IP、3D/2D 相机参数文件及网关配置）统一外置在 D:\\上位机视觉记录\\参数，不随 AGVControl 程序包打包覆盖；外部端随包保留初始数据库与网关配置。
 resource-manifest.json 记录本次媒体资源清单。
-升级前停服备份，保留现场数据库、配置、任务账本及模板，不要覆盖现场数据。
+升级前停服并确认 D:\\上位机视觉记录\\参数 完整，直接替换程序目录即可。
 
 验收：先启动外部软件，再启动 AGV 软件。
 AGV MES 页面 → AGV电脑与外部电脑通信 / 网关连接状态：测试网关连接、运行通信自检。

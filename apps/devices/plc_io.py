@@ -91,7 +91,8 @@ def plc_io(transport, *, purpose='io'):
         yield existing
         return
     with _get_endpoint_lock(purpose, key):
-        path = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / f'plc_{purpose}_{key}.lock'
+        import param_storage
+        path = param_storage.runtime_data_dir(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs' / f'plc_{purpose}_{key}.lock'
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('a+b') as initial:
             if initial.tell() == 0:
@@ -117,7 +118,8 @@ def plc_io(transport, *, purpose='io'):
 
 def clear_stale_heartbeat_pause():
     """Clear leftover manual-debug pause markers from disk on server startup."""
-    log_dir = Path(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs'
+    import param_storage
+    log_dir = param_storage.runtime_data_dir(getattr(settings, 'DATA_DIR', settings.BASE_DIR)) / 'logs'
     if not log_dir.is_dir():
         return 0
     cleared = 0
